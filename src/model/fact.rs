@@ -1,0 +1,25 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fact {
+    pub fact_type: String,
+    pub id: String,
+    pub data: Value,
+}
+
+impl Fact {
+    #[must_use]
+    pub fn new(
+        fact_type: impl Into<String>,
+        id: impl Into<String>,
+        data: impl Into<Value>,
+    ) -> Self {
+        Self {
+            fact_type: fact_type.into(),
+            id: id.into(),
+            data: data.into(),
+        }
+    }
+}

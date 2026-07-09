@@ -1,0 +1,555 @@
+# 运行时架构
+
+## 1. 目标
+
+运行时负责把符合 Rule IR 规范的 JSON 规则加载为 `Engine`，并在输入 facts 上执行规则。
+
+第一阶段只支持 JSON Rule IR 输入，不实现 DSL、Decision Table、可视化编辑器输入。
+
+核心链路：
+
+```text
+JSON Rule IR
+  ↓ validate
+Raw
+  ↓ deserialize
+Typed
+  ↓ compile expressions
+Compiled
+  ↓ build execution plan
+Plan
+  ↓ wrap
+Engine
+  ↓ execute with facts
+Output
+```
+
+其中：
+
+- JSON 是存储、传输、配置格式。
+- 强类型结构和 Expression AST 是运行时格式。
+- `Engine` 是对外入口，持有可复用的执行计划。
+- `Plan` 是高频执行时复用的内部缓存对象。
+- 链路追踪不在规则引擎中自研，关键阶段通过 `fast/fastrace` 埋点。
+
+对外主 API：
+
+```rust
+let output = Engine::from_json(rule_json)?.execute(facts)?;
+```
+
+## 2. 分层
+
+```text
+┌──────────────────────────────────────────┐
+│ Input Layer                               │
+│ - JSON Rule IR                            │
+│ - Facts                                   │
+└───────────────────┬──────────────────────┘
+                    │
+                    ▼
+┌──────────────────────────────────────────┐
+│ Compile Layer                             │
+│ - Schema validation                       │
+│ - Deserialize                             │
+│ - Expression parse                        │
+│ - Rule validation                         │
+│ - Plan build                              │
+└───────────────────┬──────────────────────┘
+                    │
+                    ▼
+┌──────────────────────────────────────────┐
+│ Runtime Layer                             │
+│ - Working Memory                          │
+│ - Matcher                                 │
+│ - Policy                                  │
+│ - Executor                                │
+└───────────────────┬──────────────────────┘
+                    │
+                    ▼
+┌──────────────────────────────────────────┐
+│ Output Layer                              │
+│ - Output                                  │
+│ - Events                                  │
+│ - Updated Facts                           │
+└──────────────────────────────────────────┘
+```
+
+## 3. 关键结构
+
+命名约定：如果项目、crate 或模块已经叫 `rules`，公共运行时类型避免重复携带 `Rule` 前缀。业务侧主要使用 `Engine`、`Fact`、`Output`、`Error`。`Raw`、`Typed`、`Compiled`、`Plan` 是内部阶段名，实体对象仍然可以叫 `Rule`、`Pattern`、`Action`。
+
+### 3.1 Engine
+
+Engine 是对外执行入口。
+
+```rust
+pub struct Engine {
+    plan: Arc<Plan>,
+}
+
+impl Engine {
+    pub fn from_json(input: impl AsRef<str>) -> Result<Self, Error>;
+
+    pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
+}
+```
+
+Engine 的职责：
+
+- 从 JSON Rule IR 构建内部 `Plan`。
+- 持有函数注册表、action 注册表、执行选项和缓存引用。
+- 每次执行创建独立的 `ExecutionContext` 和 `WorkingMemory`。
+- 返回业务可读的 `Output`。
+
+### 3.2 Raw
+
+Raw 是 JSON 反序列化后的原始结构。
+
+特点：
+
+- 字段和 Rule IR JSON 一一对应。
+- 表达式仍然是字符串。
+- action payload 仍然是模板结构。
+- 主要用于 schema 校验和基础字段校验。
+
+示意：
+
+```text
+Raw
+  schemaVersion: string
+  id: string
+  hitPolicy: string
+  rules: RawRule[]
+
+RawRule
+  id: string
+  salience: int
+  when: RawPattern[]
+  then: RawAction[]
+
+RawPattern
+  as: string
+  type: string
+  where: string
+```
+
+### 3.3 Typed
+
+Typed 是经过基础校验后的强类型结构。
+
+特点：
+
+- enum 字段已转成内部枚举。
+- 默认值已补齐。
+- 规则 ID、binding 名称、action 类型等已校验。
+- 表达式还可以是字符串，等待下一阶段编译。
+
+### 3.4 Expression AST
+
+表达式字符串必须在执行前解析为 AST。
+
+示例：
+
+```text
+order.amount >= 5000 && user.level == 'vip'
+```
+
+解析为：
+
+```text
+And(
+  Gte(Field(order.amount), Number(5000)),
+  Eq(Field(user.level), String("vip"))
+)
+```
+
+运行时只执行 AST，不重复解析表达式字符串。
+
+### 3.5 Compiled
+
+Compiled 是表达式已经编译后的规则集。
+
+特点：
+
+- Pattern.where 已从字符串变成 Expression AST。
+- LocalParam / GlobalParam expression 已变成 Expression AST。
+- Action.value 已变成 Expression AST 或模板 AST。
+- 可以进行表达式依赖字段提取。
+
+### 3.6 Plan
+
+Plan 是最终执行计划。
+
+特点：
+
+- rules 已按基础执行顺序预处理。
+- pattern 已按 fact type 建立索引信息。
+- policy 排序策略已确定。
+- action 已解析到具体 executor。
+- 可缓存复用。
+
+第一阶段 `Plan` 可以比较轻，只做：
+
+```text
+Compiled + fact type grouping + stable rule order + action executors
+```
+
+后续再加入更复杂的 alpha/beta 网络。
+
+### 3.7 ExecutionContext
+
+ExecutionContext 表示一次规则执行。
+
+包含：
+
+```text
+ExecutionContext
+  setId
+  requestId
+  workingMemory
+  globals
+  events
+  updatedFacts
+  actionRegistry
+  functionRegistry
+  fastrace context/span
+```
+
+ExecutionContext 不保存可长期复用的规则结构。
+
+### 3.8 WorkingMemory
+
+WorkingMemory 是一次执行中的 fact 容器。
+
+第一阶段 stateless：
+
+```text
+WorkingMemory
+  factsByType: map<FactType, Fact[]>
+  factsById: map<FactId, Fact>
+  inputOrder: FactId[]
+```
+
+后续 stateful 可扩展：
+
+```text
+insert(fact)
+update(factId, patch)
+retract(factId)
+```
+
+### 3.9 Hit
+
+Hit 表示一条规则的一组 fact 绑定已经命中，等待 hit policy 筛选。
+
+```text
+Hit
+  ruleId
+  salience
+  sequence
+  bindingSequence
+  bindings: map<BindingName, FactRef>
+```
+
+## 4. 编译流程
+
+### 4.1 Validate JSON
+
+输入：JSON Rule IR。
+
+处理：
+
+- JSON 格式校验。
+- JSON Schema 校验。
+- schemaVersion 校验。
+
+输出：Raw。
+
+错误示例：
+
+- `RULESET_SCHEMA_INVALID`
+- `RULE_DUPLICATED_ID`
+- `ACTION_UNKNOWN_TYPE`
+
+### 4.2 Normalize Defaults
+
+补齐默认值：
+
+```text
+mode = stateless
+hitPolicy = all
+rule.enabled = true
+rule.salience = 0
+rule.noLoop = false
+pattern.where = true
+pattern.cardinality = one
+```
+
+输出：Typed。
+
+### 4.3 Validate Semantics
+
+执行语义校验：
+
+- rule id 唯一。
+- pattern binding 唯一。
+- pattern 不引用后面尚未绑定的变量。
+- assign target 必须指向已绑定 fact。
+- invoke action 必须已注册。
+- function 必须在白名单中。
+
+### 4.4 Compile Expressions
+
+把所有表达式字符串编译为 AST：
+
+- Pattern.where。
+- LocalParam.expression。
+- GlobalParam.expression。
+- Action.assign.value。
+- event payload / invoke args 模板中的表达式。
+- Flow edge condition 后续也走同一编译器。
+
+输出：Compiled。
+
+### 4.5 Build Plan
+
+构建执行计划：
+
+- 按 fact type 分组 pattern。
+- 记录 rule sequence。
+- 准备 hit policy 排序器。
+- 绑定 action executor。
+- 提取表达式依赖字段，供后续索引优化使用。
+
+输出：Plan。
+
+## 5. 执行流程
+
+第一阶段 stateless 执行流程：
+
+```text
+1. 创建 ExecutionContext。
+2. 构建 WorkingMemory。
+3. 遍历 Plan.rules。
+4. 对每条 rule 执行多事实匹配。
+5. 生成 Hits。
+6. 根据 hitPolicy 和 policy 排序选择 Hits。
+7. 执行 Actions。
+8. 返回 Output。
+```
+
+## 6. 多事实匹配
+
+第一阶段使用朴素匹配，不实现 Rete。
+
+算法：
+
+```text
+matchRule(rule, workingMemory):
+  bindings = [{}]
+
+  for pattern in rule.when:
+    nextBindings = []
+    candidates = workingMemory.factsByType[pattern.type]
+
+    for binding in bindings:
+      for fact in candidates:
+        newBinding = binding + { pattern.as: fact }
+        if eval(pattern.where, newBinding):
+          nextBindings.append(newBinding)
+
+    bindings = nextBindings
+    if bindings is empty:
+      break
+
+  return bindings
+```
+
+说明：
+
+- Pattern 按 `when` 顺序执行。
+- Pattern 可以引用前面已绑定变量。
+- 每组最终 binding 生成一个 Hit。
+- 后续可以把单事实条件下推为 alpha 过滤，把跨事实条件作为 beta join。
+
+## 7. Hit Policy
+
+Policy 输入是 Hits。
+
+排序规则：
+
+```text
+1. salience 降序。
+2. rule sequence 升序。
+3. binding sequence 升序。
+```
+
+hitPolicy 处理：
+
+| hitPolicy | 处理方式 |
+|---|---|
+| `all` | 执行全部 hits |
+| `first` | 只执行排序后的第一个 hit |
+| `priority` | 执行最高 salience 的 hits |
+| `unique` | 如果命中数量大于 1，返回冲突错误 |
+
+activationGroup 处理：
+
+```text
+如果某个 activationGroup 的 hit 已执行，跳过同组后续 hit。
+```
+
+说明：`policy.rs` 对齐 Drools Agenda 的冲突解决语义，但首版代码不命名为完整 Agenda。
+
+## 8. Action Executor
+
+Action Executor 负责执行 then actions。
+
+第一阶段内置：
+
+- `assign`。
+- `event`。
+- `invoke`。
+
+执行规则：
+
+- action 按规则中 `then` 数组顺序执行。
+- `assign` 修改当前 ExecutionContext 中的 fact。
+- `event` 追加事件到 ExecutionContext.events。
+- `invoke` 调用 Action Registry 中的白名单动作。
+- action 失败默认使当前规则执行失败，是否继续执行后续规则后续通过 error policy 扩展。
+
+## 9. Output
+
+第一阶段结果结构重点放在业务输出，不自研详细 Trace。
+
+```json
+{
+  "rulesetId": "order_risk_rules",
+  "success": true,
+  "matched": [
+    {
+      "ruleId": "high_risk_order",
+      "ruleName": "高风险订单",
+      "bindings": {
+        "user": "User:user_001",
+        "order": "Order:order_001"
+      }
+    }
+  ],
+  "events": [],
+  "updatedFacts": [],
+  "errors": []
+}
+```
+
+字段说明：
+
+| 字段 | 说明 |
+|---|---|
+| `rulesetId` | 规则集 ID |
+| `success` | 本次执行是否成功 |
+| `matched` | 已执行的规则及绑定摘要 |
+| `events` | event 产生的事件 |
+| `updatedFacts` | assign 修改过的 facts |
+| `errors` | 执行错误 |
+
+## 10. 链路追踪
+
+规则引擎不自研 Trace 结构，统一使用 `fast/fastrace` 做链路追踪。
+
+建议在以下阶段埋点：
+
+```text
+rules.compile.validate
+rules.compile.deserialize
+rules.compile.expression
+rules.compile.plan
+rules.execute.start
+rules.execute.working_memory
+rules.execute.match_rule
+rules.execute.policy
+rules.execute.action
+rules.execute.finish
+```
+
+建议 span attributes：
+
+| 属性 | 说明 |
+|---|---|
+| `ruleset.id` | 规则集 ID |
+| `ruleset.version` | 规则集版本 |
+| `rule.id` | 当前规则 ID |
+| `rule.name` | 当前规则名 |
+| `fact.count` | 输入 fact 数量 |
+| `hit.count` | hit 数量 |
+| `action.type` | action 类型 |
+| `hit_policy` | 命中策略 |
+| `error.code` | 错误码 |
+
+说明：
+
+- Output 保留业务必要结果。
+- 调试、性能分析、链路定位交给 fastrace。
+- 不在规则结果中塞入完整表达式求值过程，避免结果过重。
+
+## 11. 缓存策略
+
+Engine 内部的 Plan 可以缓存。
+
+缓存 key 建议：
+
+```text
+rulesetId + version + contentHash
+```
+
+缓存对象：
+
+- Typed 可选缓存。
+- Compiled 推荐缓存。
+- Plan 推荐缓存。
+
+不缓存：
+
+- ExecutionContext。
+- WorkingMemory。
+- Output。
+
+## 12. 并发模型
+
+第一阶段建议：
+
+- Engine 可多线程共享。
+- Plan 只读，可多线程共享。
+- ExecutionContext 每次执行独立创建。
+- WorkingMemory 每次执行独立创建。
+- Action Registry 和 Function Registry 只读共享。
+- invoke action 如果有副作用，由 action 实现方保证线程安全。
+
+## 13. MVP 范围
+
+第一阶段实现：
+
+- Engine::from_json / Engine::execute。
+- JSON Rule IR 加载。
+- JSON Schema 校验。
+- Raw / Typed / Compiled / Plan 内部管线。
+- 表达式 AST 编译。
+- Stateless WorkingMemory。
+- 朴素多事实匹配。
+- Hit policy 排序。
+- assign / event / invoke action executor。
+- Output。
+- fastrace 埋点。
+- Plan 缓存。
+
+暂不实现：
+
+- DSL 编译器。
+- Decision Table 编译器。
+- 可视化编辑器。
+- Stateful WorkingMemory。
+- Rete/Alpha-Beta 网络。
+- 自研详细 Trace 结构。
+- 复杂 action error policy。

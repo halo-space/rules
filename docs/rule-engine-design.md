@@ -1,0 +1,751 @@
+# 规则引擎设计草案
+
+## 1. 目标
+
+本规则引擎希望同时吸收几类成熟项目的优点：
+
+- Drools：多事实匹配、复杂决策、Agenda、规则优先级、可解释执行。
+- RuleGo：流程/节点编排，使用 JSON 规则链描述业务流程。
+- Microsoft RulesEngine：JSON 化规则、表达式规则、嵌套规则、规则执行结果树。
+- gengine：动态 DSL、运行时加载规则、和宿主语言函数/对象集成。
+
+核心方向是：DSL、JSON Rule、Decision Table 都只是规则的不同外部表示，最终统一编译为 Rule IR，由同一个规则内核执行。
+
+```text
+DSL Rule ─────────┐
+JSON Rule ────────┼── Rule IR ── Matcher ── Policy ── Executor ── Result / Events / Updated Facts
+Decision Table ───┘
+```
+
+第一阶段优先建设规则决策内核，流程/节点编排作为第二层能力接入。
+
+## 2. 非目标
+
+第一阶段暂不追求以下能力：
+
+- 完整 Rete/Phreak 级别的推理网络。
+- Truth Maintenance System。
+- 长事务工作流和人工审批流。
+- 任意脚本执行能力。
+- 复杂 BPMN 语义。
+- 完整可视化编辑器。
+- 多租户规则管理平台。
+
+这些能力可以预留扩展点，但不进入 MVP 范围。
+
+## 3. 核心概念
+
+### 3.1 Fact
+
+Fact 是规则引擎处理的业务事实，可以是用户、订单、商品、风控信息、支付信息等。
+
+示例：
+
+```json
+{
+  "type": "Order",
+  "id": "order_001",
+  "data": {
+    "userId": "user_001",
+    "amount": 12000,
+    "riskLevel": null
+  }
+}
+```
+
+规则不只面对一条输入 JSON，而是面对一组 facts。
+
+### 3.2 Working Memory
+
+Working Memory 是一次规则执行中的事实集合。
+
+第一阶段使用 stateless 模式：
+
+```text
+输入 facts
+  ↓
+构建 Working Memory
+  ↓
+执行规则
+  ↓
+返回结果
+  ↓
+销毁 Working Memory
+```
+
+后续可以扩展 stateful 模式，支持 facts 持续 insert、update、retract。
+
+### 3.3 RuleSet
+
+RuleSet 是一组规则的集合，是规则执行的基本单位。
+
+### 3.4 Rule
+
+Rule 由条件和动作组成：
+
+```text
+when: 哪些 facts 满足什么条件
+then: 满足后执行什么动作
+```
+
+### 3.5 Pattern
+
+Pattern 描述一类 fact 的匹配条件，并可以绑定变量。
+
+示例：
+
+```text
+user: User(user.level == "vip")
+order: Order(order.userId == user.id && order.amount > 10000)
+```
+
+### 3.6 Hit Policy
+
+Hit policy 负责对 matcher 产出的 hits 排序和筛选。
+
+当多条规则同时满足时，matcher 先产出 hits，再按优先级和冲突策略决定后续执行范围。
+
+### 3.7 Action
+
+Action 是规则命中后执行的动作。第一阶段只支持受控动作，不允许任意代码执行。
+
+内置动作：
+
+- `assign`：修改 fact 字段。
+- `event`：产生事件。
+- `invoke`：调用白名单动作。
+
+## 4. 总体架构
+
+```text
+┌──────────────────────────────────────────┐
+│ Rule Frontends                            │
+│ - JSON Rule                               │
+│ - DSL Rule                                │
+│ - Decision Table                          │
+└───────────────────┬──────────────────────┘
+                    │ parse / compile
+                    ▼
+┌──────────────────────────────────────────┐
+│ Rule IR                                   │
+│ 统一规则中间表示                           │
+└───────────────────┬──────────────────────┘
+                    │
+                    ▼
+┌──────────────────────────────────────────┐
+│ Runtime                                  │
+│ - Working Memory                          │
+│ - Expression Engine                       │
+│ - Matcher                                 │
+│ - Policy                                  │
+│ - Executor                                │
+│ - Observability Hooks                     │
+└───────────────────┬──────────────────────┘
+                    │
+                    ▼
+┌──────────────────────────────────────────┐
+│ Outputs                                  │
+│ - Output                                  │
+│ - Updated Facts                           │
+│ - Events                                  │
+│ - fastrace spans                          │
+└──────────────────────────────────────────┘
+```
+
+## 5. Rule IR
+
+Rule IR 是系统最核心的数据结构。JSON、DSL、Decision Table 都必须能映射到 Rule IR。
+
+建议结构：
+
+```json
+{
+  "id": "high_risk_order",
+  "name": "高风险订单",
+  "description": "新用户大额订单标记为高风险",
+  "enabled": true,
+  "salience": 100,
+  "agendaGroup": "risk",
+  "activationGroup": null,
+  "noLoop": true,
+  "when": [
+    {
+      "as": "user",
+      "type": "User",
+      "where": "user.level == 'new'"
+    },
+    {
+      "as": "order",
+      "type": "Order",
+      "where": "order.userId == user.id && order.amount > 10000"
+    }
+  ],
+  "then": [
+    {
+      "type": "assign",
+      "target": "order.riskLevel",
+      "value": "'high'"
+    },
+    {
+      "type": "event",
+      "event": "RiskDetected",
+      "payload": {
+        "orderId": "{{order.id}}",
+        "riskLevel": "{{order.riskLevel}}"
+      }
+    }
+  ],
+  "metadata": {
+    "owner": "risk-team",
+    "version": "1.0.0"
+  }
+}
+```
+
+字段说明：
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 规则唯一标识 |
+| `name` | 规则名称 |
+| `description` | 规则描述 |
+| `enabled` | 是否启用 |
+| `salience` | 优先级，数值越大越先执行 |
+| `agendaGroup` | Agenda 分组 |
+| `activationGroup` | 同组命中后互斥执行 |
+| `noLoop` | 防止规则动作更新 fact 后重复激活自身 |
+| `when` | fact pattern 列表 |
+| `then` | action 列表 |
+| `metadata` | 扩展元数据 |
+
+## 6. JSON Rule
+
+JSON Rule 是机器友好的规则格式，适合 API、存储、可视化编辑器生成。
+
+示例：
+
+```json
+{
+  "id": "vip_discount",
+  "name": "VIP 大额订单折扣",
+  "salience": 100,
+  "when": [
+    {
+      "as": "user",
+      "type": "User",
+      "where": "user.level == 'vip'"
+    },
+    {
+      "as": "order",
+      "type": "Order",
+      "where": "order.userId == user.id && order.amount >= 5000"
+    }
+  ],
+  "then": [
+    {
+      "type": "assign",
+      "target": "order.discount",
+      "value": "0.8"
+    },
+    {
+      "type": "event",
+      "event": "DiscountApplied",
+      "payload": {
+        "orderId": "{{order.id}}",
+        "discount": "{{order.discount}}"
+      }
+    }
+  ]
+}
+```
+
+JSON Rule 可以直接作为 Rule IR，也可以是 Rule IR 的序列化格式。
+
+## 7. DSL Rule
+
+DSL Rule 是人类友好的规则格式，适合开发者、技术运营手写，适合代码仓库管理。
+
+示例：
+
+```text
+rule "VIP 大额订单折扣" salience 100
+when
+  user: User(user.level == "vip")
+  order: Order(order.userId == user.id && order.amount >= 5000)
+then
+  order.discount = 0.8
+  event("DiscountApplied", {
+    orderId: order.id,
+    discount: order.discount
+  })
+end
+```
+
+DSL 的边界：
+
+- DSL 第一阶段是规则声明语言，不是完整脚本语言。
+- 不支持任意 `for`、`while`、动态 import、反射调用。
+- 所有能力必须可以映射到 Rule IR。
+- DSL 中的函数调用必须走白名单。
+
+DSL 与 JSON Rule 的关系：
+
+```text
+DSL Rule ── parse ── Rule IR ── serialize ── JSON Rule
+JSON Rule ── parse ── Rule IR ── render ── DSL Rule
+```
+
+只要 DSL 不超出 Rule IR 能力边界，二者可以互相转换。
+
+## 8. Decision Table
+
+Decision Table 是业务友好的规则格式，适合大量同结构规则的维护。
+
+Decision Table 本质上也是规则的一种外部表示：
+
+```text
+Decision Table ── compile ── Rule IR
+```
+
+适合场景：
+
+- 价格规则。
+- 折扣规则。
+- 风控分级。
+- 准入规则。
+- 赔付规则。
+- 费用计算。
+- 税率匹配。
+- 客服分流。
+
+示例表：
+
+| 规则名 | 优先级 | user.level | order.amount | order.discount | 事件 |
+|---|---:|---|---|---:|---|
+| VIP 大额订单折扣 | 100 | vip | >= 5000 | 0.8 | DiscountApplied |
+| 普通用户折扣 | 50 | normal | >= 1000 | 0.95 | DiscountApplied |
+
+等价 Rule IR：
+
+```json
+[
+  {
+    "name": "VIP 大额订单折扣",
+    "salience": 100,
+    "when": [
+      {
+        "as": "user",
+        "type": "User",
+        "where": "user.level == 'vip'"
+      },
+      {
+        "as": "order",
+        "type": "Order",
+        "where": "order.amount >= 5000"
+      }
+    ],
+    "then": [
+      {
+        "type": "assign",
+        "target": "order.discount",
+        "value": "0.8"
+      },
+      {
+        "type": "event",
+        "event": "DiscountApplied"
+      }
+    ]
+  }
+]
+```
+
+Decision Table 的规则：
+
+- 每一行默认编译为一条规则。
+- 条件列映射到 `when`。
+- 结果列映射到 `then`。
+- 空值默认表示“不限制”，具体语义需要在表规范中明确。
+- 区间表达如 `>= 5000`、`1000..5000` 需要统一解析。
+- 命中策略需要显式定义，例如 `first-hit`、`all-hit`、`priority-hit`。
+- 需要提供冲突检测，例如同一条件范围下产生互斥结果。
+
+第一阶段可以先定义 Decision Table 规范，等 Rule IR 稳定后再实现编译器。
+
+## 9. 表达式引擎
+
+表达式引擎是 JSON Rule、DSL Rule、Decision Table、Flow Edge Condition 的共同基础。
+
+第一阶段支持能力：
+
+- 字段访问：`order.amount`。
+- 比较：`>`, `>=`, `<`, `<=`, `==`, `!=`。
+- 逻辑：`&&`, `||`, `!`。
+- 算术：`+`, `-`, `*`, `/`, `%`。
+- 字符串：`contains`, `startsWith`, `endsWith`。
+- 集合：`any`, `all`, `none`, `count`。
+- 日期：`before`, `after`, `between`。
+- 空值安全：`user.address?.city`。
+- 变量引用：`order.userId == user.id`。
+- 白名单函数：`string.contains(user.tags, 'vip')`。
+
+不支持：
+
+- 任意代码执行。
+- 文件、网络、系统命令访问。
+- 反射。
+- 动态加载外部模块。
+- 修改宿主运行时对象，除非通过受控 action。
+
+## 10. 多事实匹配
+
+多事实匹配是区别于普通表达式规则的核心能力。
+
+示例：
+
+```text
+user: User(user.level == "new")
+order: Order(order.userId == user.id && order.amount > 10000)
+product: Product(product.id == order.productId && product.category == "high-risk")
+```
+
+执行策略第一阶段可以使用朴素匹配：
+
+```text
+1. 按 fact type 分组。
+2. 对每个 pattern 执行单事实过滤。
+3. 对变量间引用执行 join。
+4. 生成匹配绑定 binding。
+5. 每个 binding 生成一条 rule hit。
+```
+
+后续优化方向：
+
+- fact type 索引。
+- 字段等值索引。
+- range index。
+- alpha/beta node。
+- 增量匹配。
+
+## 11. Hit Policy 和冲突解决
+
+当规则条件满足时，不立即执行 action，而是先生成 hit，再由 hit policy 排序和筛选。
+
+Hit 包含：
+
+```json
+{
+  "ruleId": "high_risk_order",
+  "salience": 100,
+  "agendaGroup": "risk",
+  "bindings": {
+    "user": "User:user_001",
+    "order": "Order:order_001"
+  }
+}
+```
+
+第一阶段支持：
+
+- `salience`：优先级排序。
+- `enabled`：规则启停。
+- `noLoop`：防止自身重复激活。
+- `activationGroup`：互斥组，组内一条规则执行后取消其他 hit。该能力后续随完整 Agenda 语义实现。
+
+后续支持：
+
+- `agendaGroup` focus。
+- `ruleflowGroup`。
+- timer。
+- calendar。
+- lock-on-active。
+
+## 12. Action 设计
+
+第一阶段内置三类 action。
+
+### 12.1 assign
+
+修改 fact 字段。
+
+```json
+{
+  "type": "assign",
+  "target": "order.riskLevel",
+  "value": "'high'"
+}
+```
+
+### 12.2 event
+
+产生事件。
+
+```json
+{
+  "type": "event",
+  "event": "RiskDetected",
+  "payload": {
+    "orderId": "{{order.id}}",
+    "riskLevel": "{{order.riskLevel}}"
+  }
+}
+```
+
+### 12.3 invoke
+
+调用白名单动作。
+
+```json
+{
+  "type": "invoke",
+  "name": "risk.notify",
+  "args": {
+    "orderId": "{{order.id}}"
+  }
+}
+```
+
+`invoke` 不直接暴露任意宿主函数，必须通过注册表声明。
+
+## 13. Output 和链路追踪
+
+规则执行结果保留业务必要输出；详细链路、性能和调试信息通过 `fast/fastrace` 采集，不在规则引擎中自研完整 Trace 结构。
+
+Output 示例：
+
+```json
+{
+  "rulesetId": "order_risk_rules",
+  "success": true,
+  "matchedRules": [
+    {
+      "ruleId": "high_risk_order",
+      "ruleName": "高风险订单",
+      "success": true,
+      "bindings": {
+        "user": "User:user_001",
+        "order": "Order:order_001"
+      },
+      "actions": [
+        {
+          "type": "assign",
+          "target": "order.riskLevel",
+          "oldValue": null,
+          "newValue": "high"
+        },
+        {
+          "type": "event",
+          "event": "RiskDetected"
+        }
+      ]
+    }
+  ],
+  "failedRules": [
+    {
+      "ruleId": "vip_discount",
+      "ruleName": "VIP 大额订单折扣",
+      "success": false,
+      "failedConditions": [
+        {
+          "expression": "user.level == 'vip'",
+          "actual": "new"
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "type": "RiskDetected",
+      "payload": {
+        "orderId": "order_001",
+        "riskLevel": "high"
+      }
+    }
+  ],
+  "updatedFacts": []
+}
+```
+
+fastrace 埋点需要覆盖：
+
+- 哪些规则被评估。
+- 哪些规则命中。
+- 哪些条件失败。
+- 失败原因是什么。
+- 哪些 action 被执行。
+- facts 被如何修改。
+- 产生了哪些事件。
+
+## 14. 流程/节点编排
+
+流程编排层不和规则决策层混在一起。流程层把 RuleSet 执行作为一个节点。
+
+示例：
+
+```json
+{
+  "id": "order_flow",
+  "nodes": [
+    {
+      "id": "load_context",
+      "type": "data/load",
+      "config": {
+        "sources": ["user", "order", "product"]
+      }
+    },
+    {
+      "id": "risk_rules",
+      "type": "ruleset/execute",
+      "config": {
+        "rulesetId": "order_risk_rules",
+        "mode": "stateless"
+      }
+    },
+    {
+      "id": "manual_review",
+      "type": "task/manual_review"
+    },
+    {
+      "id": "auto_approve",
+      "type": "action/approve"
+    }
+  ],
+  "edges": [
+    {
+      "from": "load_context",
+      "to": "risk_rules"
+    },
+    {
+      "from": "risk_rules",
+      "to": "manual_review",
+      "condition": "facts.order.riskLevel == 'high'"
+    },
+    {
+      "from": "risk_rules",
+      "to": "auto_approve",
+      "condition": "facts.order.riskLevel != 'high'"
+    }
+  ]
+}
+```
+
+职责划分：
+
+```text
+规则引擎：判断和推导。
+流程引擎：步骤和动作。
+表达式引擎：条件和计算。
+```
+
+## 15. MVP 范围
+
+第一阶段建议交付：
+
+- Stateless Engine。
+- Rule IR。
+- JSON Rule。
+- DSL Rule 语法预留，不在第一阶段实现 parser。
+- 表达式引擎。
+- 多事实匹配。
+- salience 优先级。
+- assign / event / invoke 三类 action。
+- Output。
+- fastrace 埋点。
+- Flow Engine 预留 `ruleset/execute` 节点规范，不在第一阶段实现流程运行时。
+- Decision Table 规范草案。
+
+暂不实现：
+
+- Stateful Working Memory。
+- 完整 Rete。
+- Truth Maintenance。
+- 任意脚本 DSL。
+- 可视化编辑器。
+- 决策表 Excel 导入器。
+- 复杂流程编排运行时。
+
+## 16. 演进路线
+
+### 阶段一：轻量规则内核
+
+- JSON Rule。
+- Stateless 执行。
+- 朴素多事实匹配。
+- Expression AST。
+- Hit policy 排序。
+- assign / event / invoke action。
+- 业务结果可解释，详细链路追踪交给 fastrace。
+
+### 阶段二：规则治理和决策表
+
+- Decision Table 编译器。
+- DSL Rule parser。
+- 规则冲突检测。
+- 规则版本。
+- 规则测试用例。
+- 规则模拟运行。
+
+### 阶段三：匹配算法优化
+
+- WorkingMemory type index。
+- Alpha 条件缓存。
+- Beta join 优化。
+- 增量匹配。
+- Rete/Alpha-Beta 网络优化。
+- 评估是否需要参考 Drools Phreak 的 lazy propagation、segment linking 等思想。
+
+说明：
+
+- 当前 matcher 先保持朴素实现，保证语义和 API 稳定。
+- Drools 的 Working Memory、Pattern Matching、Agenda、Rule Execution 是核心参考模型。
+- Drools 的 Rete/Phreak 属于后续性能优化，不在第一阶段强行实现。
+
+### 阶段四：流程编排
+
+- JSON Flow。
+- 节点插件。
+- 分支条件。
+- 重试。
+- 并发。
+- 规则节点集成。
+
+说明：
+
+- RuleGo 作为流程/节点编排参考，不进入规则 matcher 核心。
+- 规则引擎只作为流程节点能力被调用，例如 `rules/execute`。
+- 流程层负责节点、边、relation type、路由、重试和并发。
+
+### 阶段五：高级推理
+
+- Stateful Working Memory。
+- insert / update / retract。
+- Agenda group。
+- activation group 完整语义。
+- 增量匹配。
+- Truth Maintenance。
+
+### 参考项目吸收点
+
+| 项目 | 吸收点 | 放置位置 |
+|---|---|---|
+| Drools | Working Memory、Pattern Matching、Agenda、salience、hitPolicy、后续 Rete/Phreak 优化 | 规则运行时 |
+| Microsoft RulesEngine | JSON 化规则、表达式规则、执行结果树、轻量 API | JSON Rule IR / Output / Engine API |
+| gengine | DSL 到 AST、运行时加载、salience、宿主函数注册 | DSL parser / Expression / Function Registry |
+| RuleGo | JSON 规则链、节点编排、relation type 路由 | 未来 Flow runtime |
+
+明确边界：
+
+- `runtime/matcher.rs` 只负责 rule condition matching。
+- `runtime/policy.rs` 负责 hit 排序和 hitPolicy 冲突解决。
+- `runtime/executor.rs` 负责 action 执行。
+- 流程编排未来单独建 flow runtime，不和 matcher 混在一起。
+
+## 17. 设计原则
+
+- 一套语义，多种表示：DSL、JSON、Decision Table 共享 Rule IR。
+- 规则负责判断和推导，流程负责步骤和动作。
+- 表达式能力受控，默认不允许任意代码执行。
+- 多事实匹配是一等能力。
+- 执行结果保留业务解释信息，执行链路通过 fastrace 观测。
+- 先做 stateless，再做 stateful。
+- 先做朴素匹配，再做网络优化。
+- 扩展点必须显式注册，避免隐式调用宿主能力。
