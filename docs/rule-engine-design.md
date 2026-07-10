@@ -420,7 +420,7 @@ product: Product(product.id == order.productId && product.category == "high-risk
 
 后续优化方向：
 
-- 扩展数值和组合等值 lookup。
+- 扩展组合等值 lookup。
 - range index。
 - 可复用的 Alpha/Beta node。
 - 增量匹配。
@@ -665,9 +665,9 @@ Output 示例：
 ### 阶段三：匹配算法优化
 
 - 已完成：编译期有序 Alpha / Join predicates 与 execution-local Alpha 结果复用。
-- 已完成：安全字符串/布尔路径等值 Beta lookup 和有序扫描回退。
+- 已完成：安全字符串/布尔/数值路径等值 Beta lookup 和有序扫描回退。
 - 已完成：Alpha、Beta lookup/fallback、exists/not 的 Criterion 性能基线。
-- 下一步：数值、组合和 range lookup。
+- 下一步：组合和 range lookup。
 - 增量匹配。
 - Rete/Alpha-Beta 网络优化。
 - 评估是否需要参考 Drools Phreak 的 lazy propagation、segment linking 等思想。

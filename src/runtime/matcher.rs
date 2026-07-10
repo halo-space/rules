@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
-use crate::expression::{Expr, Scope, evaluate};
+use crate::expression::{Expr, NumberKey, Scope, evaluate, number_key};
 use crate::limits::{Limits, resource_limit_error};
 use crate::model::{
     Cardinality, Fact, compiled,
@@ -522,12 +522,14 @@ impl<'a> JoinLookup<'a> {
 enum KeyKind {
     String,
     Bool,
+    Number,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Key {
     String(String),
     Bool(bool),
+    Number(NumberKey),
 }
 
 impl Key {
@@ -535,6 +537,7 @@ impl Key {
         match self {
             Self::String(_) => KeyKind::String,
             Self::Bool(_) => KeyKind::Bool,
+            Self::Number(_) => KeyKind::Number,
         }
     }
 }
@@ -567,6 +570,7 @@ fn value_key(value: &Value, fields: &[String]) -> Option<Key> {
     match current {
         Value::String(value) => Some(Key::String(value.clone())),
         Value::Bool(value) => Some(Key::Bool(*value)),
+        Value::Number(value) => number_key(value).map(Key::Number),
         _ => None,
     }
 }
@@ -606,6 +610,47 @@ mod tests {
         let lookup = JoinLookup::build(&descriptor, &[1, 2, 3], &facts, &mut budget)
             .expect("lookup construction should stay within budget")
             .expect("homogeneous string keys should build a lookup");
+        let bindings = Bindings::from([("user".to_owned(), 0)]);
+
+        assert_eq!(
+            lookup.candidates(&bindings, &facts),
+            Some([1, 3].as_slice())
+        );
+    }
+
+    #[test]
+    fn join_lookup_uses_numeric_equality_keys() {
+        let facts = vec![
+            Fact::new(
+                "user",
+                "user-1",
+                json!({ "key": 9_223_372_036_854_775_808.0 }),
+            ),
+            Fact::new(
+                "order",
+                "order-2",
+                json!({ "userKey": 9_223_372_036_854_775_808_u64 }),
+            ),
+            Fact::new(
+                "order",
+                "order-x",
+                json!({ "userKey": 9_007_199_254_740_993_u64 }),
+            ),
+            Fact::new(
+                "order",
+                "order-1",
+                json!({ "userKey": 9_223_372_036_854_775_808.0 }),
+            ),
+        ];
+        let descriptor = Lookup {
+            current: vec!["userKey".to_owned()],
+            binding: "user".to_owned(),
+            previous: vec!["key".to_owned()],
+        };
+        let mut budget = MatchBudget::new(usize::MAX);
+        let lookup = JoinLookup::build(&descriptor, &[1, 2, 3], &facts, &mut budget)
+            .expect("lookup construction should stay within budget")
+            .expect("homogeneous numeric keys should build a lookup");
         let bindings = Bindings::from([("user".to_owned(), 0)]);
 
         assert_eq!(

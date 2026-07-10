@@ -7,6 +7,10 @@ use super::ast::{BinaryOp, Builtin, Expr, Path, UnaryOp};
 use crate::error::{Error, ErrorCode};
 use crate::model::Fact;
 
+const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
+const I64_MAX_EXCLUSIVE_F64: f64 = 9_223_372_036_854_775_808.0;
+const U64_MAX_EXCLUSIVE_F64: f64 = 18_446_744_073_709_551_616.0;
+
 #[derive(Debug, Default)]
 pub(crate) struct Scope<'a> {
     sources: HashMap<String, Source<'a>>,
@@ -237,6 +241,27 @@ fn integer_i128(number: &Number) -> Option<i128> {
         .as_i64()
         .map(i128::from)
         .or_else(|| number.as_u64().map(i128::from))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum NumberKey {
+    Integer(i128),
+    Float(u64),
+}
+
+pub(crate) fn number_key(number: &Number) -> Option<NumberKey> {
+    if let Some(integer) = integer_i128(number) {
+        return Some(NumberKey::Integer(integer));
+    }
+
+    let float = number.as_f64().filter(|value| value.is_finite())?;
+    if float.fract() == 0.0 && (I64_MIN_F64..U64_MAX_EXCLUSIVE_F64).contains(&float) {
+        // The bounds guarantee an integral value in the JSON integer range.
+        #[allow(clippy::cast_possible_truncation)]
+        return Some(NumberKey::Integer(float as i128));
+    }
+
+    Some(NumberKey::Float(float.to_bits()))
 }
 
 fn integer_value(value: i128) -> Result<Value, Error> {
@@ -568,9 +593,6 @@ fn compare_integer_float(integer: Integer, float: f64) -> Result<std::cmp::Order
 }
 
 fn compare_i64_float(integer: i64, float: f64) -> std::cmp::Ordering {
-    const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
-    const I64_MAX_EXCLUSIVE_F64: f64 = 9_223_372_036_854_775_808.0;
-
     if float < I64_MIN_F64 {
         return std::cmp::Ordering::Greater;
     }
@@ -585,8 +607,6 @@ fn compare_i64_float(integer: i64, float: f64) -> std::cmp::Ordering {
 }
 
 fn compare_u64_float(integer: u64, float: f64) -> std::cmp::Ordering {
-    const U64_MAX_EXCLUSIVE_F64: f64 = 18_446_744_073_709_551_616.0;
-
     if float < 0.0 {
         return std::cmp::Ordering::Greater;
     }
@@ -639,7 +659,47 @@ fn type_name(value: &Value) -> &'static str {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::equal_values;
+    use super::{compare_numbers, equal_values, number_key};
+
+    #[test]
+    fn number_keys_match_evaluator_equality_classes() {
+        let values = [
+            json!(i64::MIN),
+            json!(-9_223_372_036_854_775_808.0),
+            json!(-18_446_744_073_709_551_616.0),
+            json!(-0.5),
+            json!(-0.0),
+            json!(0),
+            json!(0.0),
+            json!(1),
+            json!(1.0),
+            json!(1.5),
+            json!(9_007_199_254_740_992_u64),
+            json!(9_007_199_254_740_992.0),
+            json!(9_007_199_254_740_993_u64),
+            json!(9_223_372_036_854_775_808_u64),
+            json!(9_223_372_036_854_775_808.0),
+            json!(u64::MAX),
+            json!(18_446_744_073_709_551_616.0),
+            json!(1.0e30),
+        ];
+
+        for left in &values {
+            for right in &values {
+                let left = left.as_number().expect("fixture should be a number");
+                let right = right.as_number().expect("fixture should be a number");
+                let evaluator_equal = compare_numbers(left, right)
+                    .expect("fixture numbers should compare")
+                    == std::cmp::Ordering::Equal;
+
+                assert_eq!(
+                    number_key(left) == number_key(right),
+                    evaluator_equal,
+                    "key equality differs from evaluator equality for {left} and {right}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn deeply_nested_composite_equality_uses_an_explicit_stack() {

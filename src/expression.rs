@@ -6,7 +6,7 @@ mod parser;
 use std::collections::HashSet;
 
 pub(crate) use ast::{Expr, Path};
-pub(crate) use eval::{Scope, evaluate};
+pub(crate) use eval::{NumberKey, Scope, evaluate, number_key};
 
 pub(crate) fn parse(input: &str, limits: &crate::Limits) -> Result<Expr, crate::Error> {
     parser::parse(input, limits)

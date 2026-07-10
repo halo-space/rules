@@ -2,8 +2,8 @@
 
 ## 1. 目标
 
-Matcher benchmark 用于观察 fact 数量增长时的执行成本，并比较 M9.3 Beta equality
-lookup 与有序 fallback。它不作为功能测试，也不在生产运行时加入计数器。
+Matcher benchmark 用于观察 fact 数量增长时的执行成本，并比较 M9.3/M9.3.3 Beta
+equality lookup 与有序 fallback。它不作为功能测试，也不在生产运行时加入计数器。
 
 ## 2. 运行方式
 
@@ -61,12 +61,17 @@ Engine::execute(owned facts) -> Output
 |---|---|---|
 | `matcher/alpha_filter` | 单 order Alpha 条件，半数命中 | `N` 次 Alpha 判断 |
 | `matcher/beta_join/indexed_string` | 32 users，字符串 ID 等值 lookup | `N` 次建 key，约 `N` 次 Join |
-| `matcher/beta_join/fallback_number` | 32 users，数值业务键回退扫描 | 约 `32 * N` 次 equality |
+| `matcher/beta_join/indexed_number` | 32 users，数值业务键等值 lookup | `N` 次建 key，约 `N` 次 Join |
+| `matcher/beta_join/fallback_number` | 相同数值 facts，Alpha 在 Join 前使 lookup 不适用 | `32 * N` 次候选访问 |
 | `matcher/quantified_alpha/exists_match_last` | 最后一个 signal 命中 | `N` 次 Alpha 判断 |
 | `matcher/quantified_alpha/not_no_match` | 没有 signal 命中 | `N` 次 Alpha 判断 |
 
-Indexed 与 fallback Join 使用相同 user/order 关系、相同 active 分布和相同命中数量，区别
-只有 join key 类型。当前 lookup 支持同类型字符串/布尔键，数值键按设计走 fallback。
+`indexed_number` 与 `fallback_number` 使用同一份 user/order facts、相同 active 分布和相同
+命中数量。前者以数值等式作为首个谓词，后者把无副作用的 Alpha 谓词放在等式前，按当前
+有序谓词规则明确不生成 lookup。fallback 仍访问约 `32 * N` 个候选，Alpha 结果按候选复用，
+只有 active 的一半候选继续计算数值等式。
+
+当前 lookup 支持同类型字符串、布尔键，以及与表达式数字等值语义一致的整数/浮点键。
 
 ## 5. 结果使用
 
@@ -74,28 +79,29 @@ Indexed 与 fallback Join 使用相同 user/order 关系、相同 active 分布�
 - 对比结果时固定 Rust toolchain、构建模式和机器负载。
 - 重点观察规模增长趋势和 indexed/fallback 比率，而不是单次绝对耗时。
 - Criterion 输出保存在 `target/criterion`，不提交生成结果。
-- 扩展数值、组合或 range lookup 前，先保存当前 baseline。
+- 扩展组合或 range lookup 前，先保存当前 baseline。
 
-## 6. 初始快照
+## 6. M9.3.3 快照
 
 2026-07-10 使用 Rust/Cargo 1.97.0、aarch64 macOS、Criterion 0.8.2、bench profile
 得到以下中位估计。该表只作为趋势起点，不是跨机器性能门禁。
 
 | Scenario | 100 | 1,000 | 10,000 |
 |---|---:|---:|---:|
-| Alpha filter | 118.90 us | 1.1910 ms | 10.570 ms |
-| Beta indexed string | 361.46 us | 3.5258 ms | 36.201 ms |
-| Beta fallback number | 5.7873 ms | 64.907 ms | 585.88 ms |
-| Alpha exists, match last | 106.11 us | 1.2012 ms | 11.943 ms |
-| Alpha not, no match | 107.70 us | 1.0699 ms | 11.378 ms |
+| Alpha filter | 50.607 us | 499.01 us | 4.8862 ms |
+| Beta indexed string | 118.57 us | 1.0789 ms | 11.462 ms |
+| Beta indexed number | 111.82 us | 988.75 us | 10.417 ms |
+| Beta fallback number | 869.99 us | 8.8491 ms | 103.36 ms |
+| Alpha exists, match last | 29.347 us | 293.44 us | 2.8858 ms |
+| Alpha not, no match | 31.928 us | 295.16 us | 2.9073 ms |
 
-Beta indexed/fallback 的中位耗时比：
+Beta numeric indexed/fallback 的中位耗时比：
 
 | Candidates | Indexed speedup |
 |---:|---:|
-| 100 | 16.0x |
-| 1,000 | 18.4x |
-| 10,000 | 16.2x |
+| 100 | 7.8x |
+| 1,000 | 8.9x |
+| 10,000 | 9.9x |
 
-结果符合复杂度预期：Alpha 和 quantified full scan 接近线性；固定 32 users 时，数值键
-fallback 需要扫描约 `32 * N` 个 Join 组合，而字符串 lookup 只选择对应 bucket。
+结果符合复杂度预期：Alpha 和 quantified full scan 接近线性；固定 32 users 时，数值
+fallback 需要访问约 `32 * N` 个候选，而字符串和数值 lookup 都只选择对应 bucket。

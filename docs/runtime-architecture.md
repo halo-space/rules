@@ -450,7 +450,8 @@ matchRule(rule, memory):
   的 predicate 标记为 Join。
 - 混合条件按源码顺序执行，Alpha predicate 只在原短路流程到达时按候选惰性复用。
 - `one` pattern 的首个 current/previous direct path equality 可以生成 Beta lookup。
-- 当前 lookup 只接受同类型字符串或布尔键；其他类型、缺失路径和异构候选回退扫描。
+- 当前 lookup 接受同类型字符串、布尔键，以及符合表达式等值语义的数字键；缺失路径、
+  不支持的值和异构候选回退扫描。
 - lookup 选出的候选仍执行完整 predicates，bucket 保持 Memory 输入顺序。
 - Alpha 求值结果和 bucket 只在本条 rule 的本次匹配中存在，不写入 Memory、Plan 或 Cache。
 - `exists` / `not` 的 Alpha 判断保持候选顺序和短路行为。
@@ -459,7 +460,7 @@ matchRule(rule, memory):
 - candidate 检查和 Join lookup 建 bucket 跨全部规则累计检查 `max_candidate_visits`。
 - binding 展开使用 checked arithmetic，并在分配和成功追加前检查 `max_bindings`。
 - 所有规则的 Hits 在 Policy 运行前检查 `max_hits`；`first` 等策略不能掩盖匹配阶段超限。
-- 后续再扩展数值/组合/range lookup，并评估可复用的 Alpha/Beta 网络。
+- 后续再扩展组合/range lookup，并评估可复用的 Alpha/Beta 网络。
 
 ## 7. Hit Policy
 

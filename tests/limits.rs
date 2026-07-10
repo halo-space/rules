@@ -142,7 +142,7 @@ fn matcher_candidate_visits_are_bounded_across_patterns() {
                 {
                     "type": "order",
                     "as": "order",
-                    "where": "order.userKey == user.key && order.active == true"
+                    "where": "order.active == true && order.userKey == user.key"
                 }
             ],
             "then": []

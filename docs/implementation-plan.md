@@ -497,7 +497,7 @@ fn match_rule(rule: &compiled::Rule, memory: &Memory) -> Result<Vec<Bindings>, E
 1. 从 `Memory` 的 type index 获取候选 facts。
 2. 编译期按顶层 `&&` 拆成有序谓词，并分别分类为 Alpha 或 Join。
 3. Alpha-only 条件按候选 fact 求值一次；混合条件中的 Alpha 谓词按需缓存。
-4. 首个谓词是 current/previous path 等式时，为安全的字符串或布尔键构建 lookup。
+4. 首个谓词是 current/previous path 等式时，为安全的字符串、布尔或数字键构建 lookup。
 5. lookup 不适用时回退有序候选扫描，并始终执行完整谓词序列。
 6. 输出 binding sets。
 7. binding 数量使用 checked growth，并在分配、追加前执行 `max_bindings` 检查。
@@ -813,6 +813,14 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - fact 数量、Matcher candidate visits、partial bindings 和 Policy 前 aggregate hits 受限。
 - 编译限制进入 Plan Cache key，执行限制由 Engine 独立持有。
 - 超限统一返回 `ResourceLimitExceeded`。
+
+### M9.3.3：数值等值 Join lookup
+
+- expression 层提供与现有数字比较一致的内部等值键，matcher 不重复定义数字语义。
+- JSON 整数与同值 integral float 共用 key，`2^53`、`2^63` 和 `u64::MAX` 边界保持精确。
+- 同质数字候选使用 execution-local lookup；异构类型或无法安全取 key 时回退有序扫描。
+- lookup 命中的候选仍执行完整谓词，保持严格类型错误、顺序、预算和执行隔离。
+- Criterion 使用同一套数值 facts 对比 indexed 与故意不满足提取条件的 fallback。
 
 ### M9.4：增量网络（后续）
 

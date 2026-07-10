@@ -30,7 +30,8 @@ API while the Rule IR and runtime semantics are validated.
   semantics in engines such as Drools.
 - Matcher uses an execution-local fact type index, ordered Alpha/Join predicates,
   lazy Alpha reuse for mixed conditions, and a conservative execution-local Beta
-  equality lookup. Broader indexes and Rete-like networks remain future work.
+  equality lookup for string, boolean, and canonical numeric keys. Broader
+  indexes and Rete-like networks remain future work.
 - Matcher optimizations require deterministic Criterion baselines before their
   supported key or network scope is expanded.
 - Compilation limits apply per expression; controlled Rule definitions do not

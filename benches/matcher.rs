@@ -24,7 +24,7 @@ const ALPHA_RULE: &str = r#"
 }
 "#;
 
-const INDEXED_JOIN_RULE: &str = r#"
+const INDEXED_STRING_JOIN_RULE: &str = r#"
 {
   "schemaVersion": "1.0",
   "id": "indexed_join_benchmark",
@@ -45,7 +45,28 @@ const INDEXED_JOIN_RULE: &str = r#"
 }
 "#;
 
-const FALLBACK_JOIN_RULE: &str = r#"
+const INDEXED_NUMBER_JOIN_RULE: &str = r#"
+{
+  "schemaVersion": "1.0",
+  "id": "indexed_number_join_benchmark",
+  "rules": [
+    {
+      "id": "active_user_order",
+      "when": [
+        { "type": "user", "as": "user" },
+        {
+          "type": "order",
+          "as": "order",
+          "where": "order.userKey == user.key && order.active == true"
+        }
+      ],
+      "then": []
+    }
+  ]
+}
+"#;
+
+const FALLBACK_NUMBER_JOIN_RULE: &str = r#"
 {
   "schemaVersion": "1.0",
   "id": "fallback_join_benchmark",
@@ -57,7 +78,7 @@ const FALLBACK_JOIN_RULE: &str = r#"
         {
           "type": "order",
           "as": "order",
-          "where": "order.userKey == user.key && order.active == true"
+          "where": "order.active == true && order.userKey == user.key"
         }
       ],
       "then": []
@@ -139,36 +160,69 @@ fn alpha_filter(c: &mut Criterion) {
 }
 
 fn beta_join(c: &mut Criterion) {
-    let indexed = Engine::from_json(INDEXED_JOIN_RULE).expect("benchmark rule should compile");
-    let fallback = Engine::from_json(FALLBACK_JOIN_RULE).expect("benchmark rule should compile");
+    let indexed_string =
+        Engine::from_json(INDEXED_STRING_JOIN_RULE).expect("benchmark rule should compile");
+    let indexed_number =
+        Engine::from_json(INDEXED_NUMBER_JOIN_RULE).expect("benchmark rule should compile");
+    let fallback_number =
+        Engine::from_json(FALLBACK_NUMBER_JOIN_RULE).expect("benchmark rule should compile");
     let mut group = c.benchmark_group("matcher/beta_join");
     configure(&mut group);
 
     for size in SIZES {
-        let indexed_facts = join_facts(size, true);
-        let fallback_facts = join_facts(size, false);
+        let string_facts = string_join_facts(size);
+        let number_facts = number_join_facts(size);
         group.throughput(Throughput::Elements(
             u64::try_from(size).expect("benchmark size should fit u64"),
         ));
 
         group.bench_with_input(
             BenchmarkId::new("indexed_string", size),
-            &indexed_facts,
+            &string_facts,
             |b, facts| {
                 b.iter_batched(
                     || facts.clone(),
-                    |facts| black_box(indexed.execute(facts).expect("benchmark should execute")),
+                    |facts| {
+                        black_box(
+                            indexed_string
+                                .execute(facts)
+                                .expect("benchmark should execute"),
+                        )
+                    },
+                    BatchSize::SmallInput,
+                );
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("indexed_number", size),
+            &number_facts,
+            |b, facts| {
+                b.iter_batched(
+                    || facts.clone(),
+                    |facts| {
+                        black_box(
+                            indexed_number
+                                .execute(facts)
+                                .expect("benchmark should execute"),
+                        )
+                    },
                     BatchSize::SmallInput,
                 );
             },
         );
         group.bench_with_input(
             BenchmarkId::new("fallback_number", size),
-            &fallback_facts,
+            &number_facts,
             |b, facts| {
                 b.iter_batched(
                     || facts.clone(),
-                    |facts| black_box(fallback.execute(facts).expect("benchmark should execute")),
+                    |facts| {
+                        black_box(
+                            fallback_number
+                                .execute(facts)
+                                .expect("benchmark should execute"),
+                        )
+                    },
                     BatchSize::SmallInput,
                 );
             },
@@ -230,7 +284,23 @@ fn alpha_facts(size: usize) -> Vec<Fact> {
         .collect()
 }
 
-fn join_facts(order_count: usize, indexed: bool) -> Vec<Fact> {
+fn string_join_facts(order_count: usize) -> Vec<Fact> {
+    let mut facts = Vec::with_capacity(USER_COUNT + order_count);
+    for key in 0..USER_COUNT {
+        facts.push(Fact::new("user", format!("user-{key}"), json!({})));
+    }
+    for index in 0..order_count {
+        let key = index % USER_COUNT;
+        facts.push(Fact::new(
+            "order",
+            format!("order-{index}"),
+            json!({ "userId": format!("user-{key}"), "active": index % 2 == 0 }),
+        ));
+    }
+    facts
+}
+
+fn number_join_facts(order_count: usize) -> Vec<Fact> {
     let mut facts = Vec::with_capacity(USER_COUNT + order_count);
     for key in 0..USER_COUNT {
         facts.push(Fact::new(
@@ -241,12 +311,11 @@ fn join_facts(order_count: usize, indexed: bool) -> Vec<Fact> {
     }
     for index in 0..order_count {
         let key = index % USER_COUNT;
-        let data = if indexed {
-            json!({ "userId": format!("user-{key}"), "active": index % 2 == 0 })
-        } else {
-            json!({ "userKey": key, "active": index % 2 == 0 })
-        };
-        facts.push(Fact::new("order", format!("order-{index}"), data));
+        facts.push(Fact::new(
+            "order",
+            format!("order-{index}"),
+            json!({ "userKey": key, "active": index % 2 == 0 }),
+        ));
     }
     facts
 }
