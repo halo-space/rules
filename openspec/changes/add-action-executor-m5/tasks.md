@@ -8,5 +8,7 @@
 - [x] Add execution context.
 - [x] Execute assign action.
 - [x] Execute event action.
+- [x] Emit invoke commands without executing host code.
 - [x] Return updated facts and final facts.
 - [x] Add action tests.
+- [x] Define and test snapshot matching with ordered action visibility.

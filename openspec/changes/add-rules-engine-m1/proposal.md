@@ -15,7 +15,7 @@ support.
 
 ## What Changes
 
-- Add Rust library crate baseline using Rust 1.96.1 and edition 2024.
+- Add Rust library crate baseline using Rust 1.97.0 and edition 2024.
 - Add public `Engine` API.
 - Add public `Fact`, `Output`, and `Error` types.
 - Add `evaluate` convenience function.

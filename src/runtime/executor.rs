@@ -1,51 +1,69 @@
 use serde_json::Value;
 
-use crate::action::Actions;
 use crate::error::{Error, ErrorCode};
-use crate::expression::{Scope, evaluate, parse};
-use crate::model::{Compiled, CompiledAction, Event, Fact, Invocation, Matched, UpdatedFact};
+use crate::expression::{Scope, evaluate};
+use crate::model::{
+    CompiledAction, CompiledRule, Event, Fact, FactRef, Invocation, Matched, Template,
+    TemplatePart, UpdatedFact,
+};
 
 use super::context::Context;
 use super::hit::Hit;
 use super::matcher::fact_to_value;
 
 pub(crate) fn execute(
-    compiled: &Compiled,
+    rules: &[CompiledRule],
     hits: &[Hit],
     mut ctx: Context,
-    actions: &Actions,
 ) -> Result<Context, Error> {
     for hit in hits {
-        ctx.push_matched(Matched {
-            rule_id: hit.rule_id.clone(),
-        });
+        ctx.push_matched(build_matched(hit, ctx.facts()));
 
-        let Some(rule) = compiled.rules.get(hit.rule_index) else {
+        let Some(rule) = rules.get(hit.rule_index) else {
             continue;
         };
 
-        for action in &rule.actions {
-            execute_action(action, hit, &mut ctx, actions)?;
+        for (action_index, action) in rule.actions.iter().enumerate() {
+            let path = format!("rules[{}].then[{action_index}]", rule.sequence);
+            execute_action(action, hit, &mut ctx)
+                .map_err(|error| error.with_rule_id(hit.rule_id.clone()).with_path(path))?;
         }
     }
 
     Ok(ctx)
 }
 
-fn execute_action(
-    action: &CompiledAction,
-    hit: &Hit,
-    ctx: &mut Context,
-    actions: &Actions,
-) -> Result<(), Error> {
+fn build_matched(hit: &Hit, facts: &[Fact]) -> Matched {
+    Matched {
+        rule_id: hit.rule_id.clone(),
+        bindings: build_bindings(hit, facts),
+    }
+}
+
+fn build_bindings(hit: &Hit, facts: &[Fact]) -> std::collections::BTreeMap<String, FactRef> {
+    hit.bindings
+        .iter()
+        .filter_map(|(binding, fact_index)| {
+            facts.get(*fact_index).map(|fact| {
+                (
+                    binding.clone(),
+                    FactRef {
+                        fact_type: fact.fact_type.clone(),
+                        id: fact.id.clone(),
+                    },
+                )
+            })
+        })
+        .collect()
+}
+
+fn execute_action(action: &CompiledAction, hit: &Hit, ctx: &mut Context) -> Result<(), Error> {
     match action {
         CompiledAction::Assign { target, value } => execute_assign(target, value, hit, ctx),
         CompiledAction::Event { event, payload } => {
             execute_event(event, payload.as_ref(), hit, ctx)
         }
-        CompiledAction::Invoke { name, args } => {
-            execute_invoke(name, args.as_ref(), hit, ctx, actions)
-        }
+        CompiledAction::Invoke { name, args } => execute_invoke(name, args.as_ref(), hit, ctx),
     }
 }
 
@@ -86,13 +104,13 @@ fn execute_assign(
 
 fn execute_event(
     event: &str,
-    payload: Option<&Value>,
+    payload: Option<&Template>,
     hit: &Hit,
     ctx: &mut Context,
 ) -> Result<(), Error> {
     let scope = build_scope(hit, ctx.facts());
     let payload = match payload {
-        Some(payload) => render_template_value(payload, &scope)?,
+        Some(payload) => render_template(payload, &scope)?,
         None => Value::Object(serde_json::Map::new()),
     };
 
@@ -106,28 +124,21 @@ fn execute_event(
 
 fn execute_invoke(
     name: &str,
-    args: Option<&Value>,
+    args: Option<&Template>,
     hit: &Hit,
     ctx: &mut Context,
-    actions: &Actions,
 ) -> Result<(), Error> {
-    let Some(handler) = actions.get(name) else {
-        return Err(Error::new(
-            ErrorCode::InvokeActionNotRegistered,
-            format!("invoke action `{name}` is not registered"),
-        ));
-    };
-
     let scope = build_scope(hit, ctx.facts());
     let args = match args {
-        Some(args) => render_template_value(args, &scope)?,
+        Some(args) => render_template(args, &scope)?,
         None => Value::Object(serde_json::Map::new()),
     };
-    let output = handler(&args)?;
-
+    let bindings = build_bindings(hit, ctx.facts());
     ctx.push_invocation(Invocation {
         name: name.to_owned(),
-        output,
+        args,
+        rule_id: hit.rule_id.clone(),
+        bindings,
     });
 
     Ok(())
@@ -143,11 +154,12 @@ fn split_target(target: &str) -> Result<(&str, Vec<&str>), Error> {
     };
 
     let mut path = parts.collect::<Vec<_>>();
+    let targets_envelope = matches!(path.first(), Some(&"id" | &"type"));
     if path.first() == Some(&"data") {
         path.remove(0);
     }
 
-    if path.is_empty() || matches!(path.first(), Some(&"id" | &"type")) {
+    if path.is_empty() || targets_envelope {
         return Err(Error::new(
             ErrorCode::ActionTargetNotFound,
             format!("assign target `{target}` must point to fact data"),
@@ -161,7 +173,10 @@ fn assign_fact_path(fact: &mut Fact, path: &[&str], value: Value) -> Result<(), 
     let mut current = &mut fact.data;
 
     if !current.is_object() {
-        *current = Value::Object(serde_json::Map::new());
+        return Err(Error::new(
+            ErrorCode::FactInvalid,
+            "assign target fact data must be an object",
+        ));
     }
 
     for segment in &path[..path.len() - 1] {
@@ -198,60 +213,34 @@ fn assign_fact_path(fact: &mut Fact, path: &[&str], value: Value) -> Result<(), 
     Ok(())
 }
 
-fn render_template_value(value: &Value, scope: &Scope) -> Result<Value, Error> {
-    match value {
-        Value::String(value) => render_template_string(value, scope),
-        Value::Array(values) => values
+fn render_template(template: &Template, scope: &Scope) -> Result<Value, Error> {
+    match template {
+        Template::Value(value) => Ok(value.clone()),
+        Template::Expression(expr) => evaluate(expr, scope),
+        Template::Interpolation(parts) => {
+            let mut rendered = String::new();
+            for part in parts {
+                match part {
+                    TemplatePart::Text(text) => rendered.push_str(text),
+                    TemplatePart::Expression(expr) => {
+                        let value = evaluate(expr, scope)?;
+                        rendered.push_str(&template_value_to_string(&value));
+                    }
+                }
+            }
+            Ok(Value::String(rendered))
+        }
+        Template::Array(values) => values
             .iter()
-            .map(|value| render_template_value(value, scope))
+            .map(|value| render_template(value, scope))
             .collect::<Result<Vec<_>, Error>>()
             .map(Value::Array),
-        Value::Object(values) => values
+        Template::Object(values) => values
             .iter()
-            .map(|(key, value)| Ok((key.clone(), render_template_value(value, scope)?)))
+            .map(|(key, value)| Ok((key.clone(), render_template(value, scope)?)))
             .collect::<Result<serde_json::Map<_, _>, Error>>()
             .map(Value::Object),
-        value => Ok(value.clone()),
     }
-}
-
-fn render_template_string(value: &str, scope: &Scope) -> Result<Value, Error> {
-    let trimmed = value.trim();
-
-    if let Some(expr) = exact_template_expr(trimmed) {
-        return evaluate(&parse(expr)?, scope);
-    }
-
-    let mut rendered = String::new();
-    let mut rest = value;
-
-    while let Some(start) = rest.find("{{") {
-        let (before, after_start) = rest.split_at(start);
-        rendered.push_str(before);
-
-        let after_start = &after_start[2..];
-        let Some(end) = after_start.find("}}") else {
-            return Err(Error::new(
-                ErrorCode::ExpressionParseError,
-                "unterminated template expression",
-            ));
-        };
-
-        let expr = after_start[..end].trim();
-        let value = evaluate(&parse(expr)?, scope)?;
-        rendered.push_str(&template_value_to_string(&value));
-        rest = &after_start[end + 2..];
-    }
-
-    rendered.push_str(rest);
-    Ok(Value::String(rendered))
-}
-
-fn exact_template_expr(value: &str) -> Option<&str> {
-    value
-        .strip_prefix("{{")
-        .and_then(|value| value.strip_suffix("}}"))
-        .map(str::trim)
 }
 
 fn template_value_to_string(value: &Value) -> String {

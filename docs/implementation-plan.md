@@ -70,18 +70,6 @@ let output = engine.execute(facts)?;
 let output = rules::evaluate(rule_json, facts)?;
 ```
 
-需要注册函数、action、缓存、执行选项时，用 builder：
-
-```rust
-let engine = Engine::builder()
-    .function("string.contains", string_contains)
-    .action("risk.notify", notify)
-    .cache(cache)
-    .from_json(rule_json)?;
-
-let output = engine.execute(facts)?;
-```
-
 推荐公共 API：
 
 ```rust
@@ -92,15 +80,7 @@ pub struct Engine {
 impl Engine {
     pub fn from_json(input: impl AsRef<str>) -> Result<Self, Error>;
 
-    pub fn builder() -> Builder;
-
     pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
-
-    pub fn execute_with(
-        &self,
-        facts: impl IntoFacts,
-        options: ExecuteOptions,
-    ) -> Result<Output, Error>;
 }
 
 pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Output, Error> {
@@ -114,7 +94,7 @@ API 取向：
 - `Engine::from_json(rule_json)?.execute(facts)?` 作为最常用路径。
 - `Plan` 是 `Engine` 内部持有的可复用执行结构，不作为常规业务入口暴露。
 - `Raw`、`Typed`、`Compiled` 是编译管线内部结构，第一阶段最多 `pub(crate)`。
-- `Output` 是执行结果，业务代码可以读取命中规则、事件、修改后的 facts、调用结果和错误。
+- `Output` 是执行结果，业务代码可以读取命中规则、事件、修改后的 facts 和调用命令。
 
 ## 4. 推荐模块结构
 
@@ -154,12 +134,6 @@ src/
     policy.rs
     executor.rs
     context.rs
-  action.rs
-  action/
-    registry.rs
-    assign.rs
-    event.rs
-    invoke.rs
   observability.rs
   observability/
     fastrace.rs
@@ -233,7 +207,8 @@ pub struct Raw {
 }
 ```
 
-Raw 层尽量宽松，保留输入错误的上下文，方便返回清晰错误。该类型是内部编译结构，不作为常规业务 API 暴露。
+Raw 层严格对应 Canonical JSON Rule IR，未知字段直接拒绝；它保留尚未规范化的
+字符串和 JSON action/pattern，方便返回输入错误上下文。该类型不作为业务 API 暴露。
 
 ### 5.2 Typed
 
@@ -242,17 +217,10 @@ Typed 结构是规范化后的规则集。
 ```rust
 // in rules.rs, or model/typed.rs if modules are split later
 pub struct Typed {
-    pub schema_version: String,
-    pub id: SetId,
-    pub name: String,
-    pub mode: ExecutionMode,
+    pub id: String,
+    pub version: Option<String>,
     pub hit_policy: HitPolicy,
-    pub globals: Vec<GlobalParam>,
-    pub rules: Vec<Rule>,
-}
-
-pub enum ExecutionMode {
-    Stateless,
+    pub rules: Vec<TypedRule>,
 }
 
 pub enum HitPolicy {
@@ -270,6 +238,7 @@ Typed 层应该已经完成：
 - rule id 唯一性检查。
 - binding 名称检查。
 - action 类型检查。
+- Pattern 和 Action 已转换为强类型 enum，不再保存 `Vec<Value>`。
 
 ### 5.3 Expression AST
 
@@ -298,28 +267,24 @@ pub enum Expr {
 ```rust
 // in rules.rs, or model/compiled.rs if modules are split later
 pub struct Compiled {
-    pub id: SetId,
-    pub name: String,
+    pub id: String,
+    pub version: Option<String>,
     pub hit_policy: HitPolicy,
-    pub globals: Vec<CompiledGlobalParam>,
     pub rules: Vec<CompiledRule>,
 }
 
 pub struct CompiledRule {
     pub id: RuleId,
-    pub name: String,
-    pub enabled: bool,
     pub salience: i32,
     pub sequence: usize,
-    pub activation_group: Option<String>,
-    pub patterns: Vec<CompiledPattern>,
+    pub when: Vec<CompiledPattern>,
     pub actions: Vec<CompiledAction>,
 }
 
 pub struct CompiledPattern {
     pub binding: BindingName,
     pub fact_type: FactType,
-    pub where_expr: Expr,
+    pub where_expr: Option<Expr>,
     pub cardinality: Cardinality,
 }
 ```
@@ -329,17 +294,15 @@ pub struct CompiledPattern {
 ```rust
 // in rules.rs, or runtime.rs if modules are split later
 pub struct Plan {
-    pub compiled: Arc<Compiled>,
-    pub execution: ExecutionPlan,
-}
-
-pub struct ExecutionPlan {
-    pub rules: Vec<PlannedRule>,
-    pub policy_sort: PolicySort,
+    pub id: String,
+    pub version: Option<String>,
+    pub hit_policy: HitPolicy,
+    pub rules: Vec<CompiledRule>,
 }
 ```
 
-第一阶段 `ExecutionPlan` 可以很轻，不做复杂网络优化。
+第一阶段 `Plan` 不做复杂网络优化，但它是运行时直接消费的最终结构，不再包一层
+无行为的 `Compiled`。
 
 Plan 是 `Engine` 内部持有的可复用执行结构，不作为常规业务入口暴露。
 
@@ -358,14 +321,12 @@ pub struct Fact {
 ### 5.7 ExecutionContext
 
 ```rust
-pub struct ExecutionContext<'a> {
-    pub set_id: &'a SetId,
-    pub working_memory: WorkingMemory,
-    pub globals: EvalScope,
+pub struct Context {
+    pub facts: Vec<Fact>,
+    pub matched: Vec<Matched>,
     pub events: Vec<Event>,
     pub updated_facts: Vec<UpdatedFact>,
-    pub action_registry: &'a ActionRegistry,
-    pub function_registry: &'a FunctionRegistry,
+    pub invocations: Vec<Invocation>,
 }
 ```
 
@@ -395,8 +356,8 @@ EXPRESSION_PARSE_ERROR
 EXPRESSION_EVAL_ERROR
 ACTION_UNKNOWN_TYPE
 ACTION_TARGET_NOT_FOUND
-INVOKE_ACTION_NOT_REGISTERED
-FACT_TYPE_NOT_FOUND
+FACT_INVALID
+FACT_DUPLICATED_ID
 HIT_POLICY_CONFLICT
 ```
 
@@ -440,12 +401,6 @@ Engine { plan }
 ```rust
 impl Engine {
     pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
-
-    pub fn execute_with(
-        &self,
-        facts: impl IntoFacts,
-        options: ExecuteOptions,
-    ) -> Result<Output, Error>;
 }
 ```
 
@@ -490,7 +445,7 @@ list.contains(user.tags, 'vip')
 第一版使用朴素 matcher。
 
 ```rust
-fn match_rule(rule: &PlannedRule, wm: &WorkingMemory, ctx: &ExecutionContext) -> Result<Vec<BindingSet>, Error>;
+fn match_rule(rule: &CompiledRule, facts: &[Fact]) -> Result<Vec<BindingSet>, Error>;
 ```
 
 实现步骤：
@@ -500,7 +455,7 @@ fn match_rule(rule: &PlannedRule, wm: &WorkingMemory, ctx: &ExecutionContext) ->
 3. 对每个 binding 执行 where 表达式。
 4. 输出 binding sets。
 
-先实现 `cardinality = one`，再实现 `exists` 和 `not`。
+当前已实现 `cardinality = one / exists / not`。
 
 ## 11. Hit Policy 实现顺序
 
@@ -585,9 +540,9 @@ hitPolicy：
 
 规则：
 
-- name 必须注册。
+- name 是由宿主或 Flow Runtime 识别的命令名。
 - args 模板求值。
-- 第一阶段同步调用。
+- 规则引擎只把命令追加到 `Output.invocations`，不执行外部副作用。
 
 ## 13. Observability
 
@@ -638,7 +593,7 @@ ruleset_id + schema_version + content_hash
 - pattern binding 重复报错。
 - pattern 引用未知变量报错。
 - action type 未知报错。
-- invoke 未注册报错。
+- invoke name 为空报错。
 
 ### 15.2 表达式测试
 
@@ -674,7 +629,7 @@ ruleset_id + schema_version + content_hash
 
 - assign 修改 fact。
 - event 产生事件。
-- invoke 调用注册动作。
+- invoke 产生带 name、args、ruleId、bindings 的调用命令。
 - assign 目标不存在报错。
 - event payload 模板求值。
 - invoke args 模板求值。
@@ -701,7 +656,7 @@ ruleset_id + schema_version + content_hash
 - Lexer / Parser / AST。
 - 基础求值。
 - 字段访问。
-- 内置函数注册表。
+- 比较与 boolean 逻辑。
 
 ### M3：编译器
 
@@ -724,12 +679,21 @@ ruleset_id + schema_version + content_hash
 - Output。
 - updatedFacts / events。
 
-### M6：Action Registry
+### M6：Invocation Command
 
-- `Engine::action(name, handler)`。
-- `invoke` 调用注册动作。
+- `invoke` 只产生调用命令，不执行宿主函数。
 - `invoke.args` 模板求值。
-- Output.invocations 记录动作返回值。
+- `Output.invocations` 记录 name、args、ruleId、bindings。
+- 外部副作用、重试、超时和幂等由宿主或 Flow Runtime 负责。
+
+### M6.1：运行时加固
+
+- Canonical JSON 严格字段校验。
+- schemaVersion / mode 校验。
+- enabled 与 one / exists / not。
+- 表达式引用编译期校验。
+- event / invoke 模板预编译。
+- Fact envelope 校验和精确整数比较。
 
 ### M7：观测和缓存
 
@@ -776,4 +740,4 @@ Facts:
 - 生成一条 hit。
 - 执行 assign action。
 - 返回 updatedFacts，订单 discount 为 `0.8`。
-- 通过 observer/fastrace 记录关键阶段。
+- observer/fastrace 在 M7 接入后记录关键阶段。

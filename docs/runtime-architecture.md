@@ -183,16 +183,15 @@ Plan 是最终执行计划。
 
 特点：
 
-- rules 已按基础执行顺序预处理。
-- pattern 已按 fact type 建立索引信息。
-- policy 排序策略已确定。
-- action 已解析到具体 executor。
+- 保存原始 rule sequence，供 hit policy 稳定排序和错误路径定位。
+- hit policy 已转换为内部枚举。
+- rules 中的表达式与模板已经是 AST。
 - 可缓存复用。
 
-第一阶段 `Plan` 可以比较轻，只做：
+第一阶段 `Plan` 是运行时直接消费的只读结构，持有：
 
 ```text
-Compiled + fact type grouping + stable rule order + action executors
+rule set identity + typed hit policy + compiled rules
 ```
 
 后续再加入更复杂的 alpha/beta 网络。
@@ -205,15 +204,11 @@ ExecutionContext 表示一次规则执行。
 
 ```text
 ExecutionContext
-  setId
-  requestId
-  workingMemory
-  globals
+  facts
+  matched
   events
   updatedFacts
-  actionRegistry
-  functionRegistry
-  fastrace context/span
+  invocations
 ```
 
 ExecutionContext 不保存可长期复用的规则结构。
@@ -225,10 +220,8 @@ WorkingMemory 是一次执行中的 fact 容器。
 第一阶段 stateless：
 
 ```text
-WorkingMemory
-  factsByType: map<FactType, Fact[]>
-  factsById: map<FactId, Fact>
-  inputOrder: FactId[]
+facts: Fact[]
+matcher 每次执行建立 factsByType 索引
 ```
 
 后续 stateful 可扩展：
@@ -296,7 +289,7 @@ pattern.cardinality = one
 - pattern binding 唯一。
 - pattern 不引用后面尚未绑定的变量。
 - assign target 必须指向已绑定 fact。
-- invoke action 必须已注册。
+- invoke name 非空，args 中的表达式只能引用当前及前序 binding。
 - function 必须在白名单中。
 
 ### 4.4 Compile Expressions
@@ -338,6 +331,9 @@ pattern.cardinality = one
 7. 执行 Actions。
 8. 返回 Output。
 ```
+
+Matcher 基于执行开始时的 facts 一次性生成 hits，不因 `assign` 重新匹配。Action
+阶段按选定 hit 的顺序读取和修改当前 facts，因此后续 Action 可见前序修改。
 
 ## 6. 多事实匹配
 
@@ -397,7 +393,7 @@ hitPolicy 处理：
 activationGroup 处理：
 
 ```text
-如果某个 activationGroup 的 hit 已执行，跳过同组后续 hit。
+activationGroup 属于后续能力；当前非空配置在加载阶段直接拒绝。
 ```
 
 说明：`policy.rs` 对齐 Drools Agenda 的冲突解决语义，但首版代码不命名为完整 Agenda。
@@ -416,9 +412,14 @@ Action Executor 负责执行 then actions。
 
 - action 按规则中 `then` 数组顺序执行。
 - `assign` 修改当前 ExecutionContext 中的 fact。
+- `assign` 不允许修改 envelope 的 `id` / `type`，显式 `data.id` / `data.type`
+  仍属于业务 data。
 - `event` 追加事件到 ExecutionContext.events。
-- `invoke` 调用 Action Registry 中的白名单动作。
+- `invoke` 把渲染后的调用命令追加到 ExecutionContext.invocations。
 - action 失败默认使当前规则执行失败，是否继续执行后续规则后续通过 error policy 扩展。
+
+规则内核不执行 `invoke` 对应的外部副作用。宿主或后续 Flow Runtime 消费
+`Output.invocations`，并负责调用、超时、重试、幂等和失败策略。
 
 ## 9. Output
 
@@ -426,21 +427,20 @@ Action Executor 负责执行 then actions。
 
 ```json
 {
-  "rulesetId": "order_risk_rules",
-  "success": true,
+  "id": "order_risk_rules",
+  "version": "2026-07-10",
   "matched": [
     {
       "ruleId": "high_risk_order",
-      "ruleName": "高风险订单",
       "bindings": {
-        "user": "User:user_001",
-        "order": "Order:order_001"
+        "order": { "type": "Order", "id": "order_001" }
       }
     }
   ],
   "events": [],
   "updatedFacts": [],
-  "errors": []
+  "invocations": [],
+  "facts": []
 }
 ```
 
@@ -448,16 +448,19 @@ Action Executor 负责执行 then actions。
 
 | 字段 | 说明 |
 |---|---|
-| `rulesetId` | 规则集 ID |
-| `success` | 本次执行是否成功 |
-| `matched` | 已执行的规则及绑定摘要 |
+| `id` | 规则集 ID |
+| `version` | 规则集版本 |
+| `matched` | 已执行的规则及其 fact bindings |
 | `events` | event 产生的事件 |
 | `updatedFacts` | assign 修改过的 facts |
-| `errors` | 执行错误 |
+| `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
+| `facts` | action 执行后的最终 facts |
+
+失败通过 `Result<Output, Error>` 返回，Output 只表示成功执行后的业务结果。
 
 ## 10. 链路追踪
 
-规则引擎不自研 Trace 结构，统一使用 `fast/fastrace` 做链路追踪。
+规则引擎不自研 Trace 结构，后续统一使用 `fast/fastrace` 做链路追踪。当前版本尚未接入 observer。
 
 建议在以下阶段埋点：
 
@@ -524,8 +527,8 @@ rulesetId + version + contentHash
 - Plan 只读，可多线程共享。
 - ExecutionContext 每次执行独立创建。
 - WorkingMemory 每次执行独立创建。
-- Action Registry 和 Function Registry 只读共享。
-- invoke action 如果有副作用，由 action 实现方保证线程安全。
+- Output 不跨执行共享。
+- invoke 不在规则内核执行副作用，因此不引入宿主 handler 的并发约束。
 
 ## 13. MVP 范围
 
@@ -534,7 +537,8 @@ rulesetId + version + contentHash
 - Engine::from_json / Engine::execute。
 - JSON Rule IR 加载。
 - JSON Schema 校验。
-- Raw / Typed / Compiled / Plan 内部管线。
+- Raw / Typed / Compiled / Plan 内部管线；Typed 已完成结构枚举化，Compiled
+  持有表达式与模板 AST，Plan 是运行时入口结构。
 - 表达式 AST 编译。
 - Stateless WorkingMemory。
 - 朴素多事实匹配。

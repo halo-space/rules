@@ -35,7 +35,7 @@ JSON Rule ────────────────┘
 
 ```text
 1. 接收符合本规范的 JSON Rule IR。
-2. JSON Schema 校验。
+2. 严格结构和语义校验，未知字段直接报错。
 3. JSON 反序列化为强类型 RuleSet 结构。
 4. 表达式字符串解析为 Expression AST。
 5. RuleSet 编译为执行计划。
@@ -65,12 +65,12 @@ JSON Rule ────────────────┘
 |---|---|---:|---|---|
 | `schemaVersion` | string | 是 | 无 | Rule IR schema 版本 |
 | `id` | string | 是 | 无 | 规则集唯一标识 |
-| `name` | string | 是 | 无 | 规则集名称 |
+| `name` | string | 否 | 无 | 规则集名称 |
 | `description` | string | 否 | `""` | 描述 |
 | `mode` | enum | 否 | `stateless` | 执行模式，第一阶段只支持 `stateless` |
 | `hitPolicy` | enum | 否 | `all` | 规则集命中策略 |
-| `imports` | array | 否 | `[]` | 类型/函数引用声明，第一阶段可为空 |
-| `globals` | array | 否 | `[]` | 全局参数声明 |
+| `imports` | array | 否 | `[]` | 预留字段，当前必须为空 |
+| `globals` | array | 否 | `[]` | 预留字段，当前必须为空 |
 | `rules` | array | 是 | 无 | 规则列表 |
 | `metadata` | object | 否 | `{}` | 扩展元数据 |
 
@@ -99,17 +99,17 @@ JSON Rule ────────────────┘
 | `all` | 执行所有命中的规则 |
 | `first` | 按 hit policy 排序后只执行第一条命中规则 |
 | `priority` | 执行最高优先级规则；若同优先级多条命中，按稳定排序继续执行 |
+| `unique` | 期望最多一条规则命中，超过一条视为冲突 |
 
 后续可扩展：
 
 | 值 | 说明 |
 |---|---|
-| `unique` | 期望最多一条规则命中，超过一条视为冲突 |
 | `collect` | 只收集命中结果，不执行 action |
 
 ## 5. GlobalParam
 
-全局参数用于规则集内复用表达式或常量。
+全局参数用于规则集内复用表达式或常量。该结构是目标规范，当前运行时尚未实现，非空 `globals` 会在加载阶段被拒绝。
 
 ```json
 {
@@ -158,14 +158,14 @@ JSON Rule ────────────────┘
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---:|---|---|
 | `id` | string | 是 | 无 | 规则唯一标识，规则集内唯一 |
-| `name` | string | 是 | 无 | 规则名称 |
+| `name` | string | 否 | 无 | 规则名称 |
 | `description` | string | 否 | `""` | 规则描述 |
 | `enabled` | boolean | 否 | `true` | 是否启用 |
 | `salience` | integer | 否 | `0` | 优先级，数值越大越先执行 |
-| `agendaGroup` | string/null | 否 | `null` | Agenda 分组 |
-| `activationGroup` | string/null | 否 | `null` | 互斥激活组 |
-| `noLoop` | boolean | 否 | `false` | 防止规则因自身 action 更新 fact 后重新激活 |
-| `localParams` | array | 否 | `[]` | 规则级本地参数 |
+| `agendaGroup` | string/null | 否 | `null` | 预留字段，当前必须为 `null` 或省略 |
+| `activationGroup` | string/null | 否 | `null` | 预留字段，当前必须为 `null` 或省略 |
+| `noLoop` | boolean | 否 | `false` | 预留字段，当前只能为 `false` 或省略 |
+| `localParams` | array | 否 | `[]` | 预留字段，当前必须为空 |
 | `when` | array | 是 | 无 | Pattern 列表 |
 | `then` | array | 是 | 无 | Action 列表 |
 | `metadata` | object | 否 | `{}` | 扩展元数据 |
@@ -179,7 +179,7 @@ JSON Rule ────────────────┘
 
 ## 7. LocalParam
 
-LocalParam 用于拆分复杂表达式。
+LocalParam 用于拆分复杂表达式。该结构是目标规范，当前运行时尚未实现，非空 `localParams` 会在加载阶段被拒绝。
 
 ```json
 {
@@ -291,7 +291,9 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 约束：
 
 - `target` 必须指向已绑定 fact。
-- 第一阶段只允许修改 fact `data` 下的字段或结构化 fact 的公开字段。
+- `order.riskLevel` 是 `order.data.riskLevel` 的简写。
+- `order.id` 和 `order.type` 是只读 envelope 字段；`order.data.id` 和
+  `order.data.type` 明确指向业务 data，可以修改。
 - 不允许修改 globals。
 - 不允许修改未绑定变量。
 
@@ -326,7 +328,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 ### 9.3 invoke
 
-调用白名单动作。
+产生交给宿主或 Flow Runtime 的调用命令。
 
 ```json
 {
@@ -344,14 +346,14 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---:|---|
 | `type` | string | 是 | 固定为 `invoke` |
-| `name` | string | 是 | 注册动作名 |
+| `name` | string | 是 | 调用命令名 |
 | `args` | object | 否 | 参数模板 |
 
 约束：
 
-- `name` 必须存在于 Action Registry。
-- 第一阶段 invoke 默认同步执行。
-- invoke 的错误处理策略后续通过 `onError` 扩展。
+- `name` 不能为空，由宿主或 Flow Runtime 解释。
+- 规则引擎渲染 `args` 后追加调用命令，不执行外部副作用。
+- 调用的超时、重试、幂等和错误策略属于宿主或 Flow Runtime。
 
 ## 10. Fact 输入格式
 
@@ -373,7 +375,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---:|---|
 | `type` | string | 是 | fact 类型 |
-| `id` | string | 否 | fact 标识；缺省时由运行时生成 |
+| `id` | string | 是 | fact 标识 |
 | `data` | object | 是 | fact 数据 |
 
 表达式访问规则：
@@ -430,7 +432,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 5. 按 hit policy 排序。
 6. 根据 hitPolicy 选择要执行的 Hits。
 7. 执行 then actions。
-8. 记录业务结果，并通过 fastrace 采集执行链路。
+8. 记录业务结果；fastrace 采集在后续观测里程碑接入。
 9. 返回 Output。
 ```
 
@@ -446,6 +448,10 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 规则 B 不会因为 A 的 assign 在同一轮重新激活
 ```
 
+所有 hits 都基于执行开始时的输入 facts 生成。进入 Action 阶段后，hits 按 policy
+顺序执行，后续 Action 会读取到前序 `assign` 修改后的当前 facts；这种可见性不会触发
+条件重新求值或产生新 hit。
+
 如果需要依赖链，第一阶段建议拆到流程层多次执行 RuleSet，或者后续引入 stateful/incremental 模式。
 
 ### 12.3 一条规则多组绑定
@@ -460,9 +466,9 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 => 默认执行 3 次 then
 ```
 
-### 12.4 activationGroup
+### 12.4 activationGroup（后续能力）
 
-同一个 `activationGroup` 内，如果某个 hit 被执行，则取消同组其他未执行 hit。
+同一个 `activationGroup` 内，如果某个 hit 被执行，则取消同组其他未执行 hit。当前版本尚未实现该能力，非空配置会在加载阶段被拒绝。
 
 第一阶段语义：
 
@@ -475,13 +481,29 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 ```json
 {
-  "rulesetId": "order_risk_rules",
-  "success": true,
-  "matchedRules": [],
-  "failedRules": [],
+  "id": "order_risk_rules",
+  "version": "2026-07-10",
+  "matched": [
+    {
+      "ruleId": "high_risk_order",
+      "bindings": {
+        "order": { "type": "Order", "id": "order_001" }
+      }
+    }
+  ],
   "events": [],
   "updatedFacts": [],
-  "errors": []
+  "invocations": [
+    {
+      "name": "risk.notify",
+      "args": { "orderId": "order_001" },
+      "ruleId": "high_risk_order",
+      "bindings": {
+        "order": { "type": "Order", "id": "order_001" }
+      }
+    }
+  ],
+  "facts": []
 }
 ```
 
@@ -489,15 +511,15 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 | 字段 | 说明 |
 |---|---|
-| `rulesetId` | 规则集 ID |
-| `success` | 执行是否成功；规则未命中不等于失败 |
-| `matchedRules` | 命中并执行的规则结果 |
-| `failedRules` | 条件未满足的规则诊断信息 |
+| `id` | 规则集 ID |
+| `version` | 规则集版本 |
+| `matched` | 命中规则及其 fact bindings |
 | `events` | event 产生的事件 |
 | `updatedFacts` | 被 assign 修改过的 facts |
-| `errors` | 执行错误列表 |
+| `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
+| `facts` | action 执行后的最终 facts |
 
-详细执行链路不放入 Output，统一通过 `fast/fastrace` 采集。
+执行失败通过 `Result<Output, Error>` 返回，不在成功的 Output 中混入 `success/errors`。详细执行链路不放入 Output，后续统一通过 `fast/fastrace` 采集。
 
 ## 14. 错误码建议
 
@@ -507,28 +529,25 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `RULE_DUPLICATED_ID` | 规则 ID 重复 |
 | `PATTERN_DUPLICATED_BINDING` | Pattern 绑定变量重复 |
 | `PATTERN_UNKNOWN_REFERENCE` | Pattern 引用了未知变量 |
+| `EXPRESSION_UNKNOWN_REFERENCE` | Action 或模板表达式引用了未知变量 |
 | `EXPRESSION_PARSE_ERROR` | 表达式解析失败 |
 | `EXPRESSION_EVAL_ERROR` | 表达式执行失败 |
 | `ACTION_UNKNOWN_TYPE` | 未知 action 类型 |
 | `ACTION_TARGET_NOT_FOUND` | assign 目标不存在 |
-| `INVOKE_ACTION_NOT_REGISTERED` | invoke 动作未注册 |
-| `FACT_TYPE_NOT_FOUND` | 找不到指定 fact type |
+| `FACT_INVALID` | fact envelope 不合法 |
+| `FACT_DUPLICATED_ID` | 同一 fact type 下存在重复 id |
+| `HIT_POLICY_CONFLICT` | hitPolicy 约束与实际命中数量冲突 |
 
 ## 15. 版本演进
 
-Rule IR 使用 `schemaVersion` 控制兼容性。
-
-兼容原则：
-
-- 小版本新增可选字段。
-- 不删除已有字段。
-- 不改变已有字段语义。
-- 破坏性变更升级主版本。
+Rule IR 使用 `schemaVersion` 标识格式版本。当前 `1.0` 是仓库开发阶段使用的格式号，
+尚未形成对外发布的兼容承诺；项目早期发现结构或语义问题时直接修正规范和实现，不保留
+兼容分支。首次正式发布后再制定版本兼容策略。
 
 示例：
 
 ```text
-1.0：stateless + JSON/DSL + 多事实匹配 + 基础 actions
+1.0（开发中）：stateless + JSON Rule IR + 多事实匹配 + 基础 actions
 1.1：Decision Table 编译字段扩展
 1.2：Flow Node 引用信息扩展
 2.0：stateful/incremental 语义

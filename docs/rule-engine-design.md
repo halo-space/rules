@@ -113,7 +113,7 @@ Action 是规则命中后执行的动作。第一阶段只支持受控动作，�
 
 - `assign`：修改 fact 字段。
 - `event`：产生事件。
-- `invoke`：调用白名单动作。
+- `invoke`：产生交给宿主或 Flow Runtime 的调用命令。
 
 ## 4. 总体架构
 
@@ -375,18 +375,14 @@ Decision Table 的规则：
 
 表达式引擎是 JSON Rule、DSL Rule、Decision Table、Flow Edge Condition 的共同基础。
 
-第一阶段支持能力：
+当前已实现能力：
 
 - 字段访问：`order.amount`。
 - 比较：`>`, `>=`, `<`, `<=`, `==`, `!=`。
 - 逻辑：`&&`, `||`, `!`。
-- 算术：`+`, `-`, `*`, `/`, `%`。
-- 字符串：`contains`, `startsWith`, `endsWith`。
-- 集合：`any`, `all`, `none`, `count`。
-- 日期：`before`, `after`, `between`。
-- 空值安全：`user.address?.city`。
 - 变量引用：`order.userId == user.id`。
-- 白名单函数：`string.contains(user.tags, 'vip')`。
+
+后续目标能力：算术、字符串/集合/日期纯函数、显式空值安全访问和函数调用。
 
 不支持：
 
@@ -448,11 +444,11 @@ Hit 包含：
 
 - `salience`：优先级排序。
 - `enabled`：规则启停。
-- `noLoop`：防止自身重复激活。
-- `activationGroup`：互斥组，组内一条规则执行后取消其他 hit。该能力后续随完整 Agenda 语义实现。
 
 后续支持：
 
+- `noLoop`：防止自身重复激活。
+- `activationGroup`：互斥组，组内一条规则执行后取消其他 hit。
 - `agendaGroup` focus。
 - `ruleflowGroup`。
 - timer。
@@ -492,7 +488,7 @@ Hit 包含：
 
 ### 12.3 invoke
 
-调用白名单动作。
+产生定向调用命令。
 
 ```json
 {
@@ -504,68 +500,45 @@ Hit 包含：
 }
 ```
 
-`invoke` 不直接暴露任意宿主函数，必须通过注册表声明。
+规则引擎只渲染 `args` 并把命令写入 `Output.invocations`，不直接调用宿主函数。
+宿主或后续 Flow Runtime 负责执行副作用以及超时、重试和幂等控制。
 
 ## 13. Output 和链路追踪
 
-规则执行结果保留业务必要输出；详细链路、性能和调试信息通过 `fast/fastrace` 采集，不在规则引擎中自研完整 Trace 结构。
+规则执行结果保留业务必要输出；详细链路、性能和调试信息后续通过 `fast/fastrace` 采集，不在规则引擎中自研完整 Trace 结构。
 
 Output 示例：
 
 ```json
 {
-  "rulesetId": "order_risk_rules",
-  "success": true,
-  "matchedRules": [
+  "id": "order_risk_rules",
+  "version": "2026-07-10",
+  "matched": [
     {
       "ruleId": "high_risk_order",
-      "ruleName": "高风险订单",
-      "success": true,
       "bindings": {
-        "user": "User:user_001",
-        "order": "Order:order_001"
-      },
-      "actions": [
-        {
-          "type": "assign",
-          "target": "order.riskLevel",
-          "oldValue": null,
-          "newValue": "high"
-        },
-        {
-          "type": "event",
-          "event": "RiskDetected"
-        }
-      ]
-    }
-  ],
-  "failedRules": [
-    {
-      "ruleId": "vip_discount",
-      "ruleName": "VIP 大额订单折扣",
-      "success": false,
-      "failedConditions": [
-        {
-          "expression": "user.level == 'vip'",
-          "actual": "new"
-        }
-      ]
+        "order": { "type": "Order", "id": "order_001" }
+      }
     }
   ],
   "events": [
     {
-      "type": "RiskDetected",
+      "name": "RiskDetected",
       "payload": {
         "orderId": "order_001",
         "riskLevel": "high"
       }
     }
   ],
-  "updatedFacts": []
+  "updatedFacts": [],
+  "invocations": [],
+  "facts": []
 }
 ```
 
-fastrace 埋点需要覆盖：
+失败通过 `Result<Output, Error>` 返回；当前 Output 不包含失败条件诊断，详细诊断后续交给 fastrace。
+
+后续 fastrace 埋点需要覆盖：
 
 - 哪些规则被评估。
 - 哪些规则命中。
@@ -695,7 +668,7 @@ fastrace 埋点需要覆盖：
 
 说明：
 
-- 当前 matcher 先保持朴素实现，保证语义和 API 稳定。
+- 当前 matcher 先保持朴素实现，优先验证语义正确性。
 - Drools 的 Working Memory、Pattern Matching、Agenda、Rule Execution 是核心参考模型。
 - Drools 的 Rete/Phreak 属于后续性能优化，不在第一阶段强行实现。
 
@@ -745,7 +718,7 @@ fastrace 埋点需要覆盖：
 - 规则负责判断和推导，流程负责步骤和动作。
 - 表达式能力受控，默认不允许任意代码执行。
 - 多事实匹配是一等能力。
-- 执行结果保留业务解释信息，执行链路通过 fastrace 观测。
+- 执行结果保留业务解释信息，执行链路在 observer 接入后通过 fastrace 观测。
 - 先做 stateless，再做 stateful。
 - 先做朴素匹配，再做网络优化。
 - 扩展点必须显式注册，避免隐式调用宿主能力。

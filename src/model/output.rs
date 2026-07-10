@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,19 +18,6 @@ pub struct Output {
 }
 
 impl Output {
-    #[must_use]
-    pub fn new(id: String, version: Option<String>, facts: Vec<Fact>) -> Self {
-        Self {
-            id,
-            version,
-            matched: Vec::new(),
-            events: Vec::new(),
-            updated_facts: Vec::new(),
-            invocations: Vec::new(),
-            facts,
-        }
-    }
-
     pub(crate) fn from_parts(
         id: String,
         version: Option<String>,
@@ -54,6 +43,15 @@ impl Output {
 #[serde(rename_all = "camelCase")]
 pub struct Matched {
     pub rule_id: String,
+    pub bindings: BTreeMap<String, FactRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FactRef {
+    #[serde(rename = "type")]
+    pub fact_type: String,
+    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,5 +74,7 @@ pub struct UpdatedFact {
 #[serde(rename_all = "camelCase")]
 pub struct Invocation {
     pub name: String,
-    pub output: Value,
+    pub args: Value,
+    pub rule_id: String,
+    pub bindings: BTreeMap<String, FactRef>,
 }

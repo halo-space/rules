@@ -14,8 +14,8 @@ events and update facts.
 - Compile `assign`, `event`, and `invoke` action structures.
 - Execute `assign` actions against bound facts.
 - Execute `event` actions into output events.
-- Keep `invoke` accepted by the compiler but not executable until an action
-  registry exists.
+- Execute `invoke` by appending a directed command to output without calling
+  host code.
 - Return updated facts and final facts in `Output`.
 
 ## Impact
@@ -23,4 +23,4 @@ events and update facts.
 - Condition-only rules become action-producing rules.
 - `Engine::execute` now returns `matched`, `events`, `updatedFacts`, and mutated
   `facts`.
-- The next change can add action/function registries for `invoke`.
+- External invocation execution remains outside the rules runtime.

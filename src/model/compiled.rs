@@ -3,21 +3,16 @@ use serde_json::Value;
 use crate::expression::Expr;
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub(crate) struct Compiled {
-    pub schema_version: String,
     pub id: String,
     pub version: Option<String>,
-    pub mode: String,
-    pub hit_policy: String,
+    pub hit_policy: HitPolicy,
     pub rules: Vec<CompiledRule>,
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub(crate) struct CompiledRule {
     pub id: String,
-    pub name: Option<String>,
     pub salience: i32,
     pub sequence: usize,
     pub when: Vec<CompiledPattern>,
@@ -28,6 +23,7 @@ pub(crate) struct CompiledRule {
 pub(crate) struct CompiledPattern {
     pub fact_type: String,
     pub binding: String,
+    pub cardinality: Cardinality,
     pub where_expr: Option<Expr>,
 }
 
@@ -39,10 +35,27 @@ pub(crate) enum CompiledAction {
     },
     Event {
         event: String,
-        payload: Option<Value>,
+        payload: Option<Template>,
     },
     Invoke {
         name: String,
-        args: Option<Value>,
+        args: Option<Template>,
     },
 }
+
+#[derive(Debug, Clone)]
+pub(crate) enum Template {
+    Value(Value),
+    Expression(Expr),
+    Interpolation(Vec<TemplatePart>),
+    Array(Vec<Template>),
+    Object(Vec<(String, Template)>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum TemplatePart {
+    Text(String),
+    Expression(Expr),
+}
+
+pub(crate) use super::typed::{Cardinality, HitPolicy};

@@ -1,7 +1,7 @@
 # Tasks: Add Rules Engine M1
 
 - [x] Add OpenSpec project and change documents.
-- [x] Add Rust 1.96.1 crate baseline.
+- [x] Add Rust 1.97.0 crate baseline.
 - [x] Add public `Engine::from_json`.
 - [x] Add public `Engine::execute`.
 - [x] Add `evaluate` convenience function.

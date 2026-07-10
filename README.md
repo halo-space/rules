@@ -4,14 +4,17 @@ A Rust rules engine focused on decision logic and lightweight rule orchestration
 
 Current baseline:
 
-- Rust 1.96.1
+- Rust 1.97.0
 - Edition 2024
 - JSON Rule IR first
 - OpenSpec-style change tracking under `openspec/`
 - Internal expression engine for `where` parsing and JSON-backed evaluation
 - Simple matcher for condition-only rules
 - Hit policy ordering: `all` / `first` / `priority` / `unique`
-- Action executor for `assign`, `event`, and registry-backed `invoke`
+- Action executor for `assign`, `event`, and command-producing `invoke`
+- Strict Rule IR validation for schema `1.0` and stateless execution
+- Pattern cardinality: `one` / `exists` / `not`
+- Compile-time expression reference and action-template validation
 
 Current public API:
 
@@ -45,15 +48,26 @@ let output = engine.execute(vec![Fact::new("order", "order-1", json!({ "amount":
 assert_eq!(output.matched[0].rule_id, "high_risk_order");
 ```
 
-Registered actions can be called with `invoke`:
+`invoke` renders a directed command into `Output.invocations`; the host or a
+future Flow Runtime is responsible for external side effects:
 
-```rust
-let output = Engine::from_json(rule_json)?
-    .action("risk.notify", |args| {
-        Ok(json!({
-            "accepted": true,
-            "orderId": args["orderId"]
-        }))
-    })
-    .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))?;
+```json
+{
+  "type": "invoke",
+  "name": "risk.notify",
+  "args": { "orderId": "{{order.id}}" }
+}
 ```
+
+Facts use the canonical JSON envelope when serialized:
+
+```json
+{
+  "type": "order",
+  "id": "order-1",
+  "data": { "amount": 10000 }
+}
+```
+
+The current runtime accepts schema version `1.0` in `stateless` mode. Unknown
+fields and unsupported semantic options are rejected during `Engine::from_json`.

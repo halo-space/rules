@@ -1,4 +1,4 @@
-use rules::{Engine, ErrorCode, Fact};
+use rules::{Engine, Fact};
 use serde_json::json;
 
 #[test]
@@ -31,6 +31,60 @@ fn assign_action_updates_fact_and_records_updated_fact() {
     assert_eq!(output.updated_facts[0].path, "order.riskLevel");
     assert_eq!(output.updated_facts[0].value, json!("high"));
     assert_eq!(output.facts[0].data["riskLevel"], json!("high"));
+}
+
+#[test]
+fn explicit_data_path_can_update_fields_named_id_or_type() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "action_rules",
+      "rules": [
+        {
+          "id": "assign_business_id",
+          "when": [
+            { "type": "order", "as": "order" }
+          ],
+          "then": [
+            { "type": "assign", "target": "order.data.id", "value": "'business-2'" }
+          ]
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("valid rule json")
+        .execute(Fact::new("order", "order-1", json!({ "id": "business-1" })))
+        .expect("execute should work");
+
+    assert_eq!(output.facts[0].id, "order-1");
+    assert_eq!(output.facts[0].data["id"], json!("business-2"));
+}
+
+#[test]
+fn assign_cannot_update_fact_envelope_identity() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "action_rules",
+      "rules": [
+        {
+          "id": "assign_envelope_id",
+          "when": [
+            { "type": "order", "as": "order" }
+          ],
+          "then": [
+            { "type": "assign", "target": "order.id", "value": "'order-2'" }
+          ]
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("fact envelope must be read-only");
+
+    assert_eq!(error.code(), &rules::ErrorCode::ActionTargetNotFound);
 }
 
 #[test]
@@ -78,41 +132,7 @@ fn event_action_appends_event_with_rendered_payload() {
 }
 
 #[test]
-fn invoke_action_without_registry_returns_error() {
-    let input = r#"
-    {
-      "schemaVersion": "1.0",
-      "id": "action_rules",
-      "rules": [
-        {
-          "id": "invoke_notify",
-          "when": [
-            { "type": "order", "as": "order", "where": "order.amount >= 10000" }
-          ],
-          "then": [
-            {
-              "type": "invoke",
-              "name": "risk.notify",
-              "args": {
-                "orderId": "{{order.id}}"
-              }
-            }
-          ]
-        }
-      ]
-    }
-    "#;
-
-    let error = Engine::from_json(input)
-        .expect("valid rule json")
-        .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
-        .expect_err("invoke should require registry");
-
-    assert_eq!(error.code(), &ErrorCode::InvokeActionNotRegistered);
-}
-
-#[test]
-fn invoke_action_runs_registered_handler_and_records_output() {
+fn invoke_action_appends_rendered_command() {
     let input = r#"
     {
       "schemaVersion": "1.0",
@@ -129,7 +149,8 @@ fn invoke_action_runs_registered_handler_and_records_output() {
               "name": "risk.notify",
               "args": {
                 "orderId": "{{order.id}}",
-                "amount": "{{order.amount}}"
+                "amount": "{{order.amount}}",
+                "closing": "{{ '}}' }}"
               }
             }
           ]
@@ -140,17 +161,77 @@ fn invoke_action_runs_registered_handler_and_records_output() {
 
     let output = Engine::from_json(input)
         .expect("valid rule json")
-        .action("risk.notify", |args| {
-            Ok(json!({
-                "accepted": true,
-                "orderId": args["orderId"]
-            }))
-        })
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
 
     assert_eq!(output.invocations.len(), 1);
-    assert_eq!(output.invocations[0].name, "risk.notify");
-    assert_eq!(output.invocations[0].output["accepted"], json!(true));
-    assert_eq!(output.invocations[0].output["orderId"], json!("order-1"));
+    let invocation = &output.invocations[0];
+    assert_eq!(invocation.name, "risk.notify");
+    assert_eq!(invocation.rule_id, "invoke_notify");
+    assert_eq!(invocation.args["orderId"], json!("order-1"));
+    assert_eq!(invocation.args["amount"], json!(10000));
+    assert_eq!(invocation.args["closing"], json!("}}"));
+    assert_eq!(invocation.bindings["order"].fact_type, "order");
+    assert_eq!(invocation.bindings["order"].id, "order-1");
+
+    let value = serde_json::to_value(invocation).expect("invocation should serialize");
+    assert_eq!(value["ruleId"], json!("invoke_notify"));
+    assert_eq!(value["bindings"]["order"]["type"], json!("order"));
+    assert!(value.get("output").is_none());
+}
+
+#[test]
+fn matching_uses_input_snapshot_while_actions_observe_prior_assignments() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "snapshot_rules",
+      "rules": [
+        {
+          "id": "promote",
+          "salience": 20,
+          "when": [
+            { "type": "order", "as": "order", "where": "order.status == 'new'" }
+          ],
+          "then": [
+            { "type": "assign", "target": "order.status", "value": "'approved'" }
+          ]
+        },
+        {
+          "id": "observe_selected_hit",
+          "salience": 10,
+          "when": [
+            { "type": "order", "as": "order", "where": "order.status == 'new'" }
+          ],
+          "then": [
+            {
+              "type": "event",
+              "event": "Observed",
+              "payload": { "status": "{{order.status}}" }
+            }
+          ]
+        },
+        {
+          "id": "must_not_reactivate",
+          "when": [
+            { "type": "order", "as": "order", "where": "order.status == 'approved'" }
+          ],
+          "then": [
+            { "type": "event", "event": "Reactivated" }
+          ]
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("valid rule json")
+        .execute(Fact::new("order", "order-1", json!({ "status": "new" })))
+        .expect("execution should work");
+
+    assert_eq!(output.matched.len(), 2);
+    assert_eq!(output.events.len(), 1);
+    assert_eq!(output.events[0].name, "Observed");
+    assert_eq!(output.events[0].payload["status"], json!("approved"));
+    assert_eq!(output.facts[0].data["status"], json!("approved"));
 }

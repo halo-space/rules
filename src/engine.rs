@@ -1,17 +1,16 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::action::Actions;
 use crate::compiler;
-use crate::error::Error;
+use crate::error::{Error, ErrorCode};
 use crate::model::{Fact, Output, Plan};
 use crate::runtime;
 
 #[derive(Debug, Clone)]
 pub struct Engine {
     plan: Arc<Plan>,
-    actions: Actions,
 }
 
 impl Engine {
@@ -26,18 +25,7 @@ impl Engine {
 
         Ok(Self {
             plan: Arc::new(plan),
-            actions: Actions::default(),
         })
-    }
-
-    /// Registers a synchronous action handler for `invoke`.
-    #[must_use]
-    pub fn action<F>(mut self, name: impl Into<String>, handler: F) -> Self
-    where
-        F: Fn(&Value) -> Result<Value, Error> + Send + Sync + 'static,
-    {
-        self.actions.insert(name, handler);
-        self
     }
 
     /// Executes this engine with facts.
@@ -45,18 +33,59 @@ impl Engine {
     /// # Errors
     ///
     /// Returns an error when facts cannot be converted into the runtime fact
-    /// representation.
+    /// representation or runtime execution fails.
     pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error> {
         let facts = facts.into_facts()?;
+        validate_facts(&facts)?;
         let ctx = runtime::Context::new(facts);
-        let hits = runtime::match_rules(self.plan.compiled(), ctx.facts())?;
-        let hits = runtime::apply(hits, self.plan.compiled().hit_policy.as_str())?;
-        let ctx = runtime::execute(self.plan.compiled(), &hits, ctx, &self.actions)?;
+        let hits = runtime::match_rules(self.plan.rules(), ctx.facts())?;
+        let hits = runtime::apply(hits, self.plan.hit_policy())?;
+        let ctx = runtime::execute(self.plan.rules(), &hits, ctx)?;
 
         Ok(ctx.into_output(
             self.plan.id().to_owned(),
             self.plan.version().map(ToOwned::to_owned),
         ))
+    }
+}
+
+fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
+    let mut identities = HashSet::new();
+    for fact in facts {
+        if fact.fact_type.trim().is_empty() {
+            return Err(Error::new(ErrorCode::FactInvalid, "fact type is empty"));
+        }
+        if fact.id.trim().is_empty() {
+            return Err(Error::new(ErrorCode::FactInvalid, "fact id is empty"));
+        }
+        if !fact.data.is_object() {
+            return Err(Error::new(
+                ErrorCode::FactInvalid,
+                format!(
+                    "fact `{}` data must be a JSON object, found {}",
+                    fact.id,
+                    json_type_name(&fact.data),
+                ),
+            ));
+        }
+        if !identities.insert((fact.fact_type.as_str(), fact.id.as_str())) {
+            return Err(Error::new(
+                ErrorCode::FactDuplicatedId,
+                format!("duplicated fact identity: {}:{}", fact.fact_type, fact.id),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
@@ -70,6 +99,11 @@ pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Output,
 }
 
 pub trait IntoFacts {
+    /// Converts the input into runtime facts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the input cannot be represented as valid facts.
     fn into_facts(self) -> Result<Vec<Fact>, Error>;
 }
 

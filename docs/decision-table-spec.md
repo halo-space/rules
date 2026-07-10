@@ -478,7 +478,7 @@ true
 
 - 单元格为空或 `false` 时不生成 invoke。
 - 单元格为 `true` 时生成 invoke。
-- `invoke` 名称必须存在于 Action Registry。
+- `invoke` 名称不能为空；生成的调用命令由宿主或 Flow Runtime 解释。
 
 ## 10. 多 Fact 映射
 

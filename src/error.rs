@@ -54,24 +54,32 @@ impl Error {
 
 impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}: {}", self.code, self.message)
+        write!(f, "{:?}: {}", self.code, self.message)?;
+        if let Some(rule_id) = &self.rule_id {
+            write!(f, " [rule={rule_id}]")?;
+        }
+        if let Some(path) = &self.path {
+            write!(f, " [path={path}]")?;
+        }
+        Ok(())
     }
 }
 
 impl std::error::Error for Error {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
     JsonInvalid,
     SchemaInvalid,
     RuleDuplicatedId,
     PatternDuplicatedBinding,
     PatternUnknownReference,
+    ExpressionUnknownReference,
     ExpressionParseError,
     ExpressionEvalError,
     ActionUnknownType,
     ActionTargetNotFound,
-    InvokeActionNotRegistered,
-    FactTypeNotFound,
+    FactInvalid,
+    FactDuplicatedId,
     HitPolicyConflict,
 }

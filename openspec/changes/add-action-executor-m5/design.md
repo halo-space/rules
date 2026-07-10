@@ -42,8 +42,8 @@ M5 evaluates payload templates and appends an event.
 
 ### invoke
 
-`invoke` is parsed and validated as an action type, but execution returns
-`InvokeActionNotRegistered` until an action registry is added.
+`invoke` renders its args and appends a directed command to output. The rules
+runtime does not call host code.
 
 ## Hit Bindings
 
@@ -58,7 +58,6 @@ selected facts safely.
 
 ## Future Work
 
-- Action registry.
-- Function registry.
+- Pure expression functions.
 - Rich template rendering.
 - Action error policy.

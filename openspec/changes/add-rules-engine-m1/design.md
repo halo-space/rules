@@ -45,7 +45,8 @@ M1 execution is intentionally minimal:
 - Does not execute actions.
 - Leaves `matched`, `events`, `updated_facts`, and `invocations` empty.
 
-This gives the project a stable shell for later runtime behavior.
+This gives the project a small shell for later runtime behavior without
+declaring compatibility before the first release.
 
 ## Validation
 

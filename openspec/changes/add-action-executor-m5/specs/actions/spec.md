@@ -24,12 +24,37 @@ The runtime SHALL execute `event` actions and append events to output.
 - WHEN `Engine::execute` is called with a matching order fact
 - THEN output events contains the produced event
 
-### Requirement: invoke action requires registry
+### Requirement: invoke action appends a command
 
-The runtime SHALL reject `invoke` execution until a registry is configured.
+The runtime SHALL render `invoke` args and append a command to output without
+calling host code.
 
-#### Scenario: invoke without registry
+#### Scenario: invoke command
 
 - GIVEN a matching rule with an `invoke` action
 - WHEN `Engine::execute` is called
-- THEN execution fails with `InvokeActionNotRegistered`
+- THEN output invocations contains the rendered command
+
+### Requirement: stateless matching uses one input snapshot
+
+The runtime SHALL generate all selected hits before action execution and SHALL
+NOT rematch conditions after `assign`.
+
+#### Scenario: assign changes a later condition
+
+- GIVEN rule A assigns a value required by rule B
+- AND rule B did not match the input facts
+- WHEN the engine executes
+- THEN rule B is not activated in the same execution
+
+### Requirement: actions observe prior assignments
+
+Selected hits SHALL execute in policy order, and each action SHALL read the
+current facts including prior assignments.
+
+#### Scenario: selected hit reads an updated fact
+
+- GIVEN rules A and B both match the input facts
+- AND rule A executes before rule B and assigns a field
+- WHEN rule B renders an event payload
+- THEN the payload observes the value assigned by rule A

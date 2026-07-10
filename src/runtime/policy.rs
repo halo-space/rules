@@ -1,16 +1,16 @@
 use crate::error::{Error, ErrorCode};
+use crate::model::HitPolicy;
 
 use super::hit::Hit;
 
-pub(crate) fn apply(mut hits: Vec<Hit>, hit_policy: &str) -> Result<Vec<Hit>, Error> {
+pub(crate) fn apply(mut hits: Vec<Hit>, hit_policy: HitPolicy) -> Result<Vec<Hit>, Error> {
     sort(&mut hits);
 
-    Ok(match normalize_hit_policy(hit_policy) {
-        "all" => hits,
-        "first" => hits.into_iter().take(1).collect(),
-        "priority" => apply_priority(hits),
-        "unique" => apply_unique(hits)?,
-        other => unreachable!("hit policy should be validated before execution: {other}"),
+    Ok(match hit_policy {
+        HitPolicy::All => hits,
+        HitPolicy::First => hits.into_iter().take(1).collect(),
+        HitPolicy::Priority => apply_priority(hits),
+        HitPolicy::Unique => apply_unique(hits)?,
     })
 }
 
@@ -46,12 +46,4 @@ fn apply_unique(hits: Vec<Hit>) -> Result<Vec<Hit>, Error> {
     }
 
     Ok(hits)
-}
-
-fn normalize_hit_policy(hit_policy: &str) -> &str {
-    if hit_policy.is_empty() {
-        "all"
-    } else {
-        hit_policy
-    }
 }

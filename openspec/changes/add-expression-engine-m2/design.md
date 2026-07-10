@@ -58,6 +58,6 @@ bound to `order`.
 
 - Compile pattern `where` expressions in the rule compiler.
 - Add matcher integration.
-- Add function registry.
+- Add pure expression functions when function-call syntax is introduced.
 - Add templates for action payloads.
 - Add arrays, objects, indexing, and safe navigation.

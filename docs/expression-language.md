@@ -37,6 +37,18 @@
 
 状态修改必须通过受控 action，例如 `assign`。
 
+### 2.1 当前实现范围
+
+当前 M2-M6 已实现：
+
+- string、number、boolean、null 字面量。
+- `binding.field` 路径访问。
+- `==`、`!=`、`>`、`>=`、`<`、`<=`。
+- `&&`、`||`、`!` 和括号。
+- event payload / invoke args 模板，并在构建 Plan 时预编译为 AST。
+
+数组/对象字面量、`?.`、下标、算术、`in`、函数调用、globals 和 localParams 属于后续目标语法。本文件后续章节会描述这些目标，但不能据此认为当前运行时已经支持。
+
 ## 3. 基本语法
 
 ### 3.1 字面量
@@ -47,8 +59,8 @@
 | number | `1`, `1.5`, `-10` |
 | boolean | `true`, `false` |
 | null | `null` |
-| array | `[1, 2, 3]` |
-| object | `{ level: 'high' }` |
+| array（后续） | `[1, 2, 3]` |
+| object（后续） | `{ level: 'high' }` |
 
 建议内部规范化时统一使用单引号或 AST，不依赖原始引号样式。
 
@@ -83,7 +95,7 @@ Fact envelope 访问规则：
 - `order.amount` 优先访问 `fact.data.amount`。
 - `order.data.amount` 显式访问 data 字段。
 
-### 3.4 空值安全访问
+### 3.4 空值安全访问（后续）
 
 ```text
 user.address?.city == 'Shanghai'
@@ -92,9 +104,9 @@ user.address?.city == 'Shanghai'
 语义：
 
 - 如果 `user.address` 为 `null` 或不存在，则 `user.address?.city` 返回 `null`。
-- 对 `null` 继续普通字段访问会返回错误，除非使用 `?.`。
+- 当前普通字段访问遇到 `null` 会继续返回 `null`；后续加入 `?.` 后再区分显式安全访问。
 
-### 3.5 下标访问
+### 3.5 下标访问（后续）
 
 ```text
 user.tags[0]
@@ -110,7 +122,7 @@ payload['risk-level']
 
 ## 4. 运算符
 
-### 4.1 算术运算符
+### 4.1 算术运算符（后续）
 
 | 运算符 | 说明 |
 |---|---|
@@ -120,7 +132,7 @@ payload['risk-level']
 | `/` | 除法 |
 | `%` | 取模 |
 
-第一阶段建议 `+` 只用于数字加法，不做隐式字符串拼接，避免类型歧义。
+后续实现时，`+` 只用于数字加法，不做隐式字符串拼接，避免类型歧义。
 
 ### 4.2 比较运算符
 
@@ -154,7 +166,7 @@ payload['risk-level']
 - 逻辑运算符操作数必须是 boolean。
 - 不做 JavaScript 风格 truthy/falsy 转换。
 
-### 4.4 包含运算符
+### 4.4 包含运算符（后续）
 
 可选支持：
 
@@ -188,9 +200,9 @@ product.category not in ['forbidden']
 
 建议解析后统一生成 AST，执行器只处理 AST，不直接解释字符串。
 
-## 6. 函数调用
+## 6. 函数调用（后续）
 
-表达式支持函数调用，但函数必须注册在白名单中。
+后续表达式支持函数调用时，函数必须注册在白名单中。当前 parser 尚未接受函数调用语法。
 
 示例：
 
@@ -303,12 +315,12 @@ date.diffDays(user.createdAt, order.createdAt) < 7
 冲突规则：
 
 - 同作用域变量不允许重名。
-- 内层作用域可以遮蔽外层作用域；如需排查，通过 fastrace span attributes 或诊断日志记录。
+- 内层作用域可以遮蔽外层作用域；observer 接入后通过 fastrace span attributes 或诊断日志记录。
 - Pattern binding 名称不允许和 globals 重名，避免阅读歧义。
 
 ## 9. 类型系统
 
-第一阶段使用动态类型 + 运行时校验。
+当前使用动态类型 + 运行时校验。
 
 基础类型：
 
@@ -340,7 +352,7 @@ missing：字段不存在。
 
 第一阶段执行规则：
 
-- 字段不存在时，普通访问返回 `null`；如需排查，通过 fastrace 或表达式诊断信息标记 `missing`。
+- 字段不存在时，普通访问返回 `null`；observer 接入后通过 fastrace 或表达式诊断信息标记 `missing`。
 - `exists(field)` 对 missing 和 null 都返回 false。
 - `field == null` 对 missing 和 null 都返回 true。
 - 如果需要区分，可后续增加 `isMissing(field)`。
@@ -453,7 +465,7 @@ order.amount / 0
 
 ### 14.3 缺失字段
 
-缺失字段默认不是错误，返回 null；如需排查，通过 fastrace 或表达式诊断信息记录。
+缺失字段默认不是错误，返回 null；observer 接入后通过 fastrace 或表达式诊断信息记录。
 
 ## 15. 安全模型
 

@@ -1,0 +1,486 @@
+use rules::{Engine, ErrorCode, Fact};
+use serde_json::json;
+
+#[test]
+fn misspelled_when_is_rejected_instead_of_becoming_unconditional() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "rules": [
+        { "id": "dangerous", "whne": [], "then": [] }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("unknown field must fail");
+
+    assert_eq!(error.code(), &ErrorCode::SchemaInvalid);
+}
+
+#[test]
+fn empty_when_is_rejected() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "rules": [
+        { "id": "unconditional", "when": [], "then": [] }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("empty when must fail");
+
+    assert_eq!(error.code(), &ErrorCode::SchemaInvalid);
+    assert_eq!(error.rule_id(), Some("unconditional"));
+}
+
+#[test]
+fn disabled_rule_does_not_match_or_execute_actions() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "rules": [
+        {
+          "id": "disabled",
+          "enabled": false,
+          "when": [{ "type": "order", "as": "order" }],
+          "then": [
+            { "type": "assign", "target": "order.status", "value": "'changed'" }
+          ]
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new("order", "order-1", json!({ "status": "new" })))
+        .expect("execution should succeed");
+
+    assert!(output.matched.is_empty());
+    assert_eq!(output.facts[0].data["status"], json!("new"));
+}
+
+#[test]
+fn disabled_rule_is_still_fully_validated() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "rules": [
+        {
+          "id": "disabled_but_invalid",
+          "enabled": false,
+          "when": [{ "type": "order", "as": "order", "where": "typo == null" }],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("disabled rules must remain valid");
+
+    assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+}
+
+#[test]
+fn unknown_expression_reference_is_rejected() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "rules": [
+        {
+          "id": "typo",
+          "when": [
+            { "type": "order", "as": "order", "where": "ordr == null" }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("unknown reference must fail");
+
+    assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+    assert_eq!(error.rule_id(), Some("typo"));
+}
+
+#[test]
+fn reference_to_later_pattern_is_rejected() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "rules": [
+        {
+          "id": "forward_reference",
+          "when": [
+            {
+              "type": "order",
+              "as": "order",
+              "where": "order.userId == user.id"
+            },
+            { "type": "user", "as": "user" }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("forward reference must fail");
+
+    assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+}
+
+#[test]
+fn previous_pattern_can_be_used_for_multi_fact_join() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "join_rules",
+      "rules": [
+        {
+          "id": "vip_order",
+          "when": [
+            { "type": "user", "as": "user", "where": "user.level == 'vip'" },
+            {
+              "type": "order",
+              "as": "order",
+              "where": "order.userId == user.id && order.amount >= 5000"
+            }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("join should compile")
+        .execute(vec![
+            Fact::new("user", "user-1", json!({ "level": "vip" })),
+            Fact::new(
+                "order",
+                "order-1",
+                json!({ "userId": "user-1", "amount": 6000 }),
+            ),
+        ])
+        .expect("join should execute");
+
+    assert_eq!(output.matched.len(), 1);
+    assert_eq!(output.matched[0].rule_id, "vip_order");
+    assert_eq!(output.matched[0].bindings["user"].id, "user-1");
+    assert_eq!(output.matched[0].bindings["order"].id, "order-1");
+}
+
+#[test]
+fn unsupported_schema_version_and_mode_are_rejected() {
+    let version = r#"
+    {
+      "schemaVersion": "2.0",
+      "id": "strict_rules",
+      "rules": []
+    }
+    "#;
+    let mode = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "mode": "stateful",
+      "rules": []
+    }
+    "#;
+
+    assert_eq!(
+        Engine::from_json(version)
+            .expect_err("unknown version must fail")
+            .code(),
+        &ErrorCode::SchemaInvalid
+    );
+    assert_eq!(
+        Engine::from_json(mode)
+            .expect_err("stateful mode must fail")
+            .code(),
+        &ErrorCode::SchemaInvalid
+    );
+}
+
+#[test]
+fn malformed_template_is_rejected_during_compilation() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "rules": [
+        {
+          "id": "bad_template",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": [
+            {
+              "type": "event",
+              "event": "Bad",
+              "payload": { "id": "{{order.id" }
+            }
+          ]
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("template must compile eagerly");
+
+    assert_eq!(error.code(), &ErrorCode::SchemaInvalid);
+    assert_eq!(error.rule_id(), Some("bad_template"));
+}
+
+#[test]
+fn fact_requires_identity_type_and_object_data() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "fact_rules",
+      "rules": [
+        {
+          "id": "any_order",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": []
+        }
+      ]
+    }
+    "#;
+    let engine = Engine::from_json(input).expect("rule should compile");
+
+    let error = engine
+        .execute(Fact::new("order", "order-1", json!(42)))
+        .expect_err("scalar fact data must fail");
+
+    assert_eq!(error.code(), &ErrorCode::FactInvalid);
+}
+
+#[test]
+fn duplicated_fact_identity_is_rejected() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "fact_rules",
+      "rules": [
+        {
+          "id": "any_order",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": []
+        }
+      ]
+    }
+    "#;
+    let engine = Engine::from_json(input).expect("rule should compile");
+
+    let error = engine
+        .execute(vec![
+            Fact::new("order", "order-1", json!({ "amount": 1 })),
+            Fact::new("order", "order-1", json!({ "amount": 2 })),
+        ])
+        .expect_err("duplicated fact identity must fail");
+
+    assert_eq!(error.code(), &ErrorCode::FactDuplicatedId);
+}
+
+#[test]
+fn fact_json_uses_canonical_type_field() {
+    let fact = Fact::new("order", "order-1", json!({ "amount": 100 }));
+    let value = serde_json::to_value(fact).expect("fact should serialize");
+
+    assert_eq!(value["type"], json!("order"));
+    assert!(value.get("factType").is_none());
+}
+
+#[test]
+fn output_json_matches_public_contract() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "output_rules",
+      "version": "1",
+      "rules": [
+        {
+          "id": "match_order",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": []
+        }
+      ]
+    }
+    "#;
+    let output = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new("order", "order-1", json!({})))
+        .expect("rule should execute");
+    let value = serde_json::to_value(output).expect("output should serialize");
+
+    assert_eq!(value["id"], json!("output_rules"));
+    assert_eq!(value["version"], json!("1"));
+    assert!(value.get("matched").is_some());
+    assert!(value.get("updatedFacts").is_some());
+    assert!(value.get("invocations").is_some());
+    assert!(value.get("facts").is_some());
+    assert!(value.get("rulesetId").is_none());
+    assert!(value.get("success").is_none());
+}
+
+#[test]
+fn ordered_comparison_preserves_large_integer_precision() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "number_rules",
+      "rules": [
+        {
+          "id": "large_number",
+          "when": [
+            {
+              "type": "order",
+              "as": "order",
+              "where": "order.sequence > 9007199254740992"
+            }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new(
+            "order",
+            "order-1",
+            json!({ "sequence": 9_007_199_254_740_993_u64 }),
+        ))
+        .expect("comparison should execute");
+
+    assert_eq!(output.matched.len(), 1);
+}
+
+#[test]
+fn numeric_equality_treats_integer_and_float_as_one_number_type() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "number_rules",
+      "rules": [
+        {
+          "id": "equal_number",
+          "when": [
+            { "type": "value", "as": "value", "where": "value.number == 1.0" }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new("value", "value-1", json!({ "number": 1 })))
+        .expect("comparison should execute");
+
+    assert_eq!(output.matched.len(), 1);
+}
+
+#[test]
+fn mixed_integer_float_comparison_preserves_large_integer_precision() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "number_rules",
+      "rules": [
+        {
+          "id": "not_equal_after_f64_rounding",
+          "when": [
+            {
+              "type": "value",
+              "as": "value",
+              "where": "value.number != 9007199254740992.0"
+            }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new(
+            "value",
+            "value-1",
+            json!({ "number": 9_007_199_254_740_993_u64 }),
+        ))
+        .expect("comparison should execute");
+
+    assert_eq!(output.matched.len(), 1);
+}
+
+#[test]
+fn equality_rejects_values_of_different_types() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "type_rules",
+      "rules": [
+        {
+          "id": "different_types",
+          "when": [
+            { "type": "value", "as": "value", "where": "value.number == '1'" }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new("value", "value-1", json!({ "number": 1 })))
+        .expect_err("cross-type equality must fail");
+
+    assert_eq!(error.code(), &ErrorCode::ExpressionEvalError);
+    assert_eq!(error.rule_id(), Some("different_types"));
+}
+
+#[test]
+fn action_error_path_uses_original_rule_sequence() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "path_rules",
+      "rules": [
+        {
+          "id": "disabled",
+          "enabled": false,
+          "when": [{ "type": "order", "as": "order" }],
+          "then": []
+        },
+        {
+          "id": "failing_action",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": [
+            { "type": "assign", "target": "order.nested.value", "value": "1" }
+          ]
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new("order", "order-1", json!({ "nested": 1 })))
+        .expect_err("invalid nested target must fail");
+
+    assert_eq!(error.path(), Some("rules[1].then[0]"));
+    assert_eq!(error.rule_id(), Some("failing_action"));
+}

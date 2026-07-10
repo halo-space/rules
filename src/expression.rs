@@ -3,11 +3,33 @@ mod eval;
 mod lexer;
 mod parser;
 
+use std::collections::HashSet;
+
 pub(crate) use ast::Expr;
 pub(crate) use eval::{Scope, evaluate};
 
 pub(crate) fn parse(input: &str) -> Result<Expr, crate::Error> {
     parser::parse(input)
+}
+
+pub(crate) fn references(expr: &Expr) -> HashSet<String> {
+    let mut references = HashSet::new();
+    collect_references(expr, &mut references);
+    references
+}
+
+fn collect_references(expr: &Expr, references: &mut HashSet<String>) {
+    match expr {
+        Expr::Literal(_) => {}
+        Expr::Path(path) => {
+            references.insert(path.root.clone());
+        }
+        Expr::Unary { expr, .. } => collect_references(expr, references),
+        Expr::Binary { left, right, .. } => {
+            collect_references(left, references);
+            collect_references(right, references);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -81,5 +103,25 @@ mod tests {
         let result = evaluate(&expr, &scope).expect("expression should evaluate");
 
         assert_eq!(result, json!(true));
+    }
+
+    #[test]
+    fn compares_integer_float_boundaries_without_overflow() {
+        let cases = [
+            ("value.number < 9223372036854775808.0", json!(i64::MAX)),
+            ("value.number > -9223372036854775808.0", json!(i64::MIN + 1)),
+            ("value.number < 18446744073709551616.0", json!(u64::MAX)),
+            ("value.number > -0.5", json!(0)),
+        ];
+
+        for (source, number) in cases {
+            let expr = parse(source).expect("expression should parse");
+            let mut scope = Scope::new();
+            scope.insert("value".to_owned(), json!({ "number": number }));
+
+            let result = evaluate(&expr, &scope).expect("comparison should evaluate");
+
+            assert_eq!(result, json!(true), "expression: {source}");
+        }
     }
 }

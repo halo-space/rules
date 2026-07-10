@@ -1,0 +1,120 @@
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use crate::error::{Error, ErrorCode};
+use crate::expression;
+use crate::model::{Template, TemplatePart};
+
+use super::{schema_error, validate_references};
+
+pub(super) fn compile(
+    value: &Value,
+    bindings: &HashSet<String>,
+    rule_id: &str,
+) -> Result<Template, Error> {
+    match value {
+        Value::String(value) => compile_string(value, bindings, rule_id),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| compile(value, bindings, rule_id))
+            .collect::<Result<Vec<_>, Error>>()
+            .map(Template::Array),
+        Value::Object(values) => values
+            .iter()
+            .map(|(key, value)| Ok((key.clone(), compile(value, bindings, rule_id)?)))
+            .collect::<Result<Vec<_>, Error>>()
+            .map(Template::Object),
+        value => Ok(Template::Value(value.clone())),
+    }
+}
+
+fn compile_string(
+    value: &str,
+    bindings: &HashSet<String>,
+    rule_id: &str,
+) -> Result<Template, Error> {
+    let trimmed = value.trim();
+    if let Some(expr) = exact_expression(trimmed) {
+        let expr =
+            expression::parse(expr).map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
+        validate_references(
+            &expr,
+            bindings,
+            ErrorCode::ExpressionUnknownReference,
+            rule_id,
+        )?;
+        return Ok(Template::Expression(expr));
+    }
+
+    let mut parts = Vec::new();
+    let mut rest = value;
+    while let Some(start) = rest.find("{{") {
+        let (text, after_start) = rest.split_at(start);
+        if !text.is_empty() {
+            parts.push(TemplatePart::Text(text.to_owned()));
+        }
+
+        let after_start = &after_start[2..];
+        let Some(end) = find_closing_delimiter(after_start) else {
+            return Err(schema_error("unterminated template expression", rule_id));
+        };
+        let expr = expression::parse(after_start[..end].trim())
+            .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
+        validate_references(
+            &expr,
+            bindings,
+            ErrorCode::ExpressionUnknownReference,
+            rule_id,
+        )?;
+        parts.push(TemplatePart::Expression(expr));
+        rest = &after_start[end + 2..];
+    }
+
+    if rest.contains("}}") {
+        return Err(schema_error(
+            "unexpected template closing delimiter",
+            rule_id,
+        ));
+    }
+    if parts.is_empty() {
+        return Ok(Template::Value(Value::String(value.to_owned())));
+    }
+    if !rest.is_empty() {
+        parts.push(TemplatePart::Text(rest.to_owned()));
+    }
+
+    Ok(Template::Interpolation(parts))
+}
+
+fn exact_expression(value: &str) -> Option<&str> {
+    let after_start = value.strip_prefix("{{")?;
+    let end = find_closing_delimiter(after_start)?;
+    (end + 2 == after_start.len()).then(|| after_start[..end].trim())
+}
+
+fn find_closing_delimiter(value: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut escaped = false;
+
+    for (index, ch) in value.char_indices() {
+        if let Some(active_quote) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+
+        if matches!(ch, '\'' | '"') {
+            quote = Some(ch);
+        } else if ch == '}' && value[index..].starts_with("}}") {
+            return Some(index);
+        }
+    }
+
+    None
+}

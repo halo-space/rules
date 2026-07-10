@@ -3,14 +3,13 @@
 ## Purpose
 
 `rules` is a Rust rules engine focused on decision logic and lightweight rule
-orchestration. The first version exposes a stable engine API and keeps the
-runtime pipeline extensible for JSON Rule IR, DSL, Decision Table, and visual
-editor inputs.
+orchestration. The project is still under active design; it keeps a small engine
+API while the Rule IR and runtime semantics are validated.
 
 ## Technical Baseline
 
 - Language: Rust
-- Toolchain: 1.96.1
+- Toolchain: 1.97.0
 - Edition: 2024
 - Crate shape: library crate first
 - First supported input: JSON Rule IR
@@ -18,7 +17,8 @@ editor inputs.
 
 ## Design Principles
 
-- Public API stays small and stable.
+- Public API stays small. Compatibility is declared only after the first
+  released contract; early design changes are made directly.
 - Internal pipeline is explicit: `Raw -> Typed -> Compiled -> Plan`.
 - `Raw`, `Typed`, `Compiled`, and `Plan` are implementation details.
 - `Engine` is the reusable runtime object.
