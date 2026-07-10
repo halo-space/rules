@@ -1,8 +1,10 @@
 use crate::model::{Event, Fact, Invocation, Matched, Output, UpdatedFact};
 
+use super::memory::Memory;
+
 #[derive(Debug)]
 pub(crate) struct Context {
-    facts: Vec<Fact>,
+    memory: Memory,
     matched: Vec<Matched>,
     events: Vec<Event>,
     updated_facts: Vec<UpdatedFact>,
@@ -12,7 +14,7 @@ pub(crate) struct Context {
 impl Context {
     pub(crate) fn new(facts: Vec<Fact>) -> Self {
         Self {
-            facts,
+            memory: Memory::new(facts),
             matched: Vec::new(),
             events: Vec::new(),
             updated_facts: Vec::new(),
@@ -21,11 +23,15 @@ impl Context {
     }
 
     pub(crate) fn facts(&self) -> &[Fact] {
-        &self.facts
+        self.memory.facts()
     }
 
-    pub(crate) fn facts_mut(&mut self) -> &mut [Fact] {
-        &mut self.facts
+    pub(crate) fn fact_mut(&mut self, index: usize) -> Option<&mut Fact> {
+        self.memory.fact_mut(index)
+    }
+
+    pub(crate) const fn memory(&self) -> &Memory {
+        &self.memory
     }
 
     pub(crate) fn push_matched(&mut self, matched: Matched) {
@@ -52,7 +58,7 @@ impl Context {
             self.events,
             self.updated_facts,
             self.invocations,
-            self.facts,
+            self.memory.into_facts(),
         )
     }
 }

@@ -53,7 +53,7 @@ impl Engine {
         let facts = facts.into_facts()?;
         validate_facts(&facts)?;
         let ctx = runtime::Context::new(facts);
-        let hits = runtime::match_rules(self.plan.rules(), ctx.facts())?;
+        let hits = runtime::match_rules(self.plan.rules(), ctx.memory())?;
         let hits = runtime::apply(hits, self.plan.hit_policy())?;
         let ctx = runtime::execute(self.plan.rules(), &hits, ctx)?;
 

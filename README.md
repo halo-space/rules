@@ -17,6 +17,7 @@ Current baseline:
 - Compile-time expression reference and action-template validation
 - Numeric arithmetic, array membership, and built-in pure functions
 - Caller-owned bounded Plan cache with canonical JSON keys
+- Execution-local fact type index for matcher candidate lookup
 
 Current public API:
 

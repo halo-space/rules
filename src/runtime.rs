@@ -2,6 +2,7 @@ mod context;
 mod executor;
 mod hit;
 mod matcher;
+mod memory;
 mod policy;
 
 pub(crate) use context::Context;

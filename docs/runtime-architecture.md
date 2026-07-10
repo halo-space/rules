@@ -216,7 +216,7 @@ ExecutionContext 表示一次规则执行。
 
 ```text
 ExecutionContext
-  facts
+  memory
   matched
   events
   updatedFacts
@@ -233,8 +233,12 @@ WorkingMemory 是一次执行中的 fact 容器。
 
 ```text
 facts: Fact[]
-matcher 每次执行建立 factsByType 索引
+factsByType: map<FactType, FactIndex[]>
 ```
+
+内部 `Memory` 在创建 ExecutionContext 时一次性构建索引，并保持同类型 fact 的输入顺序。
+matcher 只从 Memory 查询 pattern type 对应的候选索引，不再拥有或重建索引。assign
+发生在匹配完成后，且不能修改 fact type/id，因此索引在本次执行期间保持有效。
 
 后续 stateful 可扩展：
 
@@ -334,14 +338,13 @@ pattern.cardinality = one
 第一阶段 stateless 执行流程：
 
 ```text
-1. 创建 ExecutionContext。
-2. 构建 WorkingMemory。
-3. 遍历 Plan.rules。
-4. 对每条 rule 执行多事实匹配。
-5. 生成 Hits。
-6. 根据 hitPolicy 和 policy 排序选择 Hits。
-7. 执行 Actions。
-8. 返回 Output。
+1. 校验 facts。
+2. 创建 ExecutionContext，并构建 Memory 与 fact type index。
+3. 遍历 Plan.rules，对每条 rule 执行多事实匹配。
+4. 生成 Hits。
+5. 根据 hitPolicy 和 policy 排序选择 Hits。
+6. 执行 Actions。
+7. 返回 Output。
 ```
 
 Matcher 基于执行开始时的 facts 一次性生成 hits，不因 `assign` 重新匹配。Action
@@ -551,8 +554,8 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 - Raw / Typed / Compiled / Plan 内部管线；Typed 已完成结构枚举化，Compiled
   持有表达式与模板 AST，Plan 是运行时入口结构。
 - 表达式 AST 编译。
-- Stateless WorkingMemory。
-- 朴素多事实匹配。
+- Stateless WorkingMemory 与 fact type index。
+- 基于 type 候选集的朴素多事实匹配。
 - Hit policy 排序。
 - assign / event / invoke action executor。
 - Output。

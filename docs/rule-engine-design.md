@@ -64,7 +64,7 @@ Working Memory 是一次规则执行中的事实集合。
 ```text
 输入 facts
   ↓
-构建 Working Memory
+构建 Working Memory + fact type index
   ↓
 执行规则
   ↓
@@ -74,6 +74,9 @@ Working Memory 是一次规则执行中的事实集合。
 ```
 
 后续可以扩展 stateful 模式，支持 facts 持续 insert、update、retract。
+
+当前 stateless Memory 每次执行创建一次，并按 fact type 保存输入位置索引。matcher
+只遍历 pattern type 对应的候选 facts；索引不跨执行共享，也不进入 Plan Cache。
 
 ### 3.3 RuleSet
 
@@ -646,7 +649,7 @@ Output 示例：
 
 - JSON Rule。
 - Stateless 执行。
-- 朴素多事实匹配。
+- fact type index 与朴素多事实匹配。
 - Expression AST。
 - Hit policy 排序。
 - assign / event / invoke action。
@@ -664,7 +667,6 @@ Output 示例：
 
 ### 阶段三：匹配算法优化
 
-- WorkingMemory type index。
 - Alpha 条件缓存。
 - Beta join 优化。
 - 增量匹配。

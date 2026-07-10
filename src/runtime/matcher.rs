@@ -7,15 +7,15 @@ use crate::expression::{Scope, evaluate};
 use crate::model::{Cardinality, CompiledPattern, CompiledRule, Fact};
 
 use super::hit::Hit;
+use super::memory::Memory;
 
 type BindingSet = HashMap<String, usize>;
 
-pub(crate) fn match_rules(rules: &[CompiledRule], facts: &[Fact]) -> Result<Vec<Hit>, Error> {
-    let facts_by_type = group_facts_by_type(facts);
+pub(crate) fn match_rules(rules: &[CompiledRule], memory: &Memory) -> Result<Vec<Hit>, Error> {
     let mut hits = Vec::new();
 
     for (rule_index, rule) in rules.iter().enumerate() {
-        let bindings = match_patterns(&rule.when, &facts_by_type, facts)
+        let bindings = match_patterns(&rule.when, memory)
             .map_err(|error| error.with_rule_id(rule.id.clone()))?;
 
         for (binding_sequence, bindings) in bindings.into_iter().enumerate() {
@@ -33,32 +33,19 @@ pub(crate) fn match_rules(rules: &[CompiledRule], facts: &[Fact]) -> Result<Vec<
     Ok(hits)
 }
 
-fn group_facts_by_type(facts: &[Fact]) -> HashMap<&str, Vec<usize>> {
-    let mut grouped: HashMap<&str, Vec<usize>> = HashMap::new();
-
-    for (index, fact) in facts.iter().enumerate() {
-        grouped.entry(&fact.fact_type).or_default().push(index);
-    }
-
-    grouped
-}
-
-fn match_patterns(
-    patterns: &[CompiledPattern],
-    facts_by_type: &HashMap<&str, Vec<usize>>,
-    facts: &[Fact],
-) -> Result<Vec<BindingSet>, Error> {
+fn match_patterns(patterns: &[CompiledPattern], memory: &Memory) -> Result<Vec<BindingSet>, Error> {
     let mut bindings = vec![BindingSet::new()];
 
     for pattern in patterns {
-        let candidates = facts_by_type
-            .get(pattern.fact_type.as_str())
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let candidates = memory.candidates(&pattern.fact_type);
         let next_bindings = match pattern.cardinality {
-            Cardinality::One => match_one(pattern, &bindings, candidates, facts)?,
-            Cardinality::Exists => match_quantified(pattern, &bindings, candidates, facts, true)?,
-            Cardinality::Not => match_quantified(pattern, &bindings, candidates, facts, false)?,
+            Cardinality::One => match_one(pattern, &bindings, candidates, memory.facts())?,
+            Cardinality::Exists => {
+                match_quantified(pattern, &bindings, candidates, memory.facts(), true)?
+            }
+            Cardinality::Not => {
+                match_quantified(pattern, &bindings, candidates, memory.facts(), false)?
+            }
         };
 
         bindings = next_bindings;

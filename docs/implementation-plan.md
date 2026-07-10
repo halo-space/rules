@@ -134,7 +134,7 @@ src/
     plan.rs
   runtime.rs
   runtime/
-    working_memory.rs
+    memory.rs
     matcher.rs
     hit.rs
     policy.rs
@@ -412,14 +412,13 @@ impl Engine {
 执行步骤：
 
 ```text
-1. 创建 ExecutionContext。
-2. 构建 WorkingMemory。
-3. 遍历规则并执行 matcher。
-4. 生成 hits。
-5. hit policy 排序和筛选。
-6. 应用 hitPolicy。
-7. 执行 actions。
-8. 返回 Output。
+1. 创建 ExecutionContext，并构建 execution-local Memory 与 fact type index。
+2. 遍历规则并执行 matcher。
+3. 生成 hits。
+4. hit policy 排序和筛选。
+5. 应用 hitPolicy。
+6. 执行 actions。
+7. 返回 Output。
 ```
 
 ## 9. 表达式实现顺序
@@ -451,7 +450,7 @@ string.contains(user.name, 'risk')
 第一版使用朴素 matcher。
 
 ```rust
-fn match_rule(rule: &CompiledRule, facts: &[Fact]) -> Result<Vec<BindingSet>, Error>;
+fn match_rule(rule: &CompiledRule, memory: &Memory) -> Result<Vec<BindingSet>, Error>;
 ```
 
 实现步骤：
@@ -718,9 +717,14 @@ ruleset_id + schema_version + BLAKE3(canonical_json)
 - Observer。
 - fastrace adapter。
 
-### M9：匹配算法优化
+### M9.1：Memory type index
 
-- WorkingMemory type index。
+- execution-local Memory 持有 facts 和 fact type index。
+- matcher 只查询对应 type 的候选 fact，并保持输入顺序。
+- 不改变单次匹配、cardinality、hit policy 和 action 语义。
+
+### M9.2：匹配算法优化（后续）
+
 - Alpha condition cache。
 - Beta join 优化。
 - 增量匹配。

@@ -84,7 +84,7 @@ fn execute_assign(
     let scope = build_scope(hit, ctx.facts());
     let value = evaluate(value, &scope)?;
     let (fact_type, fact_id) = {
-        let fact = ctx.facts_mut().get_mut(fact_index).ok_or_else(|| {
+        let fact = ctx.fact_mut(fact_index).ok_or_else(|| {
             Error::new(ErrorCode::ActionTargetNotFound, "target fact was not found")
         })?;
 
