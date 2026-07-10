@@ -28,8 +28,9 @@ API while the Rule IR and runtime semantics are validated.
 - Runtime follows the classic rules-engine split: working memory, matcher,
   hit policy, executor. This maps to the conflict-resolution part of Agenda
   semantics in engines such as Drools.
-- Matcher uses an execution-local fact type index and can evolve to Alpha/Beta
-  or Rete-like networks.
+- Matcher uses an execution-local fact type index, ordered Alpha/Join predicates,
+  lazy Alpha reuse for mixed conditions, and a conservative execution-local Beta
+  equality lookup. Broader indexes and Rete-like networks remain future work.
 - Flow orchestration is a separate runtime and must not be mixed into rule
   matching.
 

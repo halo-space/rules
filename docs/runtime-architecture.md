@@ -180,6 +180,8 @@ Compiled 是表达式已经编译后的规则集。
 特点：
 
 - Pattern.where 已从字符串变成 Expression AST。
+- Pattern.where 的顶层 `&&` 已拆成保持源码顺序的 Alpha / Join predicates。
+- 可安全优化的首个 path equality 已提取为静态 Lookup 描述。
 - LocalParam / GlobalParam expression 已变成 Expression AST。
 - Action.value 已变成 Expression AST 或模板 AST。
 - 可以进行表达式依赖字段提取。
@@ -201,7 +203,8 @@ Plan 是最终执行计划。
 rule set identity + typed hit policy + compiled rules
 ```
 
-后续再加入更复杂的 alpha/beta 网络。
+当前 Plan 保存有序 Alpha / Join predicates 和静态 Lookup 描述，但不保存 Alpha 求值结果
+或 fact 相关 lookup bucket；后续再加入更复杂的 Alpha/Beta 节点网络。
 
 ### 3.7 Context
 
@@ -313,6 +316,8 @@ pattern.cardinality = one
 - Action.assign.value。
 - event payload / invoke args 模板中的表达式。
 - Flow edge condition 后续也走同一编译器。
+- 拆分顶层 `&&`，并根据 binding 引用逐个分类 Alpha / Join predicate。
+- 从首个 direct path equality 提取可选 Lookup 描述。
 
 输出：Compiled。
 
@@ -320,11 +325,10 @@ pattern.cardinality = one
 
 构建执行计划：
 
-- 按 fact type 分组 pattern。
+- 保存规则集 id、version 和 typed hit policy。
+- 保存已编译的 rules、conditions、actions 和 templates。
 - 记录 rule sequence。
-- 准备 hit policy 排序器。
-- 绑定 action executor。
-- 提取表达式依赖字段，供后续索引优化使用。
+- 不保存 Context、Memory、fact 相关 Alpha 求值结果或 lookup bucket。
 
 输出：Plan。
 
@@ -347,7 +351,8 @@ Matcher 基于执行开始时的 facts 一次性生成 hits，不因 `assign` �
 
 ## 6. 多事实匹配
 
-第一阶段使用朴素匹配，不实现 Rete。
+当前使用 fact type index、有序 Alpha / Join predicates 和受控 Beta 等值 lookup，不实现
+Rete。
 
 算法：
 
@@ -359,10 +364,14 @@ matchRule(rule, memory):
     nextBindings = []
     candidates = memory.facts_by_type[pattern.type]
 
+    predicates = pattern.condition.predicates
+    lookup = buildSafeLookup(pattern.lookup, candidates)
+
     for binding in bindings:
-      for fact in candidates:
+      selected = lookupCandidates(binding) or candidates
+      for fact in selected:
         newBinding = binding + { pattern.as: fact }
-        if eval(pattern.where, newBinding):
+        if evalPredicatesInOrder(predicates, newBinding, alphaCache):
           nextBindings.append(newBinding)
 
     bindings = nextBindings
@@ -376,8 +385,17 @@ matchRule(rule, memory):
 
 - Pattern 按 `when` 顺序执行。
 - Pattern 可以引用前面已绑定变量。
+- 顶层 `&&` 保持从左到右拆分，`||`、`!`、函数和比较内部 AST 不拆分。
+- 只引用当前 binding 或不引用 binding 的 predicate 标记为 Alpha；引用任一前序 binding
+  的 predicate 标记为 Join。
+- 混合条件按源码顺序执行，Alpha predicate 只在原短路流程到达时按候选惰性复用。
+- `one` pattern 的首个 current/previous direct path equality 可以生成 Beta lookup。
+- 当前 lookup 只接受同类型字符串或布尔键；其他类型、缺失路径和异构候选回退扫描。
+- lookup 选出的候选仍执行完整 predicates，bucket 保持 Memory 输入顺序。
+- Alpha 求值结果和 bucket 只在本条 rule 的本次匹配中存在，不写入 Memory、Plan 或 Cache。
+- `exists` / `not` 的 Alpha 判断保持候选顺序和短路行为。
 - 每组最终 binding 生成一个 Hit。
-- 后续可以把单事实条件下推为 alpha 过滤，把跨事实条件作为 beta join。
+- 后续再扩展数值/组合/range lookup，并评估可复用的 Alpha/Beta 网络。
 
 ## 7. Hit Policy
 
@@ -550,7 +568,7 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
   持有表达式与模板 AST，Plan 是运行时入口结构。
 - 表达式 AST 编译。
 - Stateless Memory 与 fact type index。
-- 基于 type 候选集的朴素多事实匹配。
+- 基于 type 候选集、有序 predicates 和受控 Beta equality lookup 的多事实匹配。
 - Hit policy 排序。
 - assign / event / invoke action executor。
 - Output。

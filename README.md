@@ -18,6 +18,8 @@ Current baseline:
 - Numeric arithmetic, array membership, and built-in pure functions
 - Caller-owned bounded Plan cache with canonical JSON keys
 - Execution-local fact type index for matcher candidate lookup
+- Ordered Alpha/Join predicates with execution-local Alpha reuse
+- Conservative Beta equality lookup for homogeneous string and boolean keys
 
 Current public API:
 

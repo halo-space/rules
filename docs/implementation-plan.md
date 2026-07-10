@@ -291,7 +291,23 @@ pub(crate) mod compiled {
         pub fact_type: String,
         pub binding: String,
         pub cardinality: Cardinality,
-        pub where_expr: Option<Expr>,
+        pub condition: Option<Condition>,
+    }
+
+    pub struct Condition {
+        pub predicates: Vec<Predicate>,
+        pub lookup: Option<Lookup>,
+    }
+
+    pub enum Predicate {
+        Alpha(Expr),
+        Join(Expr),
+    }
+
+    pub struct Lookup {
+        pub current: Vec<String>,
+        pub binding: String,
+        pub previous: Vec<String>,
     }
 }
 ```
@@ -456,7 +472,7 @@ string.contains(user.name, 'risk')
 
 ## 10. Matcher 实现顺序
 
-第一版使用朴素 matcher。
+当前 matcher 使用 fact type index、有序 Alpha / Join 谓词和受控 Beta 等值 lookup。
 
 ```rust
 fn match_rule(rule: &compiled::Rule, memory: &Memory) -> Result<Vec<Bindings>, Error>;
@@ -464,12 +480,15 @@ fn match_rule(rule: &compiled::Rule, memory: &Memory) -> Result<Vec<Bindings>, E
 
 实现步骤：
 
-1. 从 `factsByType` 获取候选 facts。
-2. 按 pattern 顺序扩展 binding。
-3. 对每个 binding 执行 where 表达式。
-4. 输出 binding sets。
+1. 从 `Memory` 的 type index 获取候选 facts。
+2. 编译期按顶层 `&&` 拆成有序谓词，并分别分类为 Alpha 或 Join。
+3. Alpha-only 条件按候选 fact 求值一次；混合条件中的 Alpha 谓词按需缓存。
+4. 首个谓词是 current/previous path 等式时，为安全的字符串或布尔键构建 lookup。
+5. lookup 不适用时回退有序候选扫描，并始终执行完整谓词序列。
+6. 输出 binding sets。
 
-当前已实现 `cardinality = one / exists / not`。
+当前已实现 `cardinality = one / exists / not`。Alpha 结果和 lookup bucket 只在单条规则的
+本次匹配中复用，不进入 Memory、Plan 或 Cache。Plan 只保存静态 `Lookup` 描述。
 
 ## 11. Hit Policy 实现顺序
 
@@ -732,10 +751,25 @@ ruleset_id + schema_version + BLAKE3(canonical_json)
 - matcher 只查询对应 type 的候选 fact，并保持输入顺序。
 - 不改变单次匹配、cardinality、hit policy 和 action 语义。
 
-### M9.2：匹配算法优化（后续）
+### M9.2：Alpha condition filtering
 
-- Alpha condition cache。
-- Beta join 优化。
+- 编译期按 binding 引用把 pattern condition 分类为 Alpha / Join。
+- current-binding-only 与常量条件作为 Alpha 条件。
+- Alpha 条件在 binding 展开前按候选 fact 求值并在本次规则匹配中复用。
+- 保持 candidate、binding、one / exists / not 和短路语义。
+- 不把 fact 相关结果放进 Plan Cache；M9.2 阶段尚不拆分混合谓词。
+
+### M9.3：Beta join 优化
+
+- 顶层 `&&` 拆成保持源码顺序的 Alpha / Join 谓词。
+- 混合条件中的 Alpha 谓词按候选 fact 惰性复用，保持短路和错误语义。
+- 为 `one` pattern 的首个 current/previous path 等式生成静态 Lookup 描述。
+- 执行时为同类型字符串或布尔键构建有序 bucket。
+- 路径、类型或 cardinality 不满足安全条件时回退有序扫描。
+- 完整谓词仍在 lookup 选出的候选上执行。
+
+### M9.4：增量网络（后续）
+
 - 增量匹配。
 - 评估 Rete/Alpha-Beta 网络。
 - 参考 Drools Phreak，但不影响 `Engine::execute` 对外 API。

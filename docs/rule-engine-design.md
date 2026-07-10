@@ -410,22 +410,22 @@ order: Order(order.userId == user.id && order.amount > 10000)
 product: Product(product.id == order.productId && product.category == "high-risk")
 ```
 
-执行策略第一阶段可以使用朴素匹配：
+当前执行策略使用 type index、有序 Alpha / Join predicates 和受控 Beta lookup：
 
 ```text
-1. 按 fact type 分组。
-2. 对每个 pattern 执行单事实过滤。
-3. 对变量间引用执行 join。
-4. 生成匹配绑定 binding。
-5. 每个 binding 生成一条 rule hit。
+1. Memory 按 fact type 建立执行级索引。
+2. 编译期按顶层 `&&` 拆分并逐个分类 Alpha / Join predicate。
+3. Alpha-only 条件提前过滤，混合条件中的 Alpha predicate 保持源码顺序并惰性复用。
+4. 安全的首个路径等值 Join 使用 execution-local lookup，否则按 partial binding 扫描。
+5. lookup 选出的候选仍执行完整 predicates。
+6. 每个最终 binding 生成一条 rule hit。
 ```
 
 后续优化方向：
 
-- fact type 索引。
-- 字段等值索引。
+- 扩展数值和组合等值 lookup。
 - range index。
-- alpha/beta node。
+- 可复用的 Alpha/Beta node。
 - 增量匹配。
 
 ## 11. Hit Policy 和冲突解决
@@ -649,7 +649,7 @@ Output 示例：
 
 - JSON Rule。
 - Stateless 执行。
-- fact type index 与朴素多事实匹配。
+- fact type index、有序 Alpha / Join predicates 与受控 Beta equality lookup。
 - Expression AST。
 - Hit policy 排序。
 - assign / event / invoke action。
@@ -667,15 +667,16 @@ Output 示例：
 
 ### 阶段三：匹配算法优化
 
-- Alpha 条件缓存。
-- Beta join 优化。
+- 已完成：编译期有序 Alpha / Join predicates 与 execution-local Alpha 结果复用。
+- 已完成：安全字符串/布尔路径等值 Beta lookup 和有序扫描回退。
+- 下一步：数值、组合和 range lookup。
 - 增量匹配。
 - Rete/Alpha-Beta 网络优化。
 - 评估是否需要参考 Drools Phreak 的 lazy propagation、segment linking 等思想。
 
 说明：
 
-- 当前 matcher 先保持朴素实现，优先验证语义正确性。
+- 当前 matcher 已优化单事实 Alpha 和常见路径等值 Join，其余 Join 保持有序扫描。
 - Drools 的 Working Memory、Pattern Matching、Agenda、Rule Execution 是核心参考模型。
 - Drools 的 Rete/Phreak 属于后续性能优化，不在第一阶段强行实现。
 
@@ -727,5 +728,5 @@ Output 示例：
 - 多事实匹配是一等能力。
 - 执行结果保留业务解释信息，执行链路在 observer 接入后通过 fastrace 观测。
 - 先做 stateless，再做 stateful。
-- 先做朴素匹配，再做网络优化。
+- 先做 type index 和 Alpha 过滤，再优化 Join，最后评估网络化。
 - 扩展点必须显式注册，避免隐式调用宿主能力。

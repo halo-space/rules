@@ -5,7 +5,7 @@ mod parser;
 
 use std::collections::HashSet;
 
-pub(crate) use ast::Expr;
+pub(crate) use ast::{Expr, Path};
 pub(crate) use eval::{Scope, evaluate};
 
 pub(crate) fn parse(input: &str) -> Result<Expr, crate::Error> {
@@ -16,6 +16,41 @@ pub(crate) fn references(expr: &Expr) -> HashSet<String> {
     let mut references = HashSet::new();
     collect_references(expr, &mut references);
     references
+}
+
+pub(crate) fn split_conjunction(expr: Expr) -> Vec<Expr> {
+    let mut predicates = Vec::new();
+    collect_conjunction(expr, &mut predicates);
+    predicates
+}
+
+fn collect_conjunction(expr: Expr, predicates: &mut Vec<Expr>) {
+    match expr {
+        Expr::Binary {
+            left,
+            op: ast::BinaryOp::And,
+            right,
+        } => {
+            collect_conjunction(*left, predicates);
+            collect_conjunction(*right, predicates);
+        }
+        expr => predicates.push(expr),
+    }
+}
+
+pub(crate) fn equality_paths(expr: &Expr) -> Option<(&Path, &Path)> {
+    let Expr::Binary {
+        left,
+        op: ast::BinaryOp::Eq,
+        right,
+    } = expr
+    else {
+        return None;
+    };
+    let (Expr::Path(left), Expr::Path(right)) = (left.as_ref(), right.as_ref()) else {
+        return None;
+    };
+    Some((left, right))
 }
 
 fn collect_references(expr: &Expr, references: &mut HashSet<String>) {
@@ -48,6 +83,7 @@ mod tests {
 
     use super::eval::{Scope, evaluate};
     use super::parser::parse;
+    use super::{Expr, split_conjunction};
     use crate::ErrorCode;
 
     #[test]
@@ -55,6 +91,19 @@ mod tests {
         let expr = parse("order.amount >= 10000").expect("expression should parse");
 
         assert!(format!("{expr:?}").contains("order"));
+    }
+
+    #[test]
+    fn splits_only_top_level_conjunctions_in_source_order() {
+        let expr =
+            parse("a.value && (b.value || c.value) && d.value").expect("expression should parse");
+
+        let predicates = split_conjunction(expr);
+
+        assert_eq!(predicates.len(), 3);
+        assert!(matches!(&predicates[0], Expr::Path(path) if path.root == "a"));
+        assert!(matches!(&predicates[1], Expr::Binary { .. }));
+        assert!(matches!(&predicates[2], Expr::Path(path) if path.root == "d"));
     }
 
     #[test]

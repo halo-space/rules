@@ -220,18 +220,12 @@ fn compile_patterns(
             .with_rule_id(rule.id.clone()));
         }
 
-        let where_expr = pattern
-            .where_expr
-            .as_deref()
-            .map(expression::parse)
-            .transpose()
-            .map_err(|error| error.with_rule_id(rule.id.clone()))?;
-
-        if let Some(expr) = &where_expr {
-            let mut allowed = exposed_bindings.clone();
-            allowed.insert(pattern.binding.clone());
-            validate_references(expr, &allowed, ErrorCode::UnknownPatternReference, &rule.id)?;
-        }
+        let condition = compile_pattern_condition(
+            pattern.where_expr.as_deref(),
+            &pattern.binding,
+            &exposed_bindings,
+            &rule.id,
+        )?;
 
         if pattern.cardinality == Cardinality::One {
             exposed_bindings.insert(pattern.binding.clone());
@@ -241,11 +235,77 @@ fn compile_patterns(
             fact_type: pattern.fact_type.clone(),
             binding: pattern.binding.clone(),
             cardinality: pattern.cardinality,
-            where_expr,
+            condition,
         });
     }
 
     Ok((patterns, exposed_bindings))
+}
+
+fn compile_pattern_condition(
+    source: Option<&str>,
+    binding: &str,
+    exposed_bindings: &HashSet<String>,
+    rule_id: &str,
+) -> Result<Option<compiled::Condition>, Error> {
+    let Some(source) = source else {
+        return Ok(None);
+    };
+
+    let expr = expression::parse(source).map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
+    let references = expression::references(&expr);
+    let mut allowed = exposed_bindings.clone();
+    allowed.insert(binding.to_owned());
+    validate_reference_names(
+        &references,
+        &allowed,
+        ErrorCode::UnknownPatternReference,
+        rule_id,
+    )?;
+
+    let predicates = expression::split_conjunction(expr)
+        .into_iter()
+        .map(|expr| {
+            if expression::references(&expr).is_disjoint(exposed_bindings) {
+                compiled::Predicate::Alpha(expr)
+            } else {
+                compiled::Predicate::Join(expr)
+            }
+        })
+        .collect::<Vec<_>>();
+    let lookup = predicates
+        .first()
+        .and_then(|predicate| compile_lookup(predicate, binding, exposed_bindings));
+
+    Ok(Some(compiled::Condition { predicates, lookup }))
+}
+
+fn compile_lookup(
+    predicate: &compiled::Predicate,
+    binding: &str,
+    exposed_bindings: &HashSet<String>,
+) -> Option<compiled::Lookup> {
+    let compiled::Predicate::Join(expr) = predicate else {
+        return None;
+    };
+    let (left, right) = expression::equality_paths(expr)?;
+
+    let (current, previous) = if left.root == binding && exposed_bindings.contains(&right.root) {
+        (left, right)
+    } else if right.root == binding && exposed_bindings.contains(&left.root) {
+        (right, left)
+    } else {
+        return None;
+    };
+    if current.fields.is_empty() || previous.fields.is_empty() {
+        return None;
+    }
+
+    Some(compiled::Lookup {
+        current: current.fields.clone(),
+        binding: previous.root.clone(),
+        previous: previous.fields.clone(),
+    })
 }
 
 fn compile_actions(
@@ -347,8 +407,17 @@ fn validate_references(
     code: ErrorCode,
     rule_id: &str,
 ) -> Result<(), Error> {
-    for reference in expression::references(expr) {
-        if !allowed.contains(&reference) {
+    validate_reference_names(&expression::references(expr), allowed, code, rule_id)
+}
+
+fn validate_reference_names(
+    references: &HashSet<String>,
+    allowed: &HashSet<String>,
+    code: ErrorCode,
+    rule_id: &str,
+) -> Result<(), Error> {
+    for reference in references {
+        if !allowed.contains(reference) {
             return Err(
                 Error::new(code, format!("unknown expression reference `{reference}`"))
                     .with_rule_id(rule_id.to_owned()),
@@ -404,4 +473,147 @@ fn schema_error(message: impl Into<String>, rule_id: &str) -> Error {
 
 fn build_plan(compiled: Compiled) -> Plan {
     Plan::new(compiled)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use crate::model::compiled::{Lookup, Predicate};
+
+    use super::compile_pattern_condition;
+
+    #[test]
+    fn classifies_first_pattern_condition_as_alpha() {
+        let condition = compile_pattern_condition(
+            Some("order.amount >= 5000"),
+            "order",
+            &HashSet::new(),
+            "rule",
+        )
+        .expect("condition should compile");
+
+        let condition = condition.expect("condition should exist");
+        assert!(matches!(
+            condition.predicates.as_slice(),
+            [Predicate::Alpha(_)]
+        ));
+        assert!(condition.lookup.is_none());
+    }
+
+    #[test]
+    fn classifies_current_binding_condition_as_alpha() {
+        let exposed = HashSet::from(["user".to_owned()]);
+
+        let condition =
+            compile_pattern_condition(Some("order.amount >= 5000"), "order", &exposed, "rule")
+                .expect("condition should compile");
+
+        let condition = condition.expect("condition should exist");
+        assert!(matches!(
+            condition.predicates.as_slice(),
+            [Predicate::Alpha(_)]
+        ));
+        assert!(condition.lookup.is_none());
+    }
+
+    #[test]
+    fn classifies_constant_condition_as_alpha() {
+        let exposed = HashSet::from(["user".to_owned()]);
+
+        let condition = compile_pattern_condition(Some("true"), "order", &exposed, "rule")
+            .expect("condition should compile");
+
+        let condition = condition.expect("condition should exist");
+        assert!(matches!(
+            condition.predicates.as_slice(),
+            [Predicate::Alpha(_)]
+        ));
+        assert!(condition.lookup.is_none());
+    }
+
+    #[test]
+    fn classifies_previous_binding_condition_as_join() {
+        let exposed = HashSet::from(["user".to_owned()]);
+
+        let condition = compile_pattern_condition(
+            Some("order.userId == user.id && order.amount >= 5000"),
+            "order",
+            &exposed,
+            "rule",
+        )
+        .expect("condition should compile");
+
+        let condition = condition.expect("condition should exist");
+        assert!(matches!(
+            condition.predicates.as_slice(),
+            [Predicate::Join(_), Predicate::Alpha(_)]
+        ));
+        assert_eq!(
+            condition.lookup,
+            Some(Lookup {
+                current: vec!["userId".to_owned()],
+                binding: "user".to_owned(),
+                previous: vec!["id".to_owned()],
+            })
+        );
+    }
+
+    #[test]
+    fn normalizes_reversed_equality_lookup() {
+        let exposed = HashSet::from(["user".to_owned()]);
+
+        let condition =
+            compile_pattern_condition(Some("user.id == order.userId"), "order", &exposed, "rule")
+                .expect("condition should compile")
+                .expect("condition should exist");
+
+        assert_eq!(
+            condition.lookup,
+            Some(Lookup {
+                current: vec!["userId".to_owned()],
+                binding: "user".to_owned(),
+                previous: vec!["id".to_owned()],
+            })
+        );
+    }
+
+    #[test]
+    fn keeps_nested_disjunction_as_one_alpha_predicate() {
+        let exposed = HashSet::from(["user".to_owned()]);
+
+        let condition = compile_pattern_condition(
+            Some("order.userId == user.id && (order.vip || order.manual)"),
+            "order",
+            &exposed,
+            "rule",
+        )
+        .expect("condition should compile")
+        .expect("condition should exist");
+
+        assert!(matches!(
+            condition.predicates.as_slice(),
+            [Predicate::Join(_), Predicate::Alpha(_)]
+        ));
+    }
+
+    #[test]
+    fn does_not_extract_lookup_after_an_alpha_predicate() {
+        let exposed = HashSet::from(["user".to_owned()]);
+
+        let condition = compile_pattern_condition(
+            Some("order.active == true && order.userId == user.id"),
+            "order",
+            &exposed,
+            "rule",
+        )
+        .expect("condition should compile")
+        .expect("condition should exist");
+
+        assert!(matches!(
+            condition.predicates.as_slice(),
+            [Predicate::Alpha(_), Predicate::Join(_)]
+        ));
+        assert!(condition.lookup.is_none());
+    }
 }

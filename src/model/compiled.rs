@@ -26,7 +26,26 @@ pub(crate) struct Pattern {
     pub fact_type: String,
     pub binding: String,
     pub cardinality: Cardinality,
-    pub where_expr: Option<Expr>,
+    pub condition: Option<Condition>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Condition {
+    pub predicates: Vec<Predicate>,
+    pub lookup: Option<Lookup>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Predicate {
+    Alpha(Expr),
+    Join(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Lookup {
+    pub current: Vec<String>,
+    pub binding: String,
+    pub previous: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
