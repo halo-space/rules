@@ -39,15 +39,19 @@
 
 ### 2.1 当前实现范围
 
-当前 M2-M6 已实现：
+当前 M2-M7 已实现：
 
 - string、number、boolean、null 字面量。
 - `binding.field` 路径访问。
 - `==`、`!=`、`>`、`>=`、`<`、`<=`。
 - `&&`、`||`、`!` 和括号。
+- 数值 `+`、`-`、`*`、`/`、`%` 和一元负号。
+- 数组字面量与 `in`、`not in`。
+- 内置 `string.*`、`list.contains/length`、`date.before/after/between` 纯函数。
 - event payload / invoke args 模板，并在构建 Plan 时预编译为 AST。
 
-数组/对象字面量、`?.`、下标、算术、`in`、函数调用、globals 和 localParams 属于后续目标语法。本文件后续章节会描述这些目标，但不能据此认为当前运行时已经支持。
+对象字面量、`?.`、下标、动态函数、高阶集合函数、globals 和 localParams 属于
+后续目标语法。
 
 ## 3. 基本语法
 
@@ -59,7 +63,7 @@
 | number | `1`, `1.5`, `-10` |
 | boolean | `true`, `false` |
 | null | `null` |
-| array（后续） | `[1, 2, 3]` |
+| array | `[1, 2, 3]` |
 | object（后续） | `{ level: 'high' }` |
 
 建议内部规范化时统一使用单引号或 AST，不依赖原始引号样式。
@@ -79,6 +83,8 @@ highRiskAmount
 ```text
 [A-Za-z_][A-Za-z0-9_]*
 ```
+
+`true`、`false`、`null`、`in`、`not` 是保留关键字，不能作为 binding 或字段名。
 
 ### 3.3 字段访问
 
@@ -122,17 +128,18 @@ payload['risk-level']
 
 ## 4. 运算符
 
-### 4.1 算术运算符（后续）
+### 4.1 算术运算符
 
 | 运算符 | 说明 |
 |---|---|
-| `+` | 加法；字符串拼接后续再决定是否支持 |
+| `+` | 数值加法，不支持字符串拼接 |
 | `-` | 减法 |
 | `*` | 乘法 |
 | `/` | 除法 |
 | `%` | 取模 |
 
-后续实现时，`+` 只用于数字加法，不做隐式字符串拼接，避免类型歧义。
+整数加、减、乘和取模保留整数类型并检查溢出。除法返回有限 JSON 浮点数。
+除零、取模零、非数值操作数和非有限结果返回表达式执行错误。
 
 ### 4.2 比较运算符
 
@@ -166,9 +173,7 @@ payload['risk-level']
 - 逻辑运算符操作数必须是 boolean。
 - 不做 JavaScript 风格 truthy/falsy 转换。
 
-### 4.4 包含运算符（后续）
-
-可选支持：
+### 4.4 包含运算符
 
 | 运算符 | 说明 |
 |---|---|
@@ -182,14 +187,16 @@ user.level in ['vip', 'svip']
 product.category not in ['forbidden']
 ```
 
+右侧必须是数组，元素比较沿用 `==` 的严格类型和数值语义。
+
 ## 5. 优先级
 
 从高到低：
 
 ```text
 1. ()
-2. 字段访问 . 和 ?. 以及 []
-3. !
+2. 字段访问 . 和函数调用
+3. ! 和一元 -
 4. * / %
 5. + -
 6. > >= < <=
@@ -200,38 +207,27 @@ product.category not in ['forbidden']
 
 建议解析后统一生成 AST，执行器只处理 AST，不直接解释字符串。
 
-## 6. 函数调用（后续）
+## 6. 函数调用
 
-后续表达式支持函数调用时，函数必须注册在白名单中。当前 parser 尚未接受函数调用语法。
+当前只允许规则引擎内置的纯函数，不提供动态注册或宿主函数入口。
 
 示例：
 
 ```text
 string.contains(user.name, 'test')
-list.any(order.items, item, item.price > 100)
-date.after(order.createdAt, '2026-01-01')
-```
-
-函数注册信息建议包含：
-
-```json
-{
-  "name": "string.contains",
-  "args": ["string", "string"],
-  "returns": "boolean",
-  "pure": true,
-  "description": "判断字符串是否包含子串"
-}
+list.contains(user.tags, 'vip')
+date.after(order.createdAt, '2026-01-01T00:00:00Z')
 ```
 
 约束：
 
-- 第一阶段只允许纯函数。
+- 只允许本文列出的纯函数。
 - 函数不得修改输入对象。
 - 函数不得访问网络、文件、系统命令。
-- 函数超时需要被运行时控制。
+- 未知函数和参数数量错误在表达式编译阶段返回 `EXPRESSION_PARSE_ERROR`。
+- 参数类型或值格式错误在执行阶段返回 `EXPRESSION_EVAL_ERROR`。
 
-## 7. 内置函数建议
+## 7. 内置函数
 
 ### 7.1 string
 
@@ -251,71 +247,36 @@ date.after(order.createdAt, '2026-01-01')
 |---|---|---|
 | `list.contains(list, value)` | boolean | 列表是否包含值 |
 | `list.length(list)` | number | 列表长度 |
-| `list.any(list, item, expr)` | boolean | 任一元素满足表达式 |
-| `list.all(list, item, expr)` | boolean | 所有元素满足表达式 |
-| `list.none(list, item, expr)` | boolean | 无元素满足表达式 |
-| `list.count(list, item, expr)` | number | 满足表达式的元素数量 |
 
-示例：
+### 7.3 date
 
-```text
-list.any(order.items, item, item.price > 100)
-list.count(order.items, item, item.category == 'book') >= 2
-```
-
-### 7.3 math
-
-| 函数 | 返回 | 说明 |
-|---|---|---|
-| `math.abs(value)` | number | 绝对值 |
-| `math.round(value)` | number | 四舍五入 |
-| `math.floor(value)` | number | 向下取整 |
-| `math.ceil(value)` | number | 向上取整 |
-| `math.min(a, b)` | number | 最小值 |
-| `math.max(a, b)` | number | 最大值 |
-
-### 7.4 date
-
-日期第一阶段建议统一使用 ISO 8601 字符串。
+日期函数只接受带显式 offset 的 RFC 3339 时间戳。
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
 | `date.before(a, b)` | boolean | a 是否早于 b |
 | `date.after(a, b)` | boolean | a 是否晚于 b |
-| `date.between(value, start, end)` | boolean | 是否在区间内 |
-| `date.diffDays(a, b)` | number | 相差天数 |
+| `date.between(value, start, end)` | boolean | 是否在闭区间内 |
 
 示例：
 
 ```text
 date.after(order.createdAt, '2026-01-01T00:00:00Z')
-date.diffDays(user.createdAt, order.createdAt) < 7
 ```
-
-### 7.5 type
-
-| 函数 | 返回 | 说明 |
-|---|---|---|
-| `isNull(value)` | boolean | 是否为 null |
-| `isNotNull(value)` | boolean | 是否不为 null |
-| `exists(value)` | boolean | 字段是否存在且非 null |
 
 ## 8. 变量作用域
 
 表达式可访问以下变量，优先级从高到低：
 
 ```text
-1. list.any/list.all 等函数引入的局部变量。
-2. Rule localParams。
-3. Pattern bindings。
-4. RuleSet globals。
-5. Runtime builtins。
+1. Pattern bindings。
+2. 后续 Rule localParams。
+3. 后续 RuleSet globals。
 ```
 
 冲突规则：
 
 - 同作用域变量不允许重名。
-- 内层作用域可以遮蔽外层作用域；observer 接入后通过 fastrace span attributes 或诊断日志记录。
 - Pattern binding 名称不允许和 globals 重名，避免阅读歧义。
 
 ## 9. 类型系统
@@ -337,7 +298,7 @@ fact
 后续可以扩展静态类型检查：
 
 - fact schema。
-- 函数签名检查。
+- 函数参数静态类型检查。
 - 表达式返回值检查。
 - Decision Table 列类型检查。
 
@@ -353,7 +314,7 @@ missing：字段不存在。
 第一阶段执行规则：
 
 - 字段不存在时，普通访问返回 `null`；observer 接入后通过 fastrace 或表达式诊断信息标记 `missing`。
-- `exists(field)` 对 missing 和 null 都返回 false。
+- 后续若增加 `exists(field)`，对 missing 和 null 都返回 false。
 - `field == null` 对 missing 和 null 都返回 true。
 - 如果需要区分，可后续增加 `isMissing(field)`。
 
@@ -473,16 +434,16 @@ order.amount / 0
 
 第一阶段安全约束：
 
-- 只能访问传入的 facts、globals、localParams、内置纯函数。
+- 只能访问当前已绑定 facts 和内置纯函数。
 - 不允许访问宿主运行时环境。
 - 不允许任意函数调用。
 - 不允许 IO。
 - 不允许网络。
 - 不允许系统命令。
 - 不允许反射。
-- 表达式执行必须有超时和复杂度限制。
+- 当前没有循环、高阶遍历或动态函数，执行范围由有限 AST 决定。
 
-建议限制：
+后续引入高阶集合函数或动态执行选项前，需要实现并验证：
 
 | 限制项 | 默认值 |
 |---|---:|
@@ -537,19 +498,19 @@ order.userId == user.id && user.level == 'vip'
 ### 17.3 集合判断
 
 ```text
-list.any(order.items, item, item.price > 100 && item.category == 'book')
+user.level in ['vip', 'svip'] && list.contains(user.tags, 'risk')
 ```
 
-### 17.4 空值安全
+### 17.4 算术
 
 ```text
-user.address?.city == 'Shanghai'
+order.amount + order.fee * 2 >= 5000
 ```
 
 ### 17.5 日期判断
 
 ```text
-date.diffDays(user.createdAt, order.createdAt) < 7
+date.between(order.createdAt, '2026-01-01T00:00:00Z', '2026-12-31T23:59:59Z')
 ```
 
 ## 18. 演进方向
@@ -562,5 +523,5 @@ date.diffDays(user.createdAt, order.createdAt) < 7
 - 字段索引提取。
 - 表达式成本估算。
 - 更丰富的集合投影和聚合。
-- 自定义函数包。
+- 受控扩展函数包及对应执行预算。
 - 表达式到 SQL / 查询条件的部分下推。

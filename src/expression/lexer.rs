@@ -15,8 +15,16 @@ pub(crate) enum TokenKind {
     Bool(bool),
     Null,
     Dot,
+    Comma,
     LeftParen,
     RightParen,
+    LeftBracket,
+    RightBracket,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
     EqEq,
     NotEq,
     Gt,
@@ -26,6 +34,8 @@ pub(crate) enum TokenKind {
     AndAnd,
     OrOr,
     Bang,
+    In,
+    Not,
     Eof,
 }
 
@@ -57,17 +67,8 @@ impl<'a> Lexer<'a> {
                 ch if ch.is_whitespace() => {
                     self.advance();
                 }
-                '.' => {
-                    self.advance();
-                    tokens.push(token(TokenKind::Dot));
-                }
-                '(' => {
-                    self.advance();
-                    tokens.push(token(TokenKind::LeftParen));
-                }
-                ')' => {
-                    self.advance();
-                    tokens.push(token(TokenKind::RightParen));
+                '.' | ',' | '(' | ')' | '[' | ']' | '+' | '-' | '*' | '/' | '%' => {
+                    tokens.push(token(self.read_symbol(ch)));
                 }
                 '!' => {
                     self.advance();
@@ -111,7 +112,7 @@ impl<'a> Lexer<'a> {
                 '\'' | '"' => {
                     tokens.push(token(TokenKind::String(self.read_string(ch)?)));
                 }
-                '-' | '0'..='9' => {
+                '0'..='9' => {
                     tokens.push(token(TokenKind::Number(self.read_number()?)));
                 }
                 ch if is_identifier_start(ch) => {
@@ -148,6 +149,24 @@ impl<'a> Lexer<'a> {
         Err(parse_error("unterminated string literal"))
     }
 
+    fn read_symbol(&mut self, symbol: char) -> TokenKind {
+        self.advance();
+        match symbol {
+            '.' => TokenKind::Dot,
+            ',' => TokenKind::Comma,
+            '(' => TokenKind::LeftParen,
+            ')' => TokenKind::RightParen,
+            '[' => TokenKind::LeftBracket,
+            ']' => TokenKind::RightBracket,
+            '+' => TokenKind::Plus,
+            '-' => TokenKind::Minus,
+            '*' => TokenKind::Star,
+            '/' => TokenKind::Slash,
+            '%' => TokenKind::Percent,
+            _ => unreachable!("symbol dispatch is exhaustive"),
+        }
+    }
+
     fn read_escape(&mut self) -> Result<char, Error> {
         match self.peek() {
             Some('n') => {
@@ -182,10 +201,6 @@ impl<'a> Lexer<'a> {
     fn read_number(&mut self) -> Result<Number, Error> {
         let start = self.current;
 
-        if self.peek() == Some('-') {
-            self.advance();
-        }
-
         self.read_digits();
 
         if self.peek() == Some('.') {
@@ -217,6 +232,8 @@ impl<'a> Lexer<'a> {
             "true" => TokenKind::Bool(true),
             "false" => TokenKind::Bool(false),
             "null" => TokenKind::Null,
+            "in" => TokenKind::In,
+            "not" => TokenKind::Not,
             _ => TokenKind::Identifier(text),
         }
     }

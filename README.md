@@ -15,6 +15,7 @@ Current baseline:
 - Strict Rule IR validation for schema `1.0` and stateless execution
 - Pattern cardinality: `one` / `exists` / `not`
 - Compile-time expression reference and action-template validation
+- Numeric arithmetic, array membership, and built-in pure functions
 
 Current public API:
 

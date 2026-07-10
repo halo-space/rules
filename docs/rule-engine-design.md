@@ -380,9 +380,12 @@ Decision Table 的规则：
 - 字段访问：`order.amount`。
 - 比较：`>`, `>=`, `<`, `<=`, `==`, `!=`。
 - 逻辑：`&&`, `||`, `!`。
+- 算术：`+`, `-`, `*`, `/`, `%`。
+- 数组字面量和 `in` / `not in`。
+- 内置字符串、列表和 RFC 3339 日期纯函数。
 - 变量引用：`order.userId == user.id`。
 
-后续目标能力：算术、字符串/集合/日期纯函数、显式空值安全访问和函数调用。
+后续目标能力：显式空值安全访问、下标、高阶集合函数和受控扩展函数。
 
 不支持：
 
@@ -702,7 +705,7 @@ Output 示例：
 |---|---|---|
 | Drools | Working Memory、Pattern Matching、Agenda、salience、hitPolicy、后续 Rete/Phreak 优化 | 规则运行时 |
 | Microsoft RulesEngine | JSON 化规则、表达式规则、执行结果树、轻量 API | JSON Rule IR / Output / Engine API |
-| gengine | DSL 到 AST、运行时加载、salience、宿主函数注册 | DSL parser / Expression / Function Registry |
+| gengine | DSL 到 AST、运行时加载、salience | DSL parser / Expression |
 | RuleGo | JSON 规则链、节点编排、relation type 路由 | 未来 Flow runtime |
 
 明确边界：

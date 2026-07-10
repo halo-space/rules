@@ -484,3 +484,59 @@ fn action_error_path_uses_original_rule_sequence() {
     assert_eq!(error.path(), Some("rules[1].then[0]"));
     assert_eq!(error.rule_id(), Some("failing_action"));
 }
+
+#[test]
+fn function_arguments_participate_in_reference_validation() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "function_rules",
+      "rules": [
+        {
+          "id": "unknown_function_argument",
+          "when": [
+            {
+              "type": "user",
+              "as": "user",
+              "where": "string.contains(usr.name, 'risk')"
+            }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("unknown argument binding must fail");
+
+    assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+    assert_eq!(error.rule_id(), Some("unknown_function_argument"));
+}
+
+#[test]
+fn unknown_functions_and_invalid_arity_fail_compilation() {
+    for expression in ["host.call(user.id)", "string.contains(user.name)"] {
+        let input = format!(
+            r#"
+            {{
+              "schemaVersion": "1.0",
+              "id": "function_rules",
+              "rules": [
+                {{
+                  "id": "invalid_function",
+                  "when": [
+                    {{ "type": "user", "as": "user", "where": "{expression}" }}
+                  ],
+                  "then": []
+                }}
+              ]
+            }}
+            "#
+        );
+
+        let error = Engine::from_json(input).expect_err("function must fail compilation");
+
+        assert_eq!(error.code(), &ErrorCode::ExpressionParseError);
+        assert_eq!(error.rule_id(), Some("invalid_function"));
+    }
+}

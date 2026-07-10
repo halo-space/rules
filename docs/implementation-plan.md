@@ -427,7 +427,7 @@ impl Engine {
 4. EvalValue。
 5. 字段访问。
 6. 比较和逻辑运算。
-7. 函数注册表。
+7. 内置纯函数。
 8. 模板表达式。
 
 第一批必须支持表达式：
@@ -437,7 +437,8 @@ order.amount >= 5000
 user.level == 'vip'
 order.userId == user.id && order.amount > 10000
 user.address?.city == 'Shanghai'
-list.contains(user.tags, 'vip')
+user.level in ['vip', 'svip']
+string.contains(user.name, 'risk')
 ```
 
 ## 10. Matcher 实现顺序
@@ -695,13 +696,20 @@ ruleset_id + schema_version + content_hash
 - event / invoke 模板预编译。
 - Fact envelope 校验和精确整数比较。
 
-### M7：观测和缓存
+### M7：表达式扩展
+
+- 数值算术与一元负号。
+- 数组字面量与 `in` / `not in`。
+- 内置字符串、列表和 RFC 3339 日期纯函数。
+- 不引入动态 Function Registry。
+
+### M8：观测和缓存
 
 - Observer。
 - fastrace adapter。
 - Plan cache。
 
-### M8：匹配算法优化
+### M9：匹配算法优化
 
 - WorkingMemory type index。
 - Alpha condition cache。
@@ -710,7 +718,7 @@ ruleset_id + schema_version + content_hash
 - 评估 Rete/Alpha-Beta 网络。
 - 参考 Drools Phreak，但不影响 `Engine::execute` 对外 API。
 
-### M9：外部表示和流程编排
+### M10：外部表示和流程编排
 
 - DSL parser，参考 gengine 的 DSL/AST 思路。
 - Decision Table compiler。

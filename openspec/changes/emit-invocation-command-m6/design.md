@@ -39,4 +39,4 @@ For each selected hit:
 - Rules runtime: matching, template evaluation, command production.
 - Host / Flow Runtime: dispatch, side effects, timeout, retry, idempotency, and
   failure handling.
-- Future Function Registry: pure expression functions only.
+- Expression functions remain pure and separate from invocation dispatch.

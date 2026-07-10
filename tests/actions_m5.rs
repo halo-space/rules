@@ -235,3 +235,53 @@ fn matching_uses_input_snapshot_while_actions_observe_prior_assignments() {
     assert_eq!(output.events[0].payload["status"], json!("approved"));
     assert_eq!(output.facts[0].data["status"], json!("approved"));
 }
+
+#[test]
+fn arithmetic_and_functions_work_in_actions_and_templates() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "expression_actions",
+      "rules": [
+        {
+          "id": "calculate_total",
+          "when": [
+            {
+              "type": "order",
+              "as": "order",
+              "where": "order.status in ['paid', 'settled']"
+            }
+          ],
+          "then": [
+            {
+              "type": "assign",
+              "target": "order.total",
+              "value": "order.amount + order.fee * 2"
+            },
+            {
+              "type": "event",
+              "event": "Calculated",
+              "payload": {
+                "total": "{{order.total}}",
+                "normalized": "{{string.upper(order.status)}}"
+              }
+            }
+          ]
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new(
+            "order",
+            "order-1",
+            json!({ "status": "paid", "amount": 100, "fee": 5 }),
+        ))
+        .expect("rule should execute");
+
+    assert_eq!(output.facts[0].data["total"], json!(110));
+    assert_eq!(output.events[0].payload["total"], json!(110));
+    assert_eq!(output.events[0].payload["normalized"], json!("PAID"));
+}

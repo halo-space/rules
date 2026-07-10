@@ -98,7 +98,7 @@ impl Engine {
 Engine 的职责：
 
 - 从 JSON Rule IR 构建内部 `Plan`。
-- 持有函数注册表、action 注册表、执行选项和缓存引用。
+- 持有只读 Plan；表达式只调用内置纯函数，invoke 只产生命令。
 - 每次执行创建独立的 `ExecutionContext` 和 `WorkingMemory`。
 - 返回业务可读的 `Output`。
 
@@ -290,7 +290,7 @@ pattern.cardinality = one
 - pattern 不引用后面尚未绑定的变量。
 - assign target 必须指向已绑定 fact。
 - invoke name 非空，args 中的表达式只能引用当前及前序 binding。
-- function 必须在白名单中。
+- 函数必须是表达式引擎内置纯函数；未知函数和参数数量错误在表达式编译阶段返回错误。
 
 ### 4.4 Compile Expressions
 

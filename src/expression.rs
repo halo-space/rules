@@ -21,8 +21,18 @@ pub(crate) fn references(expr: &Expr) -> HashSet<String> {
 fn collect_references(expr: &Expr, references: &mut HashSet<String>) {
     match expr {
         Expr::Literal(_) => {}
+        Expr::Array(items) => {
+            for item in items {
+                collect_references(item, references);
+            }
+        }
         Expr::Path(path) => {
             references.insert(path.root.clone());
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                collect_references(arg, references);
+            }
         }
         Expr::Unary { expr, .. } => collect_references(expr, references),
         Expr::Binary { left, right, .. } => {
@@ -122,6 +132,94 @@ mod tests {
             let result = evaluate(&expr, &scope).expect("comparison should evaluate");
 
             assert_eq!(result, json!(true), "expression: {source}");
+        }
+    }
+
+    #[test]
+    fn evaluates_arithmetic_with_precedence_and_negation() {
+        let expr = parse("-(value.base + 2) * 3 + 20 / 2").expect("expression should parse");
+        let mut scope = Scope::new();
+        scope.insert("value".to_owned(), json!({ "base": 1 }));
+
+        let result = evaluate(&expr, &scope).expect("expression should evaluate");
+
+        assert_eq!(result, json!(1.0));
+    }
+
+    #[test]
+    fn evaluates_array_membership_with_strict_types() {
+        let matching = parse("user.level in ['vip', 'svip']").expect("expression should parse");
+        let not_matching = parse("user.level not in ['blocked']").expect("expression should parse");
+        let mut scope = Scope::new();
+        scope.insert("user".to_owned(), json!({ "level": "vip" }));
+
+        assert_eq!(
+            evaluate(&matching, &scope).expect("membership should evaluate"),
+            json!(true)
+        );
+        assert_eq!(
+            evaluate(&not_matching, &scope).expect("membership should evaluate"),
+            json!(true)
+        );
+
+        let invalid = parse("1 in ['1']").expect("expression should parse");
+        let error = evaluate(&invalid, &Scope::new()).expect_err("types must remain strict");
+        assert_eq!(error.code(), &ErrorCode::ExpressionEvalError);
+    }
+
+    #[test]
+    fn evaluates_string_list_and_date_functions() {
+        let source = r"
+            string.contains(string.lower(user.name), 'risk')
+            && string.startsWith(user.code, 'R-')
+            && string.endsWith(user.code, '-1')
+            && string.length(string.trim(user.label)) == 3
+            && string.upper('vip') == 'VIP'
+            && list.contains(user.levels, 'vip')
+            && list.length(user.levels) == 2
+            && date.after(user.updatedAt, user.createdAt)
+            && date.before(user.createdAt, user.updatedAt)
+            && date.between(user.createdAt, user.createdAt, user.updatedAt)
+        ";
+        let expr = parse(source).expect("expression should parse");
+        let mut scope = Scope::new();
+        scope.insert(
+            "user".to_owned(),
+            json!({
+                "name": "Risk Team",
+                "code": "R-1",
+                "label": " vip ",
+                "levels": ["vip", "svip"],
+                "createdAt": "2026-07-10T10:00:00+08:00",
+                "updatedAt": "2026-07-10T03:00:01Z"
+            }),
+        );
+
+        let result = evaluate(&expr, &scope).expect("functions should evaluate");
+
+        assert_eq!(result, json!(true));
+    }
+
+    #[test]
+    fn rejects_invalid_arithmetic_and_function_calls() {
+        for source in [
+            "1 / 0",
+            "1 % 0",
+            "18446744073709551615 + 1",
+            "'1' + 1",
+            "1 in 1",
+            "date.before('2026-01-01', '2026-01-02')",
+        ] {
+            let expr = parse(source).expect("expression should parse");
+            let error = evaluate(&expr, &Scope::new()).expect_err("evaluation should fail");
+
+            assert_eq!(error.code(), &ErrorCode::ExpressionEvalError);
+        }
+
+        for source in ["host.call(1)", "string.contains('a')"] {
+            let error = parse(source).expect_err("function signature should fail parsing");
+
+            assert_eq!(error.code(), &ErrorCode::ExpressionParseError);
         }
     }
 }
