@@ -3,7 +3,7 @@ use crate::model::HitPolicy;
 
 use super::hit::Hit;
 
-pub(crate) fn apply(mut hits: Vec<Hit>, hit_policy: HitPolicy) -> Result<Vec<Hit>, Error> {
+pub(crate) fn apply_policy(mut hits: Vec<Hit>, hit_policy: HitPolicy) -> Result<Vec<Hit>, Error> {
     sort(&mut hits);
 
     Ok(match hit_policy {

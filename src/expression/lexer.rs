@@ -272,7 +272,7 @@ fn token(kind: TokenKind) -> Token {
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::ExpressionParseError, message)
+    Error::new(ErrorCode::ExpressionParse, message)
 }
 
 fn is_identifier_start(ch: char) -> bool {

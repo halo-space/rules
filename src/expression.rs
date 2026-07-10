@@ -101,7 +101,7 @@ mod tests {
 
         let error = evaluate(&expr, &scope).expect_err("logical operand should fail");
 
-        assert_eq!(error.code(), &ErrorCode::ExpressionEvalError);
+        assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
     }
 
     #[test]
@@ -164,7 +164,7 @@ mod tests {
 
         let invalid = parse("1 in ['1']").expect("expression should parse");
         let error = evaluate(&invalid, &Scope::new()).expect_err("types must remain strict");
-        assert_eq!(error.code(), &ErrorCode::ExpressionEvalError);
+        assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
     }
 
     #[test]
@@ -213,13 +213,13 @@ mod tests {
             let expr = parse(source).expect("expression should parse");
             let error = evaluate(&expr, &Scope::new()).expect_err("evaluation should fail");
 
-            assert_eq!(error.code(), &ErrorCode::ExpressionEvalError);
+            assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
         }
 
         for source in ["host.call(1)", "string.contains('a')"] {
             let error = parse(source).expect_err("function signature should fail parsing");
 
-            assert_eq!(error.code(), &ErrorCode::ExpressionParseError);
+            assert_eq!(error.code(), &ErrorCode::ExpressionParse);
         }
     }
 }

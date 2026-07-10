@@ -2,17 +2,14 @@ use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
 use crate::expression::{Scope, evaluate};
-use crate::model::{
-    CompiledAction, CompiledRule, Event, Fact, FactRef, Invocation, Matched, Template,
-    TemplatePart, UpdatedFact,
-};
+use crate::model::{Event, Fact, FactRef, Invocation, Matched, UpdatedFact, compiled};
 
 use super::context::Context;
 use super::hit::Hit;
 use super::matcher::fact_to_value;
 
-pub(crate) fn execute(
-    rules: &[CompiledRule],
+pub(crate) fn execute_hits(
+    rules: &[compiled::Rule],
     hits: &[Hit],
     mut ctx: Context,
 ) -> Result<Context, Error> {
@@ -57,13 +54,13 @@ fn build_bindings(hit: &Hit, facts: &[Fact]) -> std::collections::BTreeMap<Strin
         .collect()
 }
 
-fn execute_action(action: &CompiledAction, hit: &Hit, ctx: &mut Context) -> Result<(), Error> {
+fn execute_action(action: &compiled::Action, hit: &Hit, ctx: &mut Context) -> Result<(), Error> {
     match action {
-        CompiledAction::Assign { target, value } => execute_assign(target, value, hit, ctx),
-        CompiledAction::Event { event, payload } => {
+        compiled::Action::Assign { target, value } => execute_assign(target, value, hit, ctx),
+        compiled::Action::Event { event, payload } => {
             execute_event(event, payload.as_ref(), hit, ctx)
         }
-        CompiledAction::Invoke { name, args } => execute_invoke(name, args.as_ref(), hit, ctx),
+        compiled::Action::Invoke { name, args } => execute_invoke(name, args.as_ref(), hit, ctx),
     }
 }
 
@@ -104,7 +101,7 @@ fn execute_assign(
 
 fn execute_event(
     event: &str,
-    payload: Option<&Template>,
+    payload: Option<&compiled::Template>,
     hit: &Hit,
     ctx: &mut Context,
 ) -> Result<(), Error> {
@@ -124,7 +121,7 @@ fn execute_event(
 
 fn execute_invoke(
     name: &str,
-    args: Option<&Template>,
+    args: Option<&compiled::Template>,
     hit: &Hit,
     ctx: &mut Context,
 ) -> Result<(), Error> {
@@ -174,7 +171,7 @@ fn assign_fact_path(fact: &mut Fact, path: &[&str], value: Value) -> Result<(), 
 
     if !current.is_object() {
         return Err(Error::new(
-            ErrorCode::FactInvalid,
+            ErrorCode::InvalidFact,
             "assign target fact data must be an object",
         ));
     }
@@ -213,16 +210,16 @@ fn assign_fact_path(fact: &mut Fact, path: &[&str], value: Value) -> Result<(), 
     Ok(())
 }
 
-fn render_template(template: &Template, scope: &Scope) -> Result<Value, Error> {
+fn render_template(template: &compiled::Template, scope: &Scope) -> Result<Value, Error> {
     match template {
-        Template::Value(value) => Ok(value.clone()),
-        Template::Expression(expr) => evaluate(expr, scope),
-        Template::Interpolation(parts) => {
+        compiled::Template::Value(value) => Ok(value.clone()),
+        compiled::Template::Expression(expr) => evaluate(expr, scope),
+        compiled::Template::Interpolation(parts) => {
             let mut rendered = String::new();
             for part in parts {
                 match part {
-                    TemplatePart::Text(text) => rendered.push_str(text),
-                    TemplatePart::Expression(expr) => {
+                    compiled::TemplatePart::Text(text) => rendered.push_str(text),
+                    compiled::TemplatePart::Expression(expr) => {
                         let value = evaluate(expr, scope)?;
                         rendered.push_str(&template_value_to_string(&value));
                     }
@@ -230,12 +227,12 @@ fn render_template(template: &Template, scope: &Scope) -> Result<Value, Error> {
             }
             Ok(Value::String(rendered))
         }
-        Template::Array(values) => values
+        compiled::Template::Array(values) => values
             .iter()
             .map(|value| render_template(value, scope))
             .collect::<Result<Vec<_>, Error>>()
             .map(Value::Array),
-        Template::Object(values) => values
+        compiled::Template::Object(values) => values
             .iter()
             .map(|(key, value)| Ok((key.clone(), render_template(value, scope)?)))
             .collect::<Result<serde_json::Map<_, _>, Error>>()

@@ -42,4 +42,4 @@ The engine SHALL reject non-boolean operands for logical operators.
 
 - GIVEN expression `order.amount && true`
 - WHEN it is evaluated
-- THEN evaluation fails with `ExpressionEvalError`
+- THEN evaluation fails with `ExpressionEvaluation`

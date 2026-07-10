@@ -28,7 +28,7 @@ Output
 - `Raw` / `Typed` / `Compiled` 结构。
 - 表达式解析为 AST。
 - 表达式求值。
-- Stateless WorkingMemory。
+- Stateless Memory。
 - 多事实匹配。
 - Hit policy 排序。
 - hitPolicy：`all`、`first`、`priority`、`unique`。
@@ -42,7 +42,7 @@ Output
 - DSL parser。
 - Decision Table compiler。
 - 可视化编辑器。
-- Stateful WorkingMemory。
+- Stateful Memory。
 - Rete/Alpha-Beta 网络。
 - 自研详细 Trace。
 - 复杂 action error policy。
@@ -181,6 +181,14 @@ rules-observability
 
 实体本身仍然可以叫 `Rule`、`Pattern`、`Action`，因为它们表达的是领域对象，而不是重复命名前缀。
 
+阶段内实体通过模块表达阶段，不在类型名中重复：
+
+```text
+raw::Rule
+typed::Rule / typed::Pattern / typed::Action
+compiled::Rule / compiled::Pattern / compiled::Action
+```
+
 第一阶段内部可以直接使用这些核心类型：
 
 ```rust
@@ -191,24 +199,25 @@ Plan
 Output
 ```
 
-如果实现放在单文件 `rules.rs`，这些类型就直接定义在 `rules.rs` 里；如果后续拆模块，也保持对外 API 名称不变。
+当前根阶段类型由 `model.rs` 汇总，阶段内实体保留在 `model/raw.rs`、`model/typed.rs`
+和 `model/compiled.rs` 中，不扁平导出带阶段前缀的别名。
 
 ### 5.1 Raw
 
 Raw 结构直接对应 JSON Rule IR，用于 serde 反序列化。
 
 ```rust
-// in rules.rs, or model/raw.rs if modules are split later
-pub struct Raw {
+pub(crate) struct Raw {
     pub schema_version: String,
     pub id: String,
-    pub name: String,
+    pub name: Option<String>,
     pub description: Option<String>,
     pub mode: Option<String>,
     pub hit_policy: Option<String>,
-    pub globals: Vec<RawGlobalParam>,
-    pub rules: Vec<RawRule>,
-    pub metadata: serde_json::Value,
+    pub imports: Vec<serde_json::Value>,
+    pub globals: Vec<serde_json::Value>,
+    pub rules: Vec<raw::Rule>,
+    pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 ```
 
@@ -220,15 +229,14 @@ Raw 层严格对应 Canonical JSON Rule IR，未知字段直接拒绝；它保�
 Typed 结构是规范化后的规则集。
 
 ```rust
-// in rules.rs, or model/typed.rs if modules are split later
-pub struct Typed {
+pub(crate) struct Typed {
     pub id: String,
     pub version: Option<String>,
     pub hit_policy: HitPolicy,
-    pub rules: Vec<TypedRule>,
+    pub rules: Vec<typed::Rule>,
 }
 
-pub enum HitPolicy {
+pub(crate) enum HitPolicy {
     All,
     First,
     Priority,
@@ -248,61 +256,54 @@ Typed 层应该已经完成：
 ### 5.3 Expression AST
 
 ```rust
-pub enum Expr {
-    Null,
-    Bool(bool),
-    Number(Decimal),
-    String(String),
+pub(crate) enum Expr {
+    Literal(serde_json::Value),
     Array(Vec<Expr>),
-    Object(Vec<(String, Expr)>),
-    Identifier(String),
-    FieldAccess(Box<Expr>, String),
-    SafeFieldAccess(Box<Expr>, String),
-    Index(Box<Expr>, Box<Expr>),
+    Path(Path),
+    Call { function: Builtin, args: Vec<Expr> },
     Unary { op: UnaryOp, expr: Box<Expr> },
-    Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },
-    Invoke { name: String, args: Vec<Expr> },
+    Binary { left: Box<Expr>, op: BinaryOp, right: Box<Expr> },
 }
 ```
 
-第一版可以先不支持 object literal，如果 action payload 直接使用 JSON template 即可。
+对象字面量、安全访问和下标仍属于后续能力；action payload 当前使用预编译 JSON template。
 
 ### 5.4 Compiled
 
 ```rust
-// in rules.rs, or model/compiled.rs if modules are split later
-pub struct Compiled {
+pub(crate) struct Compiled {
     pub id: String,
     pub version: Option<String>,
     pub hit_policy: HitPolicy,
-    pub rules: Vec<CompiledRule>,
+    pub rules: Vec<compiled::Rule>,
 }
 
-pub struct CompiledRule {
-    pub id: RuleId,
-    pub salience: i32,
-    pub sequence: usize,
-    pub when: Vec<CompiledPattern>,
-    pub actions: Vec<CompiledAction>,
-}
+pub(crate) mod compiled {
+    pub struct Rule {
+        pub id: String,
+        pub salience: i32,
+        pub sequence: usize,
+        pub when: Vec<Pattern>,
+        pub actions: Vec<Action>,
+    }
 
-pub struct CompiledPattern {
-    pub binding: BindingName,
-    pub fact_type: FactType,
-    pub where_expr: Option<Expr>,
-    pub cardinality: Cardinality,
+    pub struct Pattern {
+        pub fact_type: String,
+        pub binding: String,
+        pub cardinality: Cardinality,
+        pub where_expr: Option<Expr>,
+    }
 }
 ```
 
 ### 5.5 Plan
 
 ```rust
-// in rules.rs, or runtime.rs if modules are split later
-pub struct Plan {
-    pub id: String,
-    pub version: Option<String>,
-    pub hit_policy: HitPolicy,
-    pub rules: Vec<CompiledRule>,
+pub(crate) struct Plan {
+    id: String,
+    version: Option<String>,
+    hit_policy: HitPolicy,
+    rules: Vec<compiled::Rule>,
 }
 ```
 
@@ -315,23 +316,28 @@ Plan 是 `Engine` 内部持有的可复用执行结构，不作为常规业务�
 
 ```rust
 pub struct Fact {
-    pub fact_type: FactType,
-    pub id: FactId,
+    pub fact_type: String,
+    pub id: String,
     pub data: serde_json::Value,
 }
 ```
 
 第一阶段 facts 使用 JSON value 承载，后续再支持 Rust struct adapter。
 
-### 5.7 ExecutionContext
+### 5.7 Context 和 Memory
 
 ```rust
-pub struct Context {
-    pub facts: Vec<Fact>,
-    pub matched: Vec<Matched>,
-    pub events: Vec<Event>,
-    pub updated_facts: Vec<UpdatedFact>,
-    pub invocations: Vec<Invocation>,
+pub(crate) struct Context {
+    memory: Memory,
+    matched: Vec<Matched>,
+    events: Vec<Event>,
+    updated_facts: Vec<UpdatedFact>,
+    invocations: Vec<Invocation>,
+}
+
+pub(crate) struct Memory {
+    facts: Vec<Fact>,
+    facts_by_type: HashMap<String, Vec<usize>>,
 }
 ```
 
@@ -343,27 +349,30 @@ fastrace context/span 通过 observability 模块接入，避免核心类型强�
 
 ```rust
 pub struct Error {
-    pub code: ErrorCode,
-    pub message: String,
-    pub path: Option<String>,
-    pub rule_id: Option<RuleId>,
+    code: ErrorCode,
+    message: String,
+    path: Option<String>,
+    rule_id: Option<String>,
 }
 ```
 
 错误码先覆盖：
 
 ```text
-RULESET_SCHEMA_INVALID
-RULE_DUPLICATED_ID
-PATTERN_DUPLICATED_BINDING
-PATTERN_UNKNOWN_REFERENCE
-EXPRESSION_PARSE_ERROR
-EXPRESSION_EVAL_ERROR
-ACTION_UNKNOWN_TYPE
-ACTION_TARGET_NOT_FOUND
-FACT_INVALID
-FACT_DUPLICATED_ID
-HIT_POLICY_CONFLICT
+InvalidJson
+InvalidSchema
+DuplicateRuleId
+DuplicatePatternBinding
+UnknownPatternReference
+UnknownExpressionReference
+ExpressionParse
+ExpressionEvaluation
+UnknownActionType
+ActionTargetNotFound
+InvalidFact
+DuplicateFactId
+HitPolicyConflict
+InvalidCacheCapacity
 ```
 
 ## 7. 编译流程
@@ -412,7 +421,7 @@ impl Engine {
 执行步骤：
 
 ```text
-1. 创建 ExecutionContext，并构建 execution-local Memory 与 fact type index。
+1. 创建 Context，并构建 execution-local Memory 与 fact type index。
 2. 遍历规则并执行 matcher。
 3. 生成 hits。
 4. hit policy 排序和筛选。
@@ -428,7 +437,7 @@ impl Engine {
 1. Lexer：标识符、数字、字符串、操作符、括号。
 2. Parser：Pratt parser 或递归下降。
 3. AST。
-4. EvalValue。
+4. JSON Value 类型规则。
 5. 字段访问。
 6. 比较和逻辑运算。
 7. 内置纯函数。
@@ -450,7 +459,7 @@ string.contains(user.name, 'risk')
 第一版使用朴素 matcher。
 
 ```rust
-fn match_rule(rule: &CompiledRule, memory: &Memory) -> Result<Vec<BindingSet>, Error>;
+fn match_rule(rule: &compiled::Rule, memory: &Memory) -> Result<Vec<Bindings>, Error>;
 ```
 
 实现步骤：
@@ -465,13 +474,13 @@ fn match_rule(rule: &CompiledRule, memory: &Memory) -> Result<Vec<BindingSet>, E
 ## 11. Hit Policy 实现顺序
 
 ```rust
-pub struct Hit {
+pub(crate) struct Hit {
     pub rule_index: usize,
-    pub rule_id: RuleId,
+    pub rule_id: String,
     pub salience: i32,
     pub sequence: usize,
     pub binding_sequence: usize,
-    pub bindings: BindingSet,
+    pub bindings: Bindings,
 }
 ```
 
@@ -507,7 +516,7 @@ hitPolicy：
 规则：
 
 - target 第一段必须是 binding name。
-- 修改 WorkingMemory 中对应 fact 的 data。
+- 修改 Memory 中对应 fact 的 data。
 - 记录 updatedFacts。
 
 ### 12.2 event
@@ -584,7 +593,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json)
 ```
 
 缓存只保存成功编译后的 `Arc<Plan>`，使用 LRU 淘汰。`Cache` 的 clone 共享同一存储；
-`Engine` 构造完成后不持有 Cache。无效规则、ExecutionContext、WorkingMemory 和 Output
+`Engine` 构造完成后不持有 Cache。无效规则、Context、Memory 和 Output
 不进入缓存。当前只有一种存储实现，因此不引入没有实际替换需求的 Store trait。
 
 ## 15. 测试计划
@@ -670,7 +679,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json)
 
 ### M4：运行时
 
-- WorkingMemory。
+- Memory。
 - Matcher。
 - Hit policy。
 - hitPolicy。

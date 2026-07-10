@@ -521,23 +521,24 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 执行失败通过 `Result<Output, Error>` 返回，不在成功的 Output 中混入 `success/errors`。详细执行链路不放入 Output，后续统一通过 `fast/fastrace` 采集。
 
-## 14. 错误码建议
+## 14. 当前 ErrorCode
 
 | 错误码 | 说明 |
 |---|---|
-| `RULESET_SCHEMA_INVALID` | RuleSet schema 不合法 |
-| `RULE_DUPLICATED_ID` | 规则 ID 重复 |
-| `PATTERN_DUPLICATED_BINDING` | Pattern 绑定变量重复 |
-| `PATTERN_UNKNOWN_REFERENCE` | Pattern 引用了未知变量 |
-| `EXPRESSION_UNKNOWN_REFERENCE` | Action 或模板表达式引用了未知变量 |
-| `EXPRESSION_PARSE_ERROR` | 表达式解析失败 |
-| `EXPRESSION_EVAL_ERROR` | 表达式执行失败 |
-| `ACTION_UNKNOWN_TYPE` | 未知 action 类型 |
-| `ACTION_TARGET_NOT_FOUND` | assign 目标不存在 |
-| `FACT_INVALID` | fact envelope 不合法 |
-| `FACT_DUPLICATED_ID` | 同一 fact type 下存在重复 id |
-| `HIT_POLICY_CONFLICT` | hitPolicy 约束与实际命中数量冲突 |
-| `CACHE_INVALID_CAPACITY` | Plan 缓存容量为零 |
+| `InvalidJson` | JSON 语法不合法 |
+| `InvalidSchema` | RuleSet schema 不合法 |
+| `DuplicateRuleId` | 规则 ID 重复 |
+| `DuplicatePatternBinding` | Pattern 绑定变量重复 |
+| `UnknownPatternReference` | Pattern 引用了未知变量 |
+| `UnknownExpressionReference` | Action 或模板表达式引用了未知变量 |
+| `ExpressionParse` | 表达式解析失败 |
+| `ExpressionEvaluation` | 表达式执行失败 |
+| `UnknownActionType` | 未知 action 类型 |
+| `ActionTargetNotFound` | assign 目标不存在 |
+| `InvalidFact` | fact envelope 不合法 |
+| `DuplicateFactId` | 同一 fact type 下存在重复 id |
+| `HitPolicyConflict` | hitPolicy 约束与实际命中数量冲突 |
+| `InvalidCacheCapacity` | Plan 缓存容量为零 |
 
 ## 15. 版本演进
 

@@ -487,7 +487,7 @@ fn as_bool(value: &Value) -> Result<bool, Error> {
 }
 
 fn eval_error(message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::ExpressionEvalError, message)
+    Error::new(ErrorCode::ExpressionEvaluation, message)
 }
 
 fn type_name(value: &Value) -> &'static str {

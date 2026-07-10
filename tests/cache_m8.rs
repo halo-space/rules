@@ -82,7 +82,7 @@ fn failed_compilation_is_not_cached() {
     for _ in 0..2 {
         let error = Engine::from_json_cached(&invalid, &cache)
             .expect_err("invalid rule should fail every time");
-        assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+        assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
     }
 
     assert!(cache.is_empty());
@@ -95,7 +95,7 @@ fn invalid_json_is_not_cached() {
     for _ in 0..2 {
         let error =
             Engine::from_json_cached("{", &cache).expect_err("invalid JSON should fail every time");
-        assert_eq!(error.code(), &ErrorCode::JsonInvalid);
+        assert_eq!(error.code(), &ErrorCode::InvalidJson);
     }
 
     assert!(cache.is_empty());
@@ -124,5 +124,5 @@ fn concurrent_loads_share_one_cache_entry() {
 fn zero_capacity_is_rejected() {
     let error = Cache::new(0).expect_err("zero capacity should fail");
 
-    assert_eq!(error.code(), &ErrorCode::CacheInvalidCapacity);
+    assert_eq!(error.code(), &ErrorCode::InvalidCacheCapacity);
 }

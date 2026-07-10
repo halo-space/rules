@@ -1,17 +1,13 @@
-use std::collections::HashMap;
-
 use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
 use crate::expression::{Scope, evaluate};
-use crate::model::{Cardinality, CompiledPattern, CompiledRule, Fact};
+use crate::model::{Cardinality, Fact, compiled};
 
-use super::hit::Hit;
+use super::hit::{Bindings, Hit};
 use super::memory::Memory;
 
-type BindingSet = HashMap<String, usize>;
-
-pub(crate) fn match_rules(rules: &[CompiledRule], memory: &Memory) -> Result<Vec<Hit>, Error> {
+pub(crate) fn match_rules(rules: &[compiled::Rule], memory: &Memory) -> Result<Vec<Hit>, Error> {
     let mut hits = Vec::new();
 
     for (rule_index, rule) in rules.iter().enumerate() {
@@ -33,18 +29,18 @@ pub(crate) fn match_rules(rules: &[CompiledRule], memory: &Memory) -> Result<Vec
     Ok(hits)
 }
 
-fn match_patterns(patterns: &[CompiledPattern], memory: &Memory) -> Result<Vec<BindingSet>, Error> {
-    let mut bindings = vec![BindingSet::new()];
+fn match_patterns(patterns: &[compiled::Pattern], memory: &Memory) -> Result<Vec<Bindings>, Error> {
+    let mut bindings = vec![Bindings::new()];
 
     for pattern in patterns {
-        let candidates = memory.candidates(&pattern.fact_type);
+        let candidate_indices = memory.candidate_indices(&pattern.fact_type);
         let next_bindings = match pattern.cardinality {
-            Cardinality::One => match_one(pattern, &bindings, candidates, memory.facts())?,
+            Cardinality::One => match_one(pattern, &bindings, candidate_indices, memory.facts())?,
             Cardinality::Exists => {
-                match_quantified(pattern, &bindings, candidates, memory.facts(), true)?
+                match_quantified(pattern, &bindings, candidate_indices, memory.facts(), true)?
             }
             Cardinality::Not => {
-                match_quantified(pattern, &bindings, candidates, memory.facts(), false)?
+                match_quantified(pattern, &bindings, candidate_indices, memory.facts(), false)?
             }
         };
 
@@ -59,14 +55,14 @@ fn match_patterns(patterns: &[CompiledPattern], memory: &Memory) -> Result<Vec<B
 }
 
 fn match_one(
-    pattern: &CompiledPattern,
-    bindings: &[BindingSet],
-    candidates: &[usize],
+    pattern: &compiled::Pattern,
+    bindings: &[Bindings],
+    candidate_indices: &[usize],
     facts: &[Fact],
-) -> Result<Vec<BindingSet>, Error> {
+) -> Result<Vec<Bindings>, Error> {
     let mut matched = Vec::new();
     for binding_set in bindings {
-        for candidate_index in candidates {
+        for candidate_index in candidate_indices {
             let candidate = bind_candidate(pattern, binding_set, *candidate_index);
             if matches_where(pattern, &candidate, facts)? {
                 matched.push(candidate);
@@ -77,16 +73,16 @@ fn match_one(
 }
 
 fn match_quantified(
-    pattern: &CompiledPattern,
-    bindings: &[BindingSet],
-    candidates: &[usize],
+    pattern: &compiled::Pattern,
+    bindings: &[Bindings],
+    candidate_indices: &[usize],
     facts: &[Fact],
     expected: bool,
-) -> Result<Vec<BindingSet>, Error> {
+) -> Result<Vec<Bindings>, Error> {
     let mut matched = Vec::new();
     for binding_set in bindings {
         let mut found = false;
-        for candidate_index in candidates {
+        for candidate_index in candidate_indices {
             let candidate = bind_candidate(pattern, binding_set, *candidate_index);
             if matches_where(pattern, &candidate, facts)? {
                 found = true;
@@ -101,18 +97,18 @@ fn match_quantified(
 }
 
 fn bind_candidate(
-    pattern: &CompiledPattern,
-    bindings: &BindingSet,
+    pattern: &compiled::Pattern,
+    bindings: &Bindings,
     candidate_index: usize,
-) -> BindingSet {
+) -> Bindings {
     let mut candidate = bindings.clone();
     candidate.insert(pattern.binding.clone(), candidate_index);
     candidate
 }
 
 fn matches_where(
-    pattern: &CompiledPattern,
-    binding_set: &BindingSet,
+    pattern: &compiled::Pattern,
+    binding_set: &Bindings,
     facts: &[Fact],
 ) -> Result<bool, Error> {
     let Some(where_expr) = &pattern.where_expr else {
@@ -124,13 +120,13 @@ fn matches_where(
 
     value.as_bool().ok_or_else(|| {
         Error::new(
-            ErrorCode::ExpressionEvalError,
+            ErrorCode::ExpressionEvaluation,
             "pattern where expression must evaluate to boolean",
         )
     })
 }
 
-fn build_scope(binding_set: &BindingSet, facts: &[Fact]) -> Scope {
+fn build_scope(binding_set: &Bindings, facts: &[Fact]) -> Scope {
     binding_set
         .iter()
         .filter_map(|(binding, fact_index)| {

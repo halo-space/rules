@@ -11,7 +11,7 @@ arrays.
 
 - GIVEN a rule containing `whne` instead of `when`
 - WHEN `Engine::from_json` is called
-- THEN compilation fails with `SchemaInvalid`
+- THEN compilation fails with `InvalidSchema`
 
 ### Requirement: expression references are validated
 
@@ -22,7 +22,7 @@ location.
 
 - GIVEN the first pattern references a binding introduced by the second pattern
 - WHEN `Engine::from_json` is called
-- THEN compilation fails with `PatternUnknownReference`
+- THEN compilation fails with `UnknownPatternReference`
 
 ### Requirement: quantified patterns have explicit semantics
 
@@ -59,7 +59,7 @@ The runtime SHALL reject facts with empty identity fields or non-object data.
 
 - GIVEN a fact whose data is a number
 - WHEN `Engine::execute` is called
-- THEN execution fails with `FactInvalid`
+- THEN execution fails with `InvalidFact`
 
 ### Requirement: numeric comparison preserves integer precision
 
@@ -82,4 +82,4 @@ types rather than applying implicit conversion.
 
 - GIVEN number `1` and string `"1"`
 - WHEN the values are compared for equality
-- THEN execution fails with `ExpressionEvalError`
+- THEN execution fails with `ExpressionEvaluation`

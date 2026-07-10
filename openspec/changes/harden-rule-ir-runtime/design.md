@@ -2,8 +2,8 @@
 
 ## Strict Loading
 
-JSON syntax errors return `JsonInvalid`. Structural and semantic errors return
-`SchemaInvalid`. Unknown fields are rejected at every currently supported
+JSON syntax errors return `InvalidJson`. Structural and semantic errors return
+`InvalidSchema`. Unknown fields are rejected at every currently supported
 RuleSet, Rule, Pattern, and Action boundary.
 
 Missing or empty `when` is invalid. The runtime does not currently expose an
@@ -32,7 +32,7 @@ the Plan. Runtime execution evaluates AST nodes and does not parse templates.
 ## Runtime Input
 
 Facts require non-empty `type` and `id` fields and object-shaped `data`. Invalid
-facts return `FactInvalid` before matching or action execution.
+facts return `InvalidFact` before matching or action execution.
 
 Integer-to-integer ordered comparisons use exact signed/unsigned comparisons.
 Mixed integer/floating-point comparisons preserve the exact integer operand

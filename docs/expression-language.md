@@ -224,8 +224,8 @@ date.after(order.createdAt, '2026-01-01T00:00:00Z')
 - 只允许本文列出的纯函数。
 - 函数不得修改输入对象。
 - 函数不得访问网络、文件、系统命令。
-- 未知函数和参数数量错误在表达式编译阶段返回 `EXPRESSION_PARSE_ERROR`。
-- 参数类型或值格式错误在执行阶段返回 `EXPRESSION_EVAL_ERROR`。
+- 未知函数和参数数量错误在表达式编译阶段返回 `ExpressionParse`。
+- 参数类型或值格式错误在执行阶段返回 `ExpressionEvaluation`。
 
 ## 7. 内置函数
 
@@ -399,7 +399,7 @@ Decision Table 的单元格需要编译为表达式。
 order.amount >
 ```
 
-错误码：`EXPRESSION_PARSE_ERROR`
+错误码：`ExpressionParse`
 
 需要返回：
 
@@ -415,7 +415,7 @@ order.amount >
 order.amount / 0
 ```
 
-错误码：`EXPRESSION_EVAL_ERROR`
+错误码：`ExpressionEvaluation`
 
 需要返回：
 

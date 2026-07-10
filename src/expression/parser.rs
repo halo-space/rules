@@ -289,5 +289,5 @@ fn binary(left: Expr, op: BinaryOp, right: Expr) -> Expr {
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::ExpressionParseError, message)
+    Error::new(ErrorCode::ExpressionParse, message)
 }

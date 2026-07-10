@@ -1,11 +1,11 @@
-use super::{Compiled, CompiledRule, HitPolicy};
+use super::{Compiled, HitPolicy, compiled};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
     id: String,
     version: Option<String>,
     hit_policy: HitPolicy,
-    rules: Vec<CompiledRule>,
+    rules: Vec<compiled::Rule>,
 }
 
 impl Plan {
@@ -30,7 +30,7 @@ impl Plan {
         self.hit_policy
     }
 
-    pub(crate) fn rules(&self) -> &[CompiledRule] {
+    pub(crate) fn rules(&self) -> &[compiled::Rule] {
         &self.rules
     }
 }

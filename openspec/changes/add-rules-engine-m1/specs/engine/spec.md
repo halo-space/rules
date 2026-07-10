@@ -17,7 +17,7 @@ constructor for JSON Rule IR.
 
 - GIVEN a syntactically invalid JSON document
 - WHEN `Engine::from_json` is called
-- THEN it returns an error with code `JsonInvalid`
+- THEN it returns an error with code `InvalidJson`
 
 ### Requirement: Engine can execute facts
 
@@ -41,4 +41,4 @@ The compiler SHALL reject duplicate rule ids in one JSON Rule IR document.
 
 - GIVEN a JSON Rule IR document with two rules using the same id
 - WHEN `Engine::from_json` is called
-- THEN it returns an error with code `RuleDuplicatedId`
+- THEN it returns an error with code `DuplicateRuleId`

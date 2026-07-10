@@ -15,7 +15,7 @@ fn misspelled_when_is_rejected_instead_of_becoming_unconditional() {
 
     let error = Engine::from_json(input).expect_err("unknown field must fail");
 
-    assert_eq!(error.code(), &ErrorCode::SchemaInvalid);
+    assert_eq!(error.code(), &ErrorCode::InvalidSchema);
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn empty_when_is_rejected() {
 
     let error = Engine::from_json(input).expect_err("empty when must fail");
 
-    assert_eq!(error.code(), &ErrorCode::SchemaInvalid);
+    assert_eq!(error.code(), &ErrorCode::InvalidSchema);
     assert_eq!(error.rule_id(), Some("unconditional"));
 }
 
@@ -83,7 +83,7 @@ fn disabled_rule_is_still_fully_validated() {
 
     let error = Engine::from_json(input).expect_err("disabled rules must remain valid");
 
-    assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn unknown_expression_reference_is_rejected() {
 
     let error = Engine::from_json(input).expect_err("unknown reference must fail");
 
-    assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
     assert_eq!(error.rule_id(), Some("typo"));
 }
 
@@ -135,7 +135,7 @@ fn reference_to_later_pattern_is_rejected() {
 
     let error = Engine::from_json(input).expect_err("forward reference must fail");
 
-    assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
 }
 
 #[test]
@@ -201,13 +201,13 @@ fn unsupported_schema_version_and_mode_are_rejected() {
         Engine::from_json(version)
             .expect_err("unknown version must fail")
             .code(),
-        &ErrorCode::SchemaInvalid
+        &ErrorCode::InvalidSchema
     );
     assert_eq!(
         Engine::from_json(mode)
             .expect_err("stateful mode must fail")
             .code(),
-        &ErrorCode::SchemaInvalid
+        &ErrorCode::InvalidSchema
     );
 }
 
@@ -235,7 +235,7 @@ fn malformed_template_is_rejected_during_compilation() {
 
     let error = Engine::from_json(input).expect_err("template must compile eagerly");
 
-    assert_eq!(error.code(), &ErrorCode::SchemaInvalid);
+    assert_eq!(error.code(), &ErrorCode::InvalidSchema);
     assert_eq!(error.rule_id(), Some("bad_template"));
 }
 
@@ -260,11 +260,11 @@ fn fact_requires_identity_type_and_object_data() {
         .execute(Fact::new("order", "order-1", json!(42)))
         .expect_err("scalar fact data must fail");
 
-    assert_eq!(error.code(), &ErrorCode::FactInvalid);
+    assert_eq!(error.code(), &ErrorCode::InvalidFact);
 }
 
 #[test]
-fn duplicated_fact_identity_is_rejected() {
+fn duplicate_fact_identity_is_rejected() {
     let input = r#"
     {
       "schemaVersion": "1.0",
@@ -285,9 +285,9 @@ fn duplicated_fact_identity_is_rejected() {
             Fact::new("order", "order-1", json!({ "amount": 1 })),
             Fact::new("order", "order-1", json!({ "amount": 2 })),
         ])
-        .expect_err("duplicated fact identity must fail");
+        .expect_err("duplicate fact identity must fail");
 
-    assert_eq!(error.code(), &ErrorCode::FactDuplicatedId);
+    assert_eq!(error.code(), &ErrorCode::DuplicateFactId);
 }
 
 #[test]
@@ -448,7 +448,7 @@ fn equality_rejects_values_of_different_types() {
         .execute(Fact::new("value", "value-1", json!({ "number": 1 })))
         .expect_err("cross-type equality must fail");
 
-    assert_eq!(error.code(), &ErrorCode::ExpressionEvalError);
+    assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
     assert_eq!(error.rule_id(), Some("different_types"));
 }
 
@@ -509,7 +509,7 @@ fn function_arguments_participate_in_reference_validation() {
 
     let error = Engine::from_json(input).expect_err("unknown argument binding must fail");
 
-    assert_eq!(error.code(), &ErrorCode::PatternUnknownReference);
+    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
     assert_eq!(error.rule_id(), Some("unknown_function_argument"));
 }
 
@@ -536,7 +536,7 @@ fn unknown_functions_and_invalid_arity_fail_compilation() {
 
         let error = Engine::from_json(input).expect_err("function must fail compilation");
 
-        assert_eq!(error.code(), &ErrorCode::ExpressionParseError);
+        assert_eq!(error.code(), &ErrorCode::ExpressionParse);
         assert_eq!(error.rule_id(), Some("invalid_function"));
     }
 }

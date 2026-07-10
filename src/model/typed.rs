@@ -1,25 +1,27 @@
 use serde_json::Value;
 
+use super::{Cardinality, HitPolicy};
+
 #[derive(Debug, Clone)]
 pub(crate) struct Typed {
     pub id: String,
     pub version: Option<String>,
     pub hit_policy: HitPolicy,
-    pub rules: Vec<TypedRule>,
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct TypedRule {
+pub(crate) struct Rule {
     pub id: String,
     pub enabled: bool,
     pub salience: i32,
     pub sequence: usize,
-    pub when: Vec<TypedPattern>,
-    pub actions: Vec<TypedAction>,
+    pub when: Vec<Pattern>,
+    pub actions: Vec<Action>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct TypedPattern {
+pub(crate) struct Pattern {
     pub fact_type: String,
     pub binding: String,
     pub cardinality: Cardinality,
@@ -27,7 +29,7 @@ pub(crate) struct TypedPattern {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum TypedAction {
+pub(crate) enum Action {
     Assign {
         target: String,
         value: String,
@@ -40,19 +42,4 @@ pub(crate) enum TypedAction {
         name: String,
         args: Option<Value>,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Cardinality {
-    One,
-    Exists,
-    Not,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HitPolicy {
-    All,
-    First,
-    Priority,
-    Unique,
 }

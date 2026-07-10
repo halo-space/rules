@@ -34,13 +34,13 @@ impl Engine {
     /// Returns an error when the input is invalid or compilation fails.
     pub fn from_json_cached(input: impl AsRef<str>, cache: &Cache) -> Result<Self, Error> {
         let value = compiler::parse_json(input.as_ref())?;
-        let key = Cache::key(&value);
+        let key = Cache::build_key(&value);
         if let Some(plan) = cache.get(&key) {
             return Ok(Self::from_plan(plan));
         }
 
         let plan = Arc::new(compiler::from_value(value)?);
-        Ok(Self::from_plan(cache.insert(key, plan)))
+        Ok(Self::from_plan(cache.insert_or_get(key, plan)))
     }
 
     /// Executes this engine with facts.
@@ -54,8 +54,8 @@ impl Engine {
         validate_facts(&facts)?;
         let ctx = runtime::Context::new(facts);
         let hits = runtime::match_rules(self.plan.rules(), ctx.memory())?;
-        let hits = runtime::apply(hits, self.plan.hit_policy())?;
-        let ctx = runtime::execute(self.plan.rules(), &hits, ctx)?;
+        let hits = runtime::apply_policy(hits, self.plan.hit_policy())?;
+        let ctx = runtime::execute_hits(self.plan.rules(), &hits, ctx)?;
 
         Ok(ctx.into_output(
             self.plan.id().to_owned(),
@@ -72,14 +72,14 @@ fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
     let mut identities = HashSet::new();
     for fact in facts {
         if fact.fact_type.trim().is_empty() {
-            return Err(Error::new(ErrorCode::FactInvalid, "fact type is empty"));
+            return Err(Error::new(ErrorCode::InvalidFact, "fact type is empty"));
         }
         if fact.id.trim().is_empty() {
-            return Err(Error::new(ErrorCode::FactInvalid, "fact id is empty"));
+            return Err(Error::new(ErrorCode::InvalidFact, "fact id is empty"));
         }
         if !fact.data.is_object() {
             return Err(Error::new(
-                ErrorCode::FactInvalid,
+                ErrorCode::InvalidFact,
                 format!(
                     "fact `{}` data must be a JSON object, found {}",
                     fact.id,
@@ -89,8 +89,8 @@ fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
         }
         if !identities.insert((fact.fact_type.as_str(), fact.id.as_str())) {
             return Err(Error::new(
-                ErrorCode::FactDuplicatedId,
-                format!("duplicated fact identity: {}:{}", fact.fact_type, fact.id),
+                ErrorCode::DuplicateFactId,
+                format!("duplicate fact identity: {}:{}", fact.fact_type, fact.id),
             ));
         }
     }

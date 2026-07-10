@@ -7,10 +7,7 @@ use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
 use crate::expression;
-use crate::model::{
-    Cardinality, Compiled, CompiledAction, CompiledPattern, HitPolicy, Plan, Raw, Typed,
-    TypedAction, TypedPattern, TypedRule,
-};
+use crate::model::{Cardinality, Compiled, HitPolicy, Plan, Raw, Typed, compiled, raw, typed};
 
 pub(crate) fn from_json(input: &str) -> Result<Plan, Error> {
     from_value(parse_json(input)?)
@@ -19,7 +16,7 @@ pub(crate) fn from_json(input: &str) -> Result<Plan, Error> {
 pub(crate) fn parse_json(input: &str) -> Result<Value, Error> {
     serde_json::from_str(input).map_err(|source| {
         Error::new(
-            ErrorCode::JsonInvalid,
+            ErrorCode::InvalidJson,
             format!("invalid JSON Rule IR: {source}"),
         )
     })
@@ -37,7 +34,7 @@ pub(crate) fn from_value(value: Value) -> Result<Plan, Error> {
 fn deserialize(value: Value) -> Result<Raw, Error> {
     serde_json::from_value(value).map_err(|source| {
         Error::new(
-            ErrorCode::SchemaInvalid,
+            ErrorCode::InvalidSchema,
             format!("invalid JSON Rule IR schema: {source}"),
         )
     })
@@ -48,15 +45,16 @@ fn normalize(raw: Raw) -> Result<Typed, Error> {
         schema_version: _,
         id,
         version,
-        _name: _,
-        _description: _,
+        name,
+        description,
         mode: _,
         hit_policy,
         imports: _,
         globals: _,
         rules: raw_rules,
-        _metadata: _,
+        metadata,
     } = raw;
+    let _ = (name, description, metadata);
     let hit_policy = parse_hit_policy(hit_policy.as_deref())?;
 
     let rules = raw_rules
@@ -73,11 +71,11 @@ fn normalize(raw: Raw) -> Result<Typed, Error> {
     })
 }
 
-fn normalize_rule(rule: crate::model::RawRule, sequence: usize) -> Result<TypedRule, Error> {
-    let crate::model::RawRule {
+fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error> {
+    let raw::Rule {
         id,
-        _name: _,
-        _description: _,
+        name,
+        description,
         enabled,
         salience,
         agenda_group: _,
@@ -86,8 +84,9 @@ fn normalize_rule(rule: crate::model::RawRule, sequence: usize) -> Result<TypedR
         local_params: _,
         when,
         then,
-        _metadata: _,
+        metadata,
     } = rule;
+    let _ = (name, description, metadata);
 
     let when = when
         .iter()
@@ -98,7 +97,7 @@ fn normalize_rule(rule: crate::model::RawRule, sequence: usize) -> Result<TypedR
         .map(|action| normalize_action(action, &id))
         .collect::<Result<Vec<_>, Error>>()?;
 
-    Ok(TypedRule {
+    Ok(typed::Rule {
         id,
         enabled: enabled.unwrap_or(true),
         salience: salience.unwrap_or_default(),
@@ -115,13 +114,13 @@ fn parse_hit_policy(hit_policy: Option<&str>) -> Result<HitPolicy, Error> {
         "priority" => Ok(HitPolicy::Priority),
         "unique" => Ok(HitPolicy::Unique),
         other => Err(Error::new(
-            ErrorCode::SchemaInvalid,
+            ErrorCode::InvalidSchema,
             format!("unknown hit policy: {other}"),
         )),
     }
 }
 
-fn normalize_pattern(value: &Value, rule_id: &str) -> Result<TypedPattern, Error> {
+fn normalize_pattern(value: &Value, rule_id: &str) -> Result<typed::Pattern, Error> {
     let pattern: input::Pattern = input::deserialize(value, "pattern", rule_id)?;
     if pattern.fact_type.trim().is_empty() || pattern.binding.trim().is_empty() {
         return Err(schema_error(
@@ -130,7 +129,7 @@ fn normalize_pattern(value: &Value, rule_id: &str) -> Result<TypedPattern, Error
         ));
     }
 
-    Ok(TypedPattern {
+    Ok(typed::Pattern {
         fact_type: pattern.fact_type,
         binding: pattern.binding,
         cardinality: parse_cardinality(pattern.cardinality.as_deref(), rule_id)?,
@@ -138,14 +137,14 @@ fn normalize_pattern(value: &Value, rule_id: &str) -> Result<TypedPattern, Error
     })
 }
 
-fn normalize_action(value: &Value, rule_id: &str) -> Result<TypedAction, Error> {
+fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error> {
     let action_type = value.get("type").and_then(Value::as_str).ok_or_else(|| {
-        Error::new(ErrorCode::ActionUnknownType, "action is missing `type`")
+        Error::new(ErrorCode::UnknownActionType, "action is missing `type`")
             .with_rule_id(rule_id.to_owned())
     })?;
     if !matches!(action_type, "assign" | "event" | "invoke") {
         return Err(Error::new(
-            ErrorCode::ActionUnknownType,
+            ErrorCode::UnknownActionType,
             format!("unknown action type `{action_type}`"),
         )
         .with_rule_id(rule_id.to_owned()));
@@ -154,16 +153,16 @@ fn normalize_action(value: &Value, rule_id: &str) -> Result<TypedAction, Error> 
     let action: input::Action = input::deserialize(value, "action", rule_id)?;
 
     match action {
-        input::Action::Assign { target, value } => Ok(TypedAction::Assign { target, value }),
+        input::Action::Assign { target, value } => Ok(typed::Action::Assign { target, value }),
         input::Action::Event { name, payload } => {
             validate_name(&name, "event", rule_id)?;
             validate_object(payload.as_ref(), "event payload", rule_id)?;
-            Ok(TypedAction::Event { name, payload })
+            Ok(typed::Action::Event { name, payload })
         }
         input::Action::Invoke { name, args } => {
             validate_name(&name, "invoke", rule_id)?;
             validate_object(args.as_ref(), "invoke args", rule_id)?;
-            Ok(TypedAction::Invoke { name, args })
+            Ok(typed::Action::Invoke { name, args })
         }
     }
 }
@@ -189,11 +188,11 @@ fn compile(typed: Typed) -> Result<Compiled, Error> {
     })
 }
 
-fn compile_rule(rule: crate::model::TypedRule) -> Result<crate::model::CompiledRule, Error> {
+fn compile_rule(rule: typed::Rule) -> Result<compiled::Rule, Error> {
     let (when, bindings) = compile_patterns(&rule)?;
     let actions = compile_actions(&rule, &bindings)?;
 
-    Ok(crate::model::CompiledRule {
+    Ok(compiled::Rule {
         when,
         actions,
         id: rule.id,
@@ -203,8 +202,8 @@ fn compile_rule(rule: crate::model::TypedRule) -> Result<crate::model::CompiledR
 }
 
 fn compile_patterns(
-    rule: &crate::model::TypedRule,
-) -> Result<(Vec<CompiledPattern>, HashSet<String>), Error> {
+    rule: &typed::Rule,
+) -> Result<(Vec<compiled::Pattern>, HashSet<String>), Error> {
     let mut seen_bindings = HashSet::new();
     let mut exposed_bindings = HashSet::new();
     let mut patterns = Vec::with_capacity(rule.when.len());
@@ -212,9 +211,9 @@ fn compile_patterns(
     for pattern in &rule.when {
         if !seen_bindings.insert(pattern.binding.clone()) {
             return Err(Error::new(
-                ErrorCode::PatternDuplicatedBinding,
+                ErrorCode::DuplicatePatternBinding,
                 format!(
-                    "duplicated pattern binding `{}` in rule `{}`",
+                    "duplicate pattern binding `{}` in rule `{}`",
                     pattern.binding, rule.id,
                 ),
             )
@@ -231,14 +230,14 @@ fn compile_patterns(
         if let Some(expr) = &where_expr {
             let mut allowed = exposed_bindings.clone();
             allowed.insert(pattern.binding.clone());
-            validate_references(expr, &allowed, ErrorCode::PatternUnknownReference, &rule.id)?;
+            validate_references(expr, &allowed, ErrorCode::UnknownPatternReference, &rule.id)?;
         }
 
         if pattern.cardinality == Cardinality::One {
             exposed_bindings.insert(pattern.binding.clone());
         }
 
-        patterns.push(CompiledPattern {
+        patterns.push(compiled::Pattern {
             fact_type: pattern.fact_type.clone(),
             binding: pattern.binding.clone(),
             cardinality: pattern.cardinality,
@@ -250,9 +249,9 @@ fn compile_patterns(
 }
 
 fn compile_actions(
-    rule: &crate::model::TypedRule,
+    rule: &typed::Rule,
     bindings: &HashSet<String>,
-) -> Result<Vec<CompiledAction>, Error> {
+) -> Result<Vec<compiled::Action>, Error> {
     rule.actions
         .iter()
         .map(|action| compile_action(rule, action, bindings))
@@ -260,71 +259,71 @@ fn compile_actions(
 }
 
 fn compile_action(
-    rule: &crate::model::TypedRule,
-    action: &TypedAction,
+    rule: &typed::Rule,
+    action: &typed::Action,
     bindings: &HashSet<String>,
-) -> Result<CompiledAction, Error> {
+) -> Result<compiled::Action, Error> {
     match action {
-        TypedAction::Assign { target, value } => {
+        typed::Action::Assign { target, value } => {
             compile_assign_action(rule, target, value, bindings)
         }
-        TypedAction::Event { name, payload } => {
+        typed::Action::Event { name, payload } => {
             compile_event_action(rule, name, payload.as_ref(), bindings)
         }
-        TypedAction::Invoke { name, args } => {
+        typed::Action::Invoke { name, args } => {
             compile_invoke_action(rule, name, args.as_ref(), bindings)
         }
     }
 }
 
 fn compile_assign_action(
-    rule: &crate::model::TypedRule,
+    rule: &typed::Rule,
     target: &str,
     source: &str,
     bindings: &HashSet<String>,
-) -> Result<CompiledAction, Error> {
+) -> Result<compiled::Action, Error> {
     validate_assign_target(target, bindings, &rule.id)?;
     let value = expression::parse(source).map_err(|error| error.with_rule_id(rule.id.clone()))?;
     validate_references(
         &value,
         bindings,
-        ErrorCode::ExpressionUnknownReference,
+        ErrorCode::UnknownExpressionReference,
         &rule.id,
     )?;
 
-    Ok(CompiledAction::Assign {
+    Ok(compiled::Action::Assign {
         target: target.to_owned(),
         value,
     })
 }
 
 fn compile_event_action(
-    rule: &crate::model::TypedRule,
+    rule: &typed::Rule,
     name: &str,
     payload: Option<&Value>,
     bindings: &HashSet<String>,
-) -> Result<CompiledAction, Error> {
+) -> Result<compiled::Action, Error> {
     let payload = payload
         .map(|payload| template::compile(payload, bindings, &rule.id))
         .transpose()?;
 
-    Ok(CompiledAction::Event {
+    Ok(compiled::Action::Event {
         event: name.to_owned(),
         payload,
     })
 }
 
 fn compile_invoke_action(
-    rule: &crate::model::TypedRule,
+    rule: &typed::Rule,
     name: &str,
     args: Option<&Value>,
     bindings: &HashSet<String>,
-) -> Result<CompiledAction, Error> {
+) -> Result<compiled::Action, Error> {
     let args = args
         .map(|args| template::compile(args, bindings, &rule.id))
         .transpose()?;
 
-    Ok(CompiledAction::Invoke {
+    Ok(compiled::Action::Invoke {
         name: name.to_owned(),
         args,
     })
@@ -400,7 +399,7 @@ fn validate_name(value: &str, name: &str, rule_id: &str) -> Result<(), Error> {
 }
 
 fn schema_error(message: impl Into<String>, rule_id: &str) -> Error {
-    Error::new(ErrorCode::SchemaInvalid, message).with_rule_id(rule_id.to_owned())
+    Error::new(ErrorCode::InvalidSchema, message).with_rule_id(rule_id.to_owned())
 }
 
 fn build_plan(compiled: Compiled) -> Plan {

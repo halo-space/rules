@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
 use crate::expression;
-use crate::model::{Template, TemplatePart};
+use crate::model::compiled;
 
 use super::{schema_error, validate_references};
 
@@ -12,20 +12,20 @@ pub(super) fn compile(
     value: &Value,
     bindings: &HashSet<String>,
     rule_id: &str,
-) -> Result<Template, Error> {
+) -> Result<compiled::Template, Error> {
     match value {
         Value::String(value) => compile_string(value, bindings, rule_id),
         Value::Array(values) => values
             .iter()
             .map(|value| compile(value, bindings, rule_id))
             .collect::<Result<Vec<_>, Error>>()
-            .map(Template::Array),
+            .map(compiled::Template::Array),
         Value::Object(values) => values
             .iter()
             .map(|(key, value)| Ok((key.clone(), compile(value, bindings, rule_id)?)))
             .collect::<Result<Vec<_>, Error>>()
-            .map(Template::Object),
-        value => Ok(Template::Value(value.clone())),
+            .map(compiled::Template::Object),
+        value => Ok(compiled::Template::Value(value.clone())),
     }
 }
 
@@ -33,7 +33,7 @@ fn compile_string(
     value: &str,
     bindings: &HashSet<String>,
     rule_id: &str,
-) -> Result<Template, Error> {
+) -> Result<compiled::Template, Error> {
     let trimmed = value.trim();
     if let Some(expr) = exact_expression(trimmed) {
         let expr =
@@ -41,10 +41,10 @@ fn compile_string(
         validate_references(
             &expr,
             bindings,
-            ErrorCode::ExpressionUnknownReference,
+            ErrorCode::UnknownExpressionReference,
             rule_id,
         )?;
-        return Ok(Template::Expression(expr));
+        return Ok(compiled::Template::Expression(expr));
     }
 
     let mut parts = Vec::new();
@@ -52,7 +52,7 @@ fn compile_string(
     while let Some(start) = rest.find("{{") {
         let (text, after_start) = rest.split_at(start);
         if !text.is_empty() {
-            parts.push(TemplatePart::Text(text.to_owned()));
+            parts.push(compiled::TemplatePart::Text(text.to_owned()));
         }
 
         let after_start = &after_start[2..];
@@ -64,10 +64,10 @@ fn compile_string(
         validate_references(
             &expr,
             bindings,
-            ErrorCode::ExpressionUnknownReference,
+            ErrorCode::UnknownExpressionReference,
             rule_id,
         )?;
-        parts.push(TemplatePart::Expression(expr));
+        parts.push(compiled::TemplatePart::Expression(expr));
         rest = &after_start[end + 2..];
     }
 
@@ -78,13 +78,13 @@ fn compile_string(
         ));
     }
     if parts.is_empty() {
-        return Ok(Template::Value(Value::String(value.to_owned())));
+        return Ok(compiled::Template::Value(Value::String(value.to_owned())));
     }
     if !rest.is_empty() {
-        parts.push(TemplatePart::Text(rest.to_owned()));
+        parts.push(compiled::TemplatePart::Text(rest.to_owned()));
     }
 
-    Ok(Template::Interpolation(parts))
+    Ok(compiled::Template::Interpolation(parts))
 }
 
 fn exact_expression(value: &str) -> Option<&str> {

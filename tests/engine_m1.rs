@@ -91,10 +91,10 @@ fn engine_execute_does_not_match_missing_fact_type() {
 }
 
 #[test]
-fn invalid_json_returns_json_invalid() {
+fn invalid_json_returns_invalid_json() {
     let error = Engine::from_json("{").expect_err("invalid json should fail");
 
-    assert_eq!(error.code(), &ErrorCode::JsonInvalid);
+    assert_eq!(error.code(), &ErrorCode::InvalidJson);
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn duplicate_rule_id_returns_error() {
 
     let error = Engine::from_json(input).expect_err("duplicate id should fail");
 
-    assert_eq!(error.code(), &ErrorCode::RuleDuplicatedId);
+    assert_eq!(error.code(), &ErrorCode::DuplicateRuleId);
     assert_eq!(error.rule_id(), Some("dup"));
 }
 
@@ -140,12 +140,12 @@ fn invalid_where_expression_returns_error() {
 
     let error = Engine::from_json(input).expect_err("invalid expression should fail");
 
-    assert_eq!(error.code(), &ErrorCode::ExpressionParseError);
+    assert_eq!(error.code(), &ErrorCode::ExpressionParse);
     assert_eq!(error.rule_id(), Some("bad_expression"));
 }
 
 #[test]
-fn invalid_hit_policy_returns_schema_error() {
+fn invalid_hit_policy_returns_invalid_schema() {
     let input = r#"
     {
       "schemaVersion": "1.0",
@@ -157,11 +157,11 @@ fn invalid_hit_policy_returns_schema_error() {
 
     let error = Engine::from_json(input).expect_err("invalid hit policy should fail");
 
-    assert_eq!(error.code(), &ErrorCode::SchemaInvalid);
+    assert_eq!(error.code(), &ErrorCode::InvalidSchema);
 }
 
 #[test]
-fn duplicated_pattern_binding_returns_error() {
+fn duplicate_pattern_binding_returns_error() {
     let input = r#"
     {
       "schemaVersion": "1.0",
@@ -181,7 +181,7 @@ fn duplicated_pattern_binding_returns_error() {
 
     let error = Engine::from_json(input).expect_err("duplicate binding should fail");
 
-    assert_eq!(error.code(), &ErrorCode::PatternDuplicatedBinding);
+    assert_eq!(error.code(), &ErrorCode::DuplicatePatternBinding);
     assert_eq!(error.rule_id(), Some("bad_binding"));
 }
 

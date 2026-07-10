@@ -55,7 +55,7 @@ date.between(string, string, string) -> boolean
 
 Date arguments must be RFC 3339 timestamps with an explicit offset. `between`
 is inclusive. Unknown functions and invalid arity fail rule compilation;
-invalid runtime argument types or timestamps return `ExpressionEvalError`.
+invalid runtime argument types or timestamps return `ExpressionEvaluation`.
 
 Functions are built into the expression runtime. They cannot access facts other
 than through evaluated arguments, mutate values, perform I/O, or share the

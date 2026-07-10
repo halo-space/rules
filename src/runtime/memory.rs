@@ -33,7 +33,7 @@ impl Memory {
         self.facts.get_mut(index)
     }
 
-    pub(crate) fn candidates(&self, fact_type: &str) -> &[usize] {
+    pub(crate) fn candidate_indices(&self, fact_type: &str) -> &[usize] {
         self.facts_by_type
             .get(fact_type)
             .map(Vec::as_slice)
@@ -61,8 +61,8 @@ mod tests {
             Fact::new("order", "order-2", json!({})),
         ]);
 
-        assert_eq!(memory.candidates("user"), &[0, 2]);
-        assert_eq!(memory.candidates("order"), &[1, 3]);
-        assert!(memory.candidates("product").is_empty());
+        assert_eq!(memory.candidate_indices("user"), &[0, 2]);
+        assert_eq!(memory.candidate_indices("order"), &[1, 3]);
+        assert!(memory.candidate_indices("product").is_empty());
     }
 }

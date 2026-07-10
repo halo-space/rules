@@ -40,4 +40,4 @@ The compiler SHALL reject duplicate pattern binding names within one rule.
 
 - GIVEN a rule with two patterns using the same `as` binding
 - WHEN `Engine::from_json` is called
-- THEN it returns an error with code `PatternDuplicatedBinding`
+- THEN it returns an error with code `DuplicatePatternBinding`

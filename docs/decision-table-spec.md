@@ -631,7 +631,7 @@ Decision Table 需要在编译阶段做基础冲突检测。
 
 同一个表中 Rule ID 重复，应报错。
 
-错误码：`DECISION_TABLE_DUPLICATED_RULE_ID`
+诊断标识：`DECISION_TABLE_DUPLICATE_RULE_ID`
 
 ### 14.2 unique 命中冲突
 
@@ -646,7 +646,7 @@ Decision Table 需要在编译阶段做基础冲突检测。
 
 当订单金额 6000 时两行都命中，违反 unique。
 
-错误码：`DECISION_TABLE_HIT_POLICY_CONFLICT`
+诊断标识：`DECISION_TABLE_HIT_POLICY_CONFLICT`
 
 ### 14.3 不可达行
 
@@ -661,7 +661,7 @@ Decision Table 需要在编译阶段做基础冲突检测。
 
 如果按行优先 first，第二行永远不会命中。
 
-错误码：`DECISION_TABLE_UNREACHABLE_ROW`
+诊断标识：`DECISION_TABLE_UNREACHABLE_ROW`
 
 第一阶段可以先做警告，后续再做更严格区间分析。
 
@@ -669,13 +669,13 @@ Decision Table 需要在编译阶段做基础冲突检测。
 
 示例：number 列中填写 `abc`。
 
-错误码：`DECISION_TABLE_CELL_TYPE_ERROR`
+诊断标识：`DECISION_TABLE_CELL_TYPE_ERROR`
 
 ### 14.5 必填缺失
 
 required 列为空。
 
-错误码：`DECISION_TABLE_REQUIRED_CELL_EMPTY`
+诊断标识：`DECISION_TABLE_REQUIRED_CELL_EMPTY`
 
 ## 15. 排序和 salience
 
@@ -710,14 +710,16 @@ Rule IR
 
 同一套编译逻辑不依赖文件格式。
 
-## 17. 错误码建议
+## 17. 诊断标识建议
 
-| 错误码 | 说明 |
+以下标识属于未来 Decision Table 编译器，不是当前规则运行时的 Rust `ErrorCode`。
+
+| 诊断标识 | 说明 |
 |---|---|
 | `DECISION_TABLE_SCHEMA_INVALID` | 表结构不合法 |
-| `DECISION_TABLE_COLUMN_DUPLICATED_ID` | 列 ID 重复 |
-| `DECISION_TABLE_ROW_DUPLICATED_ID` | 行 ID 重复 |
-| `DECISION_TABLE_DUPLICATED_RULE_ID` | 编译出的 Rule ID 重复 |
+| `DECISION_TABLE_DUPLICATE_COLUMN_ID` | 列 ID 重复 |
+| `DECISION_TABLE_DUPLICATE_ROW_ID` | 行 ID 重复 |
+| `DECISION_TABLE_DUPLICATE_RULE_ID` | 编译出的 Rule ID 重复 |
 | `DECISION_TABLE_UNKNOWN_COLUMN_KIND` | 未知列类型 |
 | `DECISION_TABLE_INVALID_OPERATOR` | 不支持的操作符 |
 | `DECISION_TABLE_CELL_TYPE_ERROR` | 单元格类型错误 |

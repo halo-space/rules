@@ -17,7 +17,7 @@ conversion and SHALL reject overflow and division by zero.
 
 - GIVEN expression `order.amount / 0`
 - WHEN it is evaluated
-- THEN evaluation fails with `ExpressionEvalError`
+- THEN evaluation fails with `ExpressionEvaluation`
 
 ### Requirement: membership uses arrays and strict equality
 

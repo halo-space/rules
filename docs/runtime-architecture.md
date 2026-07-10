@@ -111,7 +111,7 @@ Engine 的职责：
 
 - 从 JSON Rule IR 构建内部 `Plan`，或显式复用 Cache 中的 Plan。
 - 持有只读 Plan；表达式只调用内置纯函数，invoke 只产生命令。
-- 每次执行创建独立的 `ExecutionContext` 和 `WorkingMemory`。
+- 每次执行创建独立的 `Context` 和 `Memory`。
 - 返回业务可读的 `Output`。
 
 ### 3.2 Raw
@@ -132,18 +132,13 @@ Raw
   schemaVersion: string
   id: string
   hitPolicy: string
-  rules: RawRule[]
+  rules: raw::Rule[]
 
-RawRule
+raw::Rule
   id: string
   salience: int
-  when: RawPattern[]
-  then: RawAction[]
-
-RawPattern
-  as: string
-  type: string
-  where: string
+  when: JSON[]
+  then: JSON[]
 ```
 
 ### 3.3 Typed
@@ -208,14 +203,14 @@ rule set identity + typed hit policy + compiled rules
 
 后续再加入更复杂的 alpha/beta 网络。
 
-### 3.7 ExecutionContext
+### 3.7 Context
 
-ExecutionContext 表示一次规则执行。
+Context 表示一次规则执行。
 
 包含：
 
 ```text
-ExecutionContext
+Context
   memory
   matched
   events
@@ -223,20 +218,20 @@ ExecutionContext
   invocations
 ```
 
-ExecutionContext 不保存可长期复用的规则结构。
+Context 不保存可长期复用的规则结构。
 
-### 3.8 WorkingMemory
+### 3.8 Memory
 
-WorkingMemory 是一次执行中的 fact 容器。
+Memory 是一次执行中的 fact 容器，对应经典规则引擎中的 Working Memory 概念。
 
 第一阶段 stateless：
 
 ```text
 facts: Fact[]
-factsByType: map<FactType, FactIndex[]>
+facts_by_type: map<string, usize[]>
 ```
 
-内部 `Memory` 在创建 ExecutionContext 时一次性构建索引，并保持同类型 fact 的输入顺序。
+内部 `Memory` 在创建 Context 时一次性构建索引，并保持同类型 fact 的输入顺序。
 matcher 只从 Memory 查询 pattern type 对应的候选索引，不再拥有或重建索引。assign
 发生在匹配完成后，且不能修改 fact type/id，因此索引在本次执行期间保持有效。
 
@@ -258,7 +253,7 @@ Hit
   salience
   sequence
   bindingSequence
-  bindings: map<BindingName, FactRef>
+  bindings: map<string, FactRef>
 ```
 
 ## 4. 编译流程
@@ -277,9 +272,9 @@ Hit
 
 错误示例：
 
-- `RULESET_SCHEMA_INVALID`
-- `RULE_DUPLICATED_ID`
-- `ACTION_UNKNOWN_TYPE`
+- `InvalidSchema`
+- `DuplicateRuleId`
+- `UnknownActionType`
 
 ### 4.2 Normalize Defaults
 
@@ -339,7 +334,7 @@ pattern.cardinality = one
 
 ```text
 1. 校验 facts。
-2. 创建 ExecutionContext，并构建 Memory 与 fact type index。
+2. 创建 Context，并构建 Memory 与 fact type index。
 3. 遍历 Plan.rules，对每条 rule 执行多事实匹配。
 4. 生成 Hits。
 5. 根据 hitPolicy 和 policy 排序选择 Hits。
@@ -357,12 +352,12 @@ Matcher 基于执行开始时的 facts 一次性生成 hits，不因 `assign` �
 算法：
 
 ```text
-matchRule(rule, workingMemory):
+matchRule(rule, memory):
   bindings = [{}]
 
   for pattern in rule.when:
     nextBindings = []
-    candidates = workingMemory.factsByType[pattern.type]
+    candidates = memory.facts_by_type[pattern.type]
 
     for binding in bindings:
       for fact in candidates:
@@ -426,11 +421,11 @@ Action Executor 负责执行 then actions。
 执行规则：
 
 - action 按规则中 `then` 数组顺序执行。
-- `assign` 修改当前 ExecutionContext 中的 fact。
+- `assign` 修改当前 Context 中的 fact。
 - `assign` 不允许修改 envelope 的 `id` / `type`，显式 `data.id` / `data.type`
   仍属于业务 data。
-- `event` 追加事件到 ExecutionContext.events。
-- `invoke` 把渲染后的调用命令追加到 ExecutionContext.invocations。
+- `event` 追加事件到 Context.events。
+- `invoke` 把渲染后的调用命令追加到 Context.invocations。
 - action 失败默认使当前规则执行失败，是否继续执行后续规则后续通过 error policy 扩展。
 
 规则内核不执行 `invoke` 对应的外部副作用。宿主或后续 Flow Runtime 消费
@@ -530,7 +525,7 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 以下对象不缓存：
 
 - 无效输入或编译错误。
-- ExecutionContext / WorkingMemory。
+- Context / Memory。
 - Output。
 
 ## 12. 并发模型
@@ -539,8 +534,8 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 
 - Engine 可多线程共享。
 - Plan 只读，可多线程共享。
-- ExecutionContext 每次执行独立创建。
-- WorkingMemory 每次执行独立创建。
+- Context 每次执行独立创建。
+- Memory 每次执行独立创建。
 - Output 不跨执行共享。
 - invoke 不在规则内核执行副作用，因此不引入宿主 handler 的并发约束。
 
@@ -554,7 +549,7 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 - Raw / Typed / Compiled / Plan 内部管线；Typed 已完成结构枚举化，Compiled
   持有表达式与模板 AST，Plan 是运行时入口结构。
 - 表达式 AST 编译。
-- Stateless WorkingMemory 与 fact type index。
+- Stateless Memory 与 fact type index。
 - 基于 type 候选集的朴素多事实匹配。
 - Hit policy 排序。
 - assign / event / invoke action executor。
@@ -566,7 +561,7 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 - DSL 编译器。
 - Decision Table 编译器。
 - 可视化编辑器。
-- Stateful WorkingMemory。
+- Stateful Memory。
 - Rete/Alpha-Beta 网络。
 - 自研详细 Trace 结构。
 - observer / fastrace adapter。

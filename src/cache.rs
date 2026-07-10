@@ -21,7 +21,7 @@ impl Cache {
     pub fn new(capacity: usize) -> Result<Self, Error> {
         if capacity == 0 {
             return Err(Error::new(
-                ErrorCode::CacheInvalidCapacity,
+                ErrorCode::InvalidCacheCapacity,
                 "cache capacity must be greater than zero",
             ));
         }
@@ -47,7 +47,7 @@ impl Cache {
         self.len() == 0
     }
 
-    pub(crate) fn key(value: &Value) -> Key {
+    pub(crate) fn build_key(value: &Value) -> Key {
         let rule_set_id = value
             .get("id")
             .and_then(Value::as_str)
@@ -76,7 +76,7 @@ impl Cache {
         Some(Arc::clone(&entry.plan))
     }
 
-    pub(crate) fn insert(&self, key: Key, plan: Arc<Plan>) -> Arc<Plan> {
+    pub(crate) fn insert_or_get(&self, key: Key, plan: Arc<Plan>) -> Arc<Plan> {
         let mut state = self.lock();
         let used_at = state.tick();
 
@@ -167,17 +167,17 @@ mod tests {
         let left = json!({ "schemaVersion": "1.0", "id": "rules", "rules": [] });
         let right = json!({ "rules": [], "id": "rules", "schemaVersion": "1.0" });
 
-        assert_eq!(Cache::key(&left), Cache::key(&right));
+        assert_eq!(Cache::build_key(&left), Cache::build_key(&right));
     }
 
     #[test]
-    fn duplicate_insert_returns_the_existing_plan() {
+    fn insert_or_get_returns_the_existing_plan() {
         let cache = Cache::new(1).expect("cache should be valid");
-        let (key, first_candidate) = entry("shared");
-        let (_, second_candidate) = entry("shared");
+        let (key, first_candidate) = compiled_entry("shared");
+        let (_, second_candidate) = compiled_entry("shared");
 
-        let first = cache.insert(key.clone(), Arc::clone(&first_candidate));
-        let second = cache.insert(key, Arc::clone(&second_candidate));
+        let first = cache.insert_or_get(key.clone(), Arc::clone(&first_candidate));
+        let second = cache.insert_or_get(key, Arc::clone(&second_candidate));
 
         assert!(Arc::ptr_eq(&first, &second));
         assert!(Arc::ptr_eq(&first, &first_candidate));
@@ -187,21 +187,21 @@ mod tests {
     #[test]
     fn evicts_the_least_recently_used_plan() {
         let cache = Cache::new(2).expect("cache should be valid");
-        let (key_a, plan_a) = entry("a");
-        let (key_b, plan_b) = entry("b");
-        let (key_c, plan_c) = entry("c");
+        let (key_a, plan_a) = compiled_entry("a");
+        let (key_b, plan_b) = compiled_entry("b");
+        let (key_c, plan_c) = compiled_entry("c");
 
-        cache.insert(key_a.clone(), plan_a);
-        cache.insert(key_b.clone(), plan_b);
+        cache.insert_or_get(key_a.clone(), plan_a);
+        cache.insert_or_get(key_b.clone(), plan_b);
         cache.get(&key_a);
-        cache.insert(key_c.clone(), plan_c);
+        cache.insert_or_get(key_c.clone(), plan_c);
 
         assert!(cache.get(&key_a).is_some());
         assert!(cache.get(&key_b).is_none());
         assert!(cache.get(&key_c).is_some());
     }
 
-    fn entry(id: &str) -> (super::Key, Arc<crate::model::Plan>) {
+    fn compiled_entry(id: &str) -> (super::Key, Arc<crate::model::Plan>) {
         let value = json!({
             "schemaVersion": "1.0",
             "id": id,
@@ -211,7 +211,7 @@ mod tests {
                 "then": []
             }]
         });
-        let key = Cache::key(&value);
+        let key = Cache::build_key(&value);
         let plan = compiler::from_value(value).expect("rule should compile");
         (key, Arc::new(plan))
     }
