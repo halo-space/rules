@@ -537,6 +537,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `FACT_INVALID` | fact envelope 不合法 |
 | `FACT_DUPLICATED_ID` | 同一 fact type 下存在重复 id |
 | `HIT_POLICY_CONFLICT` | hitPolicy 约束与实际命中数量冲突 |
+| `CACHE_INVALID_CAPACITY` | Plan 缓存容量为零 |
 
 ## 15. 版本演进
 

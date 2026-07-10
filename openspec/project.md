@@ -22,6 +22,7 @@ API while the Rule IR and runtime semantics are validated.
 - Internal pipeline is explicit: `Raw -> Typed -> Compiled -> Plan`.
 - `Raw`, `Typed`, `Compiled`, and `Plan` are implementation details.
 - `Engine` is the reusable runtime object.
+- Plan caching is explicit and caller-owned; the runtime has no global cache.
 - `Output` is the business-facing execution result.
 - Observability uses `fast/fastrace`; rule output does not carry full traces.
 - Runtime follows the classic rules-engine split: working memory, matcher,

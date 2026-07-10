@@ -82,4 +82,5 @@ pub enum ErrorCode {
     FactInvalid,
     FactDuplicatedId,
     HitPolicyConflict,
+    CacheInvalidCapacity,
 }

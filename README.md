@@ -16,6 +16,7 @@ Current baseline:
 - Pattern cardinality: `one` / `exists` / `not`
 - Compile-time expression reference and action-template validation
 - Numeric arithmetic, array membership, and built-in pure functions
+- Caller-owned bounded Plan cache with canonical JSON keys
 
 Current public API:
 
@@ -48,6 +49,19 @@ let engine = Engine::from_json(rule_json)?;
 let output = engine.execute(vec![Fact::new("order", "order-1", json!({ "amount": 10000 }))])?;
 assert_eq!(output.matched[0].rule_id, "high_risk_order");
 ```
+
+Applications that repeatedly load definitions can explicitly share a cache:
+
+```rust
+use rules::Cache;
+
+let cache = Cache::new(128)?;
+let engine = Engine::from_json_cached(rule_json, &cache)?;
+let output = engine.execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))?;
+```
+
+`Engine::from_json` remains uncached. The cache stores immutable Plans only;
+facts and execution output are isolated per `execute` call.
 
 `invoke` renders a directed command into `Output.invocations`; the host or a
 future Flow Runtime is responsible for external side effects:

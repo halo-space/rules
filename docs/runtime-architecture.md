@@ -29,13 +29,20 @@ Output
 - JSON 是存储、传输、配置格式。
 - 强类型结构和 Expression AST 是运行时格式。
 - `Engine` 是对外入口，持有可复用的执行计划。
-- `Plan` 是高频执行时复用的内部缓存对象。
+- `Plan` 是高频执行时复用的只读对象，可由调用方持有的 `Cache` 跨 Engine 共享。
 - 链路追踪不在规则引擎中自研，关键阶段通过 `fast/fastrace` 埋点。
 
 对外主 API：
 
 ```rust
 let output = Engine::from_json(rule_json)?.execute(facts)?;
+```
+
+重复加载同一规则定义时显式使用缓存：
+
+```rust
+let cache = Cache::new(128)?;
+let output = Engine::from_json_cached(rule_json, &cache)?.execute(facts)?;
 ```
 
 ## 2. 分层
@@ -77,7 +84,7 @@ let output = Engine::from_json(rule_json)?.execute(facts)?;
 
 ## 3. 关键结构
 
-命名约定：如果项目、crate 或模块已经叫 `rules`，公共运行时类型避免重复携带 `Rule` 前缀。业务侧主要使用 `Engine`、`Fact`、`Output`、`Error`。`Raw`、`Typed`、`Compiled`、`Plan` 是内部阶段名，实体对象仍然可以叫 `Rule`、`Pattern`、`Action`。
+命名约定：如果项目、crate 或模块已经叫 `rules`，公共运行时类型避免重复携带 `Rule` 前缀。业务侧主要使用 `Engine`、`Fact`、`Output`、`Error`，重复加载规则时可选用 `Cache`。`Raw`、`Typed`、`Compiled`、`Plan` 是内部阶段名，实体对象仍然可以叫 `Rule`、`Pattern`、`Action`。
 
 ### 3.1 Engine
 
@@ -91,13 +98,18 @@ pub struct Engine {
 impl Engine {
     pub fn from_json(input: impl AsRef<str>) -> Result<Self, Error>;
 
+    pub fn from_json_cached(
+        input: impl AsRef<str>,
+        cache: &Cache,
+    ) -> Result<Self, Error>;
+
     pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
 }
 ```
 
 Engine 的职责：
 
-- 从 JSON Rule IR 构建内部 `Plan`。
+- 从 JSON Rule IR 构建内部 `Plan`，或显式复用 Cache 中的 Plan。
 - 持有只读 Plan；表达式只调用内置纯函数，invoke 只产生命令。
 - 每次执行创建独立的 `ExecutionContext` 和 `WorkingMemory`。
 - 返回业务可读的 `Output`。
@@ -499,24 +511,23 @@ rules.execute.finish
 
 ## 11. 缓存策略
 
-Engine 内部的 Plan 可以缓存。
+Plan 缓存由调用方显式创建和持有，不使用进程全局状态。`Engine::from_json` 始终走
+无缓存构建；`Engine::from_json_cached` 才会查询和写入 Cache。
 
-缓存 key 建议：
+缓存 key：
 
 ```text
-rulesetId + version + contentHash
+rulesetId + schemaVersion + BLAKE3(canonicalJson)
 ```
 
-缓存对象：
+Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表示。缓存使用有界 LRU，
+只保存成功编译后的 `Arc<Plan>`。Cache clone 共享存储，但 Engine 构建后不持有 Cache。
+并发 miss 可以在锁外重复编译，写入时统一返回先进入缓存的 Plan。
 
-- Typed 可选缓存。
-- Compiled 推荐缓存。
-- Plan 推荐缓存。
+以下对象不缓存：
 
-不缓存：
-
-- ExecutionContext。
-- WorkingMemory。
+- 无效输入或编译错误。
+- ExecutionContext / WorkingMemory。
 - Output。
 
 ## 12. 并发模型
@@ -534,7 +545,7 @@ rulesetId + version + contentHash
 
 第一阶段实现：
 
-- Engine::from_json / Engine::execute。
+- Engine::from_json / Engine::from_json_cached / Engine::execute。
 - JSON Rule IR 加载。
 - JSON Schema 校验。
 - Raw / Typed / Compiled / Plan 内部管线；Typed 已完成结构枚举化，Compiled
@@ -545,7 +556,6 @@ rulesetId + version + contentHash
 - Hit policy 排序。
 - assign / event / invoke action executor。
 - Output。
-- fastrace 埋点。
 - Plan 缓存。
 
 暂不实现：
@@ -556,4 +566,5 @@ rulesetId + version + contentHash
 - Stateful WorkingMemory。
 - Rete/Alpha-Beta 网络。
 - 自研详细 Trace 结构。
+- observer / fastrace adapter。
 - 复杂 action error policy。

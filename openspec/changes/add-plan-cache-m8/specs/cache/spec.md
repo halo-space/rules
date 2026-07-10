@@ -1,0 +1,61 @@
+# Spec: Plan Cache M8
+
+## ADDED Requirements
+
+### Requirement: cache ownership is explicit
+
+The engine SHALL use a caller-provided `Cache` only when constructed through
+the cached construction API and SHALL NOT use process-global cache state.
+
+#### Scenario: uncached construction remains independent
+
+- GIVEN valid JSON Rule IR
+- WHEN two engines are built with `Engine::from_json`
+- THEN both are compiled without consulting a `Cache`
+
+### Requirement: equivalent JSON shares a Plan
+
+The cache SHALL identify JSON Rule IR by rule-set identity, schema version, and
+canonical JSON content.
+
+#### Scenario: formatting and object key order differ
+
+- GIVEN two valid documents with equal JSON values
+- AND their whitespace and object key order differ
+- WHEN both are loaded through the same cache
+- THEN the second load is a cache hit
+
+### Requirement: cache is bounded
+
+The cache SHALL evict the least recently used entry when insertion exceeds its
+configured positive capacity.
+
+#### Scenario: recent entry survives eviction
+
+- GIVEN a cache at capacity
+- AND one entry is read more recently than another
+- WHEN a new Plan is inserted
+- THEN the least recently read entry is evicted
+
+### Requirement: execution state is isolated
+
+The cache SHALL store immutable Plans only and SHALL NOT store execution state
+or output.
+
+#### Scenario: engines share a Plan
+
+- GIVEN two engines loaded from one cached definition
+- WHEN they execute with different facts
+- THEN each execution produces output only from its own facts
+
+### Requirement: failures are not cached
+
+Invalid JSON or failed rule compilation SHALL return an error and SHALL NOT
+create a cache entry.
+
+#### Scenario: invalid rule is retried
+
+- GIVEN an invalid rule definition
+- WHEN it is loaded through a cache more than once
+- THEN every load validates the input and returns an error
+- AND the cache remains empty

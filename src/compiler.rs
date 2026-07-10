@@ -13,7 +13,20 @@ use crate::model::{
 };
 
 pub(crate) fn from_json(input: &str) -> Result<Plan, Error> {
-    let raw = parse_json(input)?;
+    from_value(parse_json(input)?)
+}
+
+pub(crate) fn parse_json(input: &str) -> Result<Value, Error> {
+    serde_json::from_str(input).map_err(|source| {
+        Error::new(
+            ErrorCode::JsonInvalid,
+            format!("invalid JSON Rule IR: {source}"),
+        )
+    })
+}
+
+pub(crate) fn from_value(value: Value) -> Result<Plan, Error> {
+    let raw = deserialize(value)?;
     input::validate(&raw)?;
     let typed = normalize(raw)?;
     let compiled = compile(typed)?;
@@ -21,14 +34,7 @@ pub(crate) fn from_json(input: &str) -> Result<Plan, Error> {
     Ok(build_plan(compiled))
 }
 
-fn parse_json(input: &str) -> Result<Raw, Error> {
-    let value = serde_json::from_str(input).map_err(|source| {
-        Error::new(
-            ErrorCode::JsonInvalid,
-            format!("invalid JSON Rule IR: {source}"),
-        )
-    })?;
-
+fn deserialize(value: Value) -> Result<Raw, Error> {
     serde_json::from_value(value).map_err(|source| {
         Error::new(
             ErrorCode::SchemaInvalid,

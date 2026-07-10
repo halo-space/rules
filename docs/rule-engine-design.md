@@ -625,7 +625,7 @@ Output 示例：
 - salience 优先级。
 - assign / event / invoke 三类 action。
 - Output。
-- fastrace 埋点。
+- 调用方持有的有界 Plan 缓存。
 - Flow Engine 预留 `ruleset/execute` 节点规范，不在第一阶段实现流程运行时。
 - Decision Table 规范草案。
 
@@ -638,6 +638,7 @@ Output 示例：
 - 可视化编辑器。
 - 决策表 Excel 导入器。
 - 复杂流程编排运行时。
+- observer / fastrace adapter。
 
 ## 16. 演进路线
 
@@ -649,7 +650,8 @@ Output 示例：
 - Expression AST。
 - Hit policy 排序。
 - assign / event / invoke action。
-- 业务结果可解释，详细链路追踪交给 fastrace。
+- 调用方持有的 Plan 缓存。
+- 业务结果可解释，详细链路追踪后续交给 fastrace。
 
 ### 阶段二：规则治理和决策表
 

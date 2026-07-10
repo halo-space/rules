@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::cache::Cache;
 use crate::compiler;
 use crate::error::{Error, ErrorCode};
 use crate::model::{Fact, Output, Plan};
@@ -23,9 +24,23 @@ impl Engine {
     pub fn from_json(input: impl AsRef<str>) -> Result<Self, Error> {
         let plan = compiler::from_json(input.as_ref())?;
 
-        Ok(Self {
-            plan: Arc::new(plan),
-        })
+        Ok(Self::from_plan(Arc::new(plan)))
+    }
+
+    /// Builds an engine from JSON Rule IR and reuses a cached Plan when present.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the input is invalid or compilation fails.
+    pub fn from_json_cached(input: impl AsRef<str>, cache: &Cache) -> Result<Self, Error> {
+        let value = compiler::parse_json(input.as_ref())?;
+        let key = Cache::key(&value);
+        if let Some(plan) = cache.get(&key) {
+            return Ok(Self::from_plan(plan));
+        }
+
+        let plan = Arc::new(compiler::from_value(value)?);
+        Ok(Self::from_plan(cache.insert(key, plan)))
     }
 
     /// Executes this engine with facts.
@@ -46,6 +61,10 @@ impl Engine {
             self.plan.id().to_owned(),
             self.plan.version().map(ToOwned::to_owned),
         ))
+    }
+
+    fn from_plan(plan: Arc<Plan>) -> Self {
+        Self { plan }
     }
 }
 

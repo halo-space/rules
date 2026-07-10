@@ -34,7 +34,7 @@ Output
 - hitPolicy：`all`、`first`、`priority`、`unique`。
 - Action：`assign`、`event`、`invoke`。
 - Output。
-- Plan 缓存接口预留。
+- 调用方持有的有界 Plan 缓存。
 - `fast/fastrace` 埋点预留。
 
 暂不实现：
@@ -80,6 +80,11 @@ pub struct Engine {
 impl Engine {
     pub fn from_json(input: impl AsRef<str>) -> Result<Self, Error>;
 
+    pub fn from_json_cached(
+        input: impl AsRef<str>,
+        cache: &Cache,
+    ) -> Result<Self, Error>;
+
     pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
 }
 
@@ -92,6 +97,7 @@ API 取向：
 
 - `from_json` 表达“从 JSON 规则定义构造引擎”，比 `load_json` 更符合 Rust 构造习惯。
 - `Engine::from_json(rule_json)?.execute(facts)?` 作为最常用路径。
+- 重复加载场景显式使用调用方持有的 `Cache` 和 `Engine::from_json_cached`，不使用全局缓存。
 - `Plan` 是 `Engine` 内部持有的可复用执行结构，不作为常规业务入口暴露。
 - `Raw`、`Typed`、`Compiled` 是编译管线内部结构，第一阶段最多 `pub(crate)`。
 - `Output` 是执行结果，业务代码可以读取命中规则、事件、修改后的 facts 和调用命令。
@@ -138,7 +144,6 @@ src/
   observability/
     fastrace.rs
   cache.rs
-  cache/
   tests/
 ```
 
@@ -566,23 +571,22 @@ pub trait Observer {
 
 ## 14. 缓存
 
-第一阶段预留缓存接口：
+第一阶段实现调用方持有的有界内存缓存：
 
 ```rust
-// in cache.rs
-pub trait Store {
-    fn get(&self, key: &Key) -> Option<Arc<Plan>>;
-    fn put(&self, key: Key, value: Arc<Plan>);
-}
+let cache = Cache::new(128)?;
+let engine = Engine::from_json_cached(rule_json, &cache)?;
 ```
 
 缓存 key：
 
 ```text
-ruleset_id + schema_version + content_hash
+ruleset_id + schema_version + BLAKE3(canonical_json)
 ```
 
-先实现内存缓存即可，或者只预留 trait，不立刻使用。
+缓存只保存成功编译后的 `Arc<Plan>`，使用 LRU 淘汰。`Cache` 的 clone 共享同一存储；
+`Engine` 构造完成后不持有 Cache。无效规则、ExecutionContext、WorkingMemory 和 Output
+不进入缓存。当前只有一种存储实现，因此不引入没有实际替换需求的 Store trait。
 
 ## 15. 测试计划
 
@@ -703,11 +707,16 @@ ruleset_id + schema_version + content_hash
 - 内置字符串、列表和 RFC 3339 日期纯函数。
 - 不引入动态 Function Registry。
 
-### M8：观测和缓存
+### M8.1：Plan 缓存
+
+- 调用方持有、线程安全的有界 LRU Cache。
+- Canonical JSON content hash。
+- `Engine::from_json_cached`，不改变默认无缓存入口。
+
+### M8.2：观测（后续）
 
 - Observer。
 - fastrace adapter。
-- Plan cache。
 
 ### M9：匹配算法优化
 
@@ -748,4 +757,4 @@ Facts:
 - 生成一条 hit。
 - 执行 assign action。
 - 返回 updatedFacts，订单 discount 为 `0.8`。
-- observer/fastrace 在 M7 接入后记录关键阶段。
+- observer/fastrace 在 M8.2 接入后记录关键阶段。
