@@ -6,7 +6,6 @@ use crate::model::{Event, Fact, FactRef, Invocation, Matched, UpdatedFact, compi
 
 use super::context::Context;
 use super::hit::Hit;
-use super::matcher::fact_to_value;
 
 pub(crate) fn execute_hits(
     rules: &[compiled::Rule],
@@ -210,7 +209,7 @@ fn assign_fact_path(fact: &mut Fact, path: &[&str], value: Value) -> Result<(), 
     Ok(())
 }
 
-fn render_template(template: &compiled::Template, scope: &Scope) -> Result<Value, Error> {
+fn render_template(template: &compiled::Template, scope: &Scope<'_>) -> Result<Value, Error> {
     match template {
         compiled::Template::Value(value) => Ok(value.clone()),
         compiled::Template::Expression(expr) => evaluate(expr, scope),
@@ -250,13 +249,14 @@ fn template_value_to_string(value: &Value) -> String {
     }
 }
 
-fn build_scope(hit: &Hit, facts: &[Fact]) -> Scope {
+fn build_scope<'a>(hit: &Hit, facts: &'a [Fact]) -> Scope<'a> {
     hit.bindings
         .iter()
         .filter_map(|(binding, fact_index)| {
-            facts
-                .get(*fact_index)
-                .map(|fact| (binding.clone(), fact_to_value(fact)))
+            facts.get(*fact_index).map(|fact| (binding.clone(), fact))
         })
-        .collect()
+        .fold(Scope::new(), |mut scope, (binding, fact)| {
+            scope.insert_fact(binding, fact);
+            scope
+        })
 }

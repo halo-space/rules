@@ -39,9 +39,9 @@ pub(crate) enum TokenKind {
     Eof,
 }
 
-pub(crate) fn lex(input: &str) -> Result<Vec<Token>, Error> {
+pub(crate) fn lex(input: &str, max_tokens: usize) -> Result<Vec<Token>, Error> {
     let mut lexer = Lexer::new(input);
-    lexer.lex()
+    lexer.lex(max_tokens)
 }
 
 struct Lexer<'a> {
@@ -59,7 +59,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn lex(&mut self) -> Result<Vec<Token>, Error> {
+    fn lex(&mut self, max_tokens: usize) -> Result<Vec<Token>, Error> {
         let mut tokens = Vec::new();
 
         while let Some(ch) = self.peek() {
@@ -121,6 +121,10 @@ impl<'a> Lexer<'a> {
                 other => {
                     return Err(parse_error(format!("unexpected character: {other}")));
                 }
+            }
+
+            if tokens.len() > max_tokens {
+                return Err(limit_error("expression tokens", max_tokens, tokens.len()));
             }
         }
 
@@ -273,6 +277,20 @@ fn token(kind: TokenKind) -> Token {
 
 fn parse_error(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::ExpressionParse, message)
+}
+
+fn limit_error(resource: &str, maximum: usize, attempted: usize) -> Error {
+    Error::new(
+        ErrorCode::ResourceLimitExceeded,
+        format!("{resource} limit exceeded: maximum {maximum}, attempted {attempted}"),
+    )
+}
+
+pub(super) fn is_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars.next().is_some_and(is_identifier_start)
+        && chars.all(is_identifier_continue)
+        && !matches!(value, "true" | "false" | "null" | "in" | "not")
 }
 
 fn is_identifier_start(ch: char) -> bool {

@@ -35,7 +35,7 @@ JSON Rule ────────────────┘
 
 ```text
 1. 接收符合本规范的 JSON Rule IR。
-2. 严格结构和语义校验，未知字段直接报错。
+2. 严格结构和语义校验，重复 JSON key 和未知字段直接报错。
 3. JSON 反序列化为强类型 RuleSet 结构。
 4. 表达式字符串解析为 Expression AST。
 5. RuleSet 编译为执行计划。
@@ -143,10 +143,6 @@ JSON Rule ────────────────┘
   "description": "新用户大额订单标记为高风险",
   "enabled": true,
   "salience": 100,
-  "agendaGroup": "risk",
-  "activationGroup": null,
-  "noLoop": true,
-  "localParams": [],
   "when": [],
   "then": [],
   "metadata": {}
@@ -241,6 +237,7 @@ Pattern 描述一个 fact 绑定和匹配条件。
 约束：
 
 - `as` 在同一条 Rule 的 `when` 内必须唯一。
+- `as` 必须符合表达式标识符语法，且不能使用保留关键字。
 - Pattern 可以引用前面已经绑定的变量。
 - Pattern 不允许引用后续尚未绑定的变量。
 - Pattern 执行顺序即 `when` 数组顺序。
@@ -323,6 +320,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 约束：
 
 - `payload` 中 `{{...}}` 使用表达式求值。
+- 任意文本段中未配对的 `}}` 在规则加载阶段直接拒绝。
 - event 不中断规则执行。
 - event 产生的事件在规则集执行结束后随结果返回。
 
@@ -539,6 +537,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `DuplicateFactId` | 同一 fact type 下存在重复 id |
 | `HitPolicyConflict` | hitPolicy 约束与实际命中数量冲突 |
 | `InvalidCacheCapacity` | Plan 缓存容量为零 |
+| `ResourceLimitExceeded` | 编译或执行超过宿主配置的资源边界 |
 
 ## 15. 版本演进
 

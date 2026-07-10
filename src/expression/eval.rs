@@ -5,10 +5,35 @@ use serde_json::{Number, Value};
 
 use super::ast::{BinaryOp, Builtin, Expr, Path, UnaryOp};
 use crate::error::{Error, ErrorCode};
+use crate::model::Fact;
 
-pub(crate) type Scope = HashMap<String, Value>;
+#[derive(Debug, Default)]
+pub(crate) struct Scope<'a> {
+    sources: HashMap<String, Source<'a>>,
+}
 
-pub(crate) fn evaluate(expr: &Expr, scope: &Scope) -> Result<Value, Error> {
+#[derive(Debug)]
+enum Source<'a> {
+    Value(Value),
+    Fact(&'a Fact),
+}
+
+impl<'a> Scope<'a> {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn insert(&mut self, binding: String, value: Value) {
+        self.sources.insert(binding, Source::Value(value));
+    }
+
+    pub(crate) fn insert_fact(&mut self, binding: String, fact: &'a Fact) {
+        self.sources.insert(binding, Source::Fact(fact));
+    }
+}
+
+pub(crate) fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
     match expr {
         Expr::Literal(value) => Ok(value.clone()),
         Expr::Array(items) => items
@@ -23,30 +48,60 @@ pub(crate) fn evaluate(expr: &Expr, scope: &Scope) -> Result<Value, Error> {
     }
 }
 
-fn evaluate_path(path: &Path, scope: &Scope) -> Result<Value, Error> {
-    let mut current = scope.get(&path.root).cloned().unwrap_or(Value::Null);
-
-    for field in &path.fields {
-        match current {
-            Value::Object(map) => {
-                current = map.get(field).cloned().unwrap_or(Value::Null);
-            }
-            Value::Null => {
-                return Ok(Value::Null);
-            }
-            other => {
-                return Err(eval_error(format!(
-                    "cannot access field `{field}` on {}",
-                    type_name(&other)
-                )));
-            }
-        }
+fn evaluate_path(path: &Path, scope: &Scope<'_>) -> Result<Value, Error> {
+    match scope.sources.get(&path.root) {
+        Some(Source::Value(value)) => resolve_value_path(value, &path.fields),
+        Some(Source::Fact(fact)) => resolve_fact_path(fact, &path.fields),
+        None => Ok(Value::Null),
     }
-
-    Ok(current)
 }
 
-fn evaluate_unary(op: UnaryOp, expr: &Expr, scope: &Scope) -> Result<Value, Error> {
+fn resolve_fact_path(fact: &Fact, fields: &[String]) -> Result<Value, Error> {
+    let Some((field, remaining)) = fields.split_first() else {
+        return Ok(project_fact(fact));
+    };
+
+    match field.as_str() {
+        "id" => resolve_value_path(&Value::String(fact.id.clone()), remaining),
+        "type" => resolve_value_path(&Value::String(fact.fact_type.clone()), remaining),
+        "data" => resolve_value_path(&fact.data, remaining),
+        field => {
+            let value = fact.data.as_object().and_then(|data| data.get(field));
+            resolve_optional_path(value, remaining)
+        }
+    }
+}
+
+fn resolve_value_path(value: &Value, fields: &[String]) -> Result<Value, Error> {
+    resolve_optional_path(Some(value), fields)
+}
+
+fn resolve_optional_path(mut current: Option<&Value>, fields: &[String]) -> Result<Value, Error> {
+    for field in fields {
+        current = match current {
+            Some(Value::Object(object)) => object.get(field),
+            Some(Value::Null) | None => return Ok(Value::Null),
+            Some(other) => {
+                return Err(eval_error(format!(
+                    "cannot access field `{field}` on {}",
+                    type_name(other)
+                )));
+            }
+        };
+    }
+
+    Ok(current.cloned().unwrap_or(Value::Null))
+}
+
+fn project_fact(fact: &Fact) -> Value {
+    let mut object = fact.data.as_object().cloned().unwrap_or_default();
+    object.insert("id".to_owned(), Value::String(fact.id.clone()));
+    object.insert("type".to_owned(), Value::String(fact.fact_type.clone()));
+    object.insert("data".to_owned(), fact.data.clone());
+    Value::Object(object)
+}
+
+fn evaluate_unary(op: UnaryOp, expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
     let value = evaluate(expr, scope)?;
     match op {
         UnaryOp::Not => Ok(Value::Bool(!as_bool(&value)?)),
@@ -54,7 +109,12 @@ fn evaluate_unary(op: UnaryOp, expr: &Expr, scope: &Scope) -> Result<Value, Erro
     }
 }
 
-fn evaluate_binary(left: &Expr, op: BinaryOp, right: &Expr, scope: &Scope) -> Result<Value, Error> {
+fn evaluate_binary(
+    left: &Expr,
+    op: BinaryOp,
+    right: &Expr,
+    scope: &Scope<'_>,
+) -> Result<Value, Error> {
     match op {
         BinaryOp::And => {
             let left = evaluate(left, scope)?;
@@ -215,7 +275,7 @@ fn contains(collection: &Value, expected: &Value) -> Result<bool, Error> {
     Ok(false)
 }
 
-fn evaluate_call(function: Builtin, args: &[Expr], scope: &Scope) -> Result<Value, Error> {
+fn evaluate_call(function: Builtin, args: &[Expr], scope: &Scope<'_>) -> Result<Value, Error> {
     let args = args
         .iter()
         .map(|arg| evaluate(arg, scope))
@@ -329,21 +389,95 @@ fn count_value(value: usize) -> Result<Value, Error> {
 }
 
 fn equal_values(left: &Value, right: &Value) -> Result<bool, Error> {
-    match (left, right) {
-        (Value::Number(left), Value::Number(right)) => {
-            Ok(compare_numbers(left, right)? == std::cmp::Ordering::Equal)
-        }
-        (Value::Null, Value::Null)
-        | (Value::Bool(_), Value::Bool(_))
-        | (Value::String(_), Value::String(_))
-        | (Value::Array(_), Value::Array(_))
-        | (Value::Object(_), Value::Object(_)) => Ok(left == right),
-        _ => Err(eval_error(format!(
-            "cannot compare {} and {} for equality",
-            type_name(left),
-            type_name(right)
-        ))),
+    enum Frame<'a> {
+        Values(&'a Value, &'a Value),
+        Array {
+            left: &'a [Value],
+            right: &'a [Value],
+            index: usize,
+        },
+        Object {
+            left: serde_json::map::Iter<'a>,
+            right: &'a serde_json::Map<String, Value>,
+        },
     }
+
+    let mut pending = vec![Frame::Values(left, right)];
+
+    while let Some(frame) = pending.pop() {
+        let Frame::Values(left, right) = frame else {
+            match frame {
+                Frame::Array { left, right, index } => {
+                    if index < left.len() {
+                        pending.push(Frame::Array {
+                            left,
+                            right,
+                            index: index + 1,
+                        });
+                        pending.push(Frame::Values(&left[index], &right[index]));
+                    }
+                }
+                Frame::Object { mut left, right } => {
+                    if let Some((key, left_value)) = left.next() {
+                        let Some(right_value) = right.get(key) else {
+                            return Ok(false);
+                        };
+                        pending.push(Frame::Object { left, right });
+                        pending.push(Frame::Values(left_value, right_value));
+                    }
+                }
+                Frame::Values(_, _) => unreachable!("value frames are handled above"),
+            }
+            continue;
+        };
+
+        match (left, right) {
+            (Value::Number(left), Value::Number(right)) => {
+                if compare_numbers(left, right)? != std::cmp::Ordering::Equal {
+                    return Ok(false);
+                }
+            }
+            (Value::Null, Value::Null) => {}
+            (Value::Bool(left), Value::Bool(right)) => {
+                if left != right {
+                    return Ok(false);
+                }
+            }
+            (Value::String(left), Value::String(right)) => {
+                if left != right {
+                    return Ok(false);
+                }
+            }
+            (Value::Array(left), Value::Array(right)) => {
+                if left.len() != right.len() {
+                    return Ok(false);
+                }
+                pending.push(Frame::Array {
+                    left,
+                    right,
+                    index: 0,
+                });
+            }
+            (Value::Object(left), Value::Object(right)) => {
+                if left.len() != right.len() || left.keys().any(|key| !right.contains_key(key)) {
+                    return Ok(false);
+                }
+                pending.push(Frame::Object {
+                    left: left.iter(),
+                    right,
+                });
+            }
+            _ => {
+                return Err(eval_error(format!(
+                    "cannot compare {} and {} for equality",
+                    type_name(left),
+                    type_name(right)
+                )));
+            }
+        }
+    }
+
+    Ok(true)
 }
 
 fn compare_ordered(
@@ -498,5 +632,37 @@ fn type_name(value: &Value) -> &'static str {
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::equal_values;
+
+    #[test]
+    fn deeply_nested_composite_equality_uses_an_explicit_stack() {
+        let mut left = Value::Null;
+        let mut right = Value::Null;
+        for _ in 0..10_000 {
+            left = Value::Array(vec![left]);
+            right = Value::Array(vec![right]);
+        }
+
+        assert!(equal_values(&left, &right).expect("deep equality should evaluate"));
+
+        // serde_json::Value itself drops recursively; leaking here keeps this
+        // test focused on evaluator stack usage.
+        std::mem::forget(left);
+        std::mem::forget(right);
+    }
+
+    #[test]
+    fn iterative_equality_preserves_left_to_right_short_circuiting() {
+        let left = json!([1, 2]);
+        let right = json!([0, "2"]);
+
+        assert!(!equal_values(&left, &right).expect("first mismatch should short-circuit"));
     }
 }

@@ -8,13 +8,18 @@ use std::collections::HashSet;
 pub(crate) use ast::{Expr, Path};
 pub(crate) use eval::{Scope, evaluate};
 
-pub(crate) fn parse(input: &str) -> Result<Expr, crate::Error> {
-    parser::parse(input)
+pub(crate) fn parse(input: &str, limits: &crate::Limits) -> Result<Expr, crate::Error> {
+    parser::parse(input, limits)
 }
 
-pub(crate) fn references(expr: &Expr) -> HashSet<String> {
-    let mut references = HashSet::new();
-    collect_references(expr, &mut references);
+pub(crate) fn is_identifier(value: &str) -> bool {
+    lexer::is_identifier(value)
+}
+
+pub(crate) fn references(expr: &Expr) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut references = Vec::new();
+    collect_references(expr, &mut seen, &mut references);
     references
 }
 
@@ -53,26 +58,28 @@ pub(crate) fn equality_paths(expr: &Expr) -> Option<(&Path, &Path)> {
     Some((left, right))
 }
 
-fn collect_references(expr: &Expr, references: &mut HashSet<String>) {
+fn collect_references(expr: &Expr, seen: &mut HashSet<String>, references: &mut Vec<String>) {
     match expr {
         Expr::Literal(_) => {}
         Expr::Array(items) => {
             for item in items {
-                collect_references(item, references);
+                collect_references(item, seen, references);
             }
         }
         Expr::Path(path) => {
-            references.insert(path.root.clone());
+            if seen.insert(path.root.clone()) {
+                references.push(path.root.clone());
+            }
         }
         Expr::Call { args, .. } => {
             for arg in args {
-                collect_references(arg, references);
+                collect_references(arg, seen, references);
             }
         }
-        Expr::Unary { expr, .. } => collect_references(expr, references),
+        Expr::Unary { expr, .. } => collect_references(expr, seen, references),
         Expr::Binary { left, right, .. } => {
-            collect_references(left, references);
-            collect_references(right, references);
+            collect_references(left, seen, references);
+            collect_references(right, seen, references);
         }
     }
 }
@@ -82,9 +89,13 @@ mod tests {
     use serde_json::json;
 
     use super::eval::{Scope, evaluate};
-    use super::parser::parse;
-    use super::{Expr, split_conjunction};
-    use crate::ErrorCode;
+    use super::parser;
+    use super::{Expr, references, split_conjunction};
+    use crate::{Error, ErrorCode, Limits};
+
+    fn parse(input: &str) -> Result<Expr, Error> {
+        parser::parse(input, &Limits::default())
+    }
 
     #[test]
     fn parses_field_comparison() {
@@ -104,6 +115,13 @@ mod tests {
         assert!(matches!(&predicates[0], Expr::Path(path) if path.root == "a"));
         assert!(matches!(&predicates[1], Expr::Binary { .. }));
         assert!(matches!(&predicates[2], Expr::Path(path) if path.root == "d"));
+    }
+
+    #[test]
+    fn collects_unique_references_in_first_source_order() {
+        let expr = parse("z.left == z.right || a.value == 1").expect("expression should parse");
+
+        assert_eq!(references(&expr), vec!["z", "a"]);
     }
 
     #[test]
@@ -214,6 +232,116 @@ mod tests {
         let invalid = parse("1 in ['1']").expect("expression should parse");
         let error = evaluate(&invalid, &Scope::new()).expect_err("types must remain strict");
         assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    }
+
+    #[test]
+    fn compares_composite_values_with_recursive_numeric_semantics() {
+        let mut scope = Scope::new();
+        scope.insert(
+            "left".to_owned(),
+            json!({
+                "array": [1, { "number": 9_007_199_254_740_993_u64 }],
+                "object": { "nested": [1] },
+                "ordered": [1, 2],
+                "typed": { "value": 1 }
+            }),
+        );
+        scope.insert(
+            "right".to_owned(),
+            json!({
+                "array": [1.0, { "number": 9_007_199_254_740_992.0 }],
+                "object": { "nested": [1.0] },
+                "ordered": [2, 1],
+                "typed": { "value": "1" }
+            }),
+        );
+
+        for (source, expected) in [
+            ("left.object == right.object", true),
+            ("left.array == right.array", false),
+            ("left.ordered == right.ordered", false),
+            ("left.array != right.array", true),
+        ] {
+            let expr = parse(source).expect("expression should parse");
+            assert_eq!(
+                evaluate(&expr, &scope).expect("composite equality should evaluate"),
+                json!(expected),
+                "expression: {source}"
+            );
+        }
+
+        let typed = parse("left.typed == right.typed").expect("expression should parse");
+        let error = evaluate(&typed, &scope).expect_err("nested types must remain strict");
+        assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    }
+
+    #[test]
+    fn composite_membership_uses_recursive_equality() {
+        let mut scope = Scope::new();
+        scope.insert("needle".to_owned(), json!({ "value": [1.0] }));
+        scope.insert("collection".to_owned(), json!({ "values": [[1], [2]] }));
+
+        for source in [
+            "needle.value in collection.values",
+            "list.contains(collection.values, needle.value)",
+        ] {
+            let expr = parse(source).expect("expression should parse");
+            assert_eq!(
+                evaluate(&expr, &scope).expect("membership should evaluate"),
+                json!(true),
+                "expression: {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn borrowed_fact_scope_preserves_envelope_data_and_root_paths() {
+        let fact = crate::Fact::new(
+            "order",
+            "order-1",
+            json!({
+                "id": "business-id",
+                "type": "business-type",
+                "amount": 100,
+                "nested": { "status": "paid" }
+            }),
+        );
+        let mut scope = Scope::new();
+        scope.insert_fact("order".to_owned(), &fact);
+
+        for (source, expected) in [
+            ("order.id", json!("order-1")),
+            ("order.type", json!("order")),
+            ("order.amount", json!(100)),
+            ("order.data.id", json!("business-id")),
+            ("order.data.type", json!("business-type")),
+            ("order.nested.status", json!("paid")),
+            ("order.missing", json!(null)),
+        ] {
+            let expr = parse(source).expect("expression should parse");
+            assert_eq!(
+                evaluate(&expr, &scope).expect("Fact path should evaluate"),
+                expected,
+                "expression: {source}"
+            );
+        }
+
+        let root = parse("order").expect("root expression should parse");
+        assert_eq!(
+            evaluate(&root, &scope).expect("Fact root should evaluate"),
+            json!({
+                "id": "order-1",
+                "type": "order",
+                "amount": 100,
+                "nested": { "status": "paid" },
+                "data": {
+                    "id": "business-id",
+                    "type": "business-type",
+                    "amount": 100,
+                    "nested": { "status": "paid" }
+                }
+            })
+        );
     }
 
     #[test]

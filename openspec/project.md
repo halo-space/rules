@@ -31,6 +31,12 @@ API while the Rule IR and runtime semantics are validated.
 - Matcher uses an execution-local fact type index, ordered Alpha/Join predicates,
   lazy Alpha reuse for mixed conditions, and a conservative execution-local Beta
   equality lookup. Broader indexes and Rete-like networks remain future work.
+- Matcher optimizations require deterministic Criterion baselines before their
+  supported key or network scope is expanded.
+- Compilation limits apply per expression; controlled Rule definitions do not
+  currently have aggregate document, rule-count, or total-AST budgets.
+- Each execution bounds Facts, candidate visits, partial bindings, and Hits
+  through caller-configurable `Limits`.
 - Flow orchestration is a separate runtime and must not be mixed into rule
   matching.
 

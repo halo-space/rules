@@ -85,6 +85,7 @@ highRiskAmount
 ```
 
 `true`、`false`、`null`、`in`、`not` 是保留关键字，不能作为 binding 或字段名。
+Pattern binding 在规则加载阶段按同一语法校验，不允许加载后无法被表达式引用的名称。
 
 ### 3.3 字段访问
 
@@ -158,6 +159,9 @@ payload['risk-level']
 - 字符串只能和字符串比较。
 - boolean 只支持 `==`、`!=`。
 - null 只支持 `==`、`!=`。
+- 数组和对象只支持 `==`、`!=`，并递归比较对应元素或同名字段。
+- 任意嵌套层级的数字都沿用顶层精确数值语义，因此 `1` 与 `1.0` 相等。
+- 组合值使用显式工作栈比较，不让 Fact 嵌套深度转化为进程调用栈深度。
 - 不同类型比较默认返回错误，不做隐式转换。
 
 ### 4.3 逻辑运算符
@@ -381,8 +385,8 @@ Decision Table 的单元格需要编译为表达式。
 | Pattern.where | boolean |
 | Flow edge condition | boolean |
 | Action.assign.value | any |
-| LocalParam.expression | any |
-| GlobalParam.expression | any |
+| LocalParam.expression（后续） | any |
+| GlobalParam.expression（后续） | any |
 | Template `{{...}}` | any |
 
 如果 `Pattern.where` 返回非 boolean，视为表达式错误。
@@ -401,11 +405,8 @@ order.amount >
 
 错误码：`ExpressionParse`
 
-需要返回：
-
-- expression。
-- position。
-- message。
+当前返回 `code`、`message`，在规则内编译时同时返回 `ruleId`。原始 expression 和精确
+position 属于后续结构化诊断能力，不是当前 `Error` 契约。
 
 ### 14.2 执行错误
 
@@ -417,12 +418,8 @@ order.amount / 0
 
 错误码：`ExpressionEvaluation`
 
-需要返回：
-
-- expression。
-- node。
-- bindings。
-- message。
+当前返回 `code`、`message`、`ruleId`，Action 执行错误还包含 `path`。expression、AST
+node 和 bindings 摘要后续通过结构化诊断或 fastrace 采集，不放入当前业务错误对象。
 
 ### 14.3 缺失字段
 
@@ -443,15 +440,23 @@ order.amount / 0
 - 不允许反射。
 - 当前没有循环、高阶遍历或动态函数，执行范围由有限 AST 决定。
 
-后续引入高阶集合函数或动态执行选项前，需要实现并验证：
+当前编译阶段已经实现：
 
 | 限制项 | 默认值 |
 |---|---:|
-| 最大 AST 节点数 | 512 |
-| 最大函数嵌套深度 | 16 |
-| 最大表达式长度 | 4096 |
-| 单表达式执行超时 | 10ms |
-| list 遍历最大元素数 | 10000 |
+| 最大表达式 UTF-8 字节数 | 16384 |
+| 最大 Token 数（不含 EOF） | 4096 |
+| 最大 Parser nesting / AST depth | 64 |
+| 最大 AST 节点数 | 4096 |
+
+这些默认值来自 `Limits::default()`，宿主可以通过
+`Engine::from_json_with_limits` 显式调整。限制逐表达式应用，包括 Pattern.where、
+assign.value、event payload 和 invoke args 中的模板表达式；超限返回
+`ResourceLimitExceeded`。
+
+后续引入高阶集合函数或动态执行选项前，还需要补充执行步数、集合遍历元素数或可中断
+deadline。当前表达式没有循环、高阶遍历和动态函数，不使用不可靠的单表达式 wall-clock
+超时作为第一层资源边界。
 
 ## 16. 可观测性
 

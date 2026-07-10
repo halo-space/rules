@@ -83,4 +83,5 @@ pub enum ErrorCode {
     DuplicateFactId,
     HitPolicyConflict,
     InvalidCacheCapacity,
+    ResourceLimitExceeded,
 }

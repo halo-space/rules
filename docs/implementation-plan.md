@@ -75,14 +75,26 @@ let output = rules::evaluate(rule_json, facts)?;
 ```rust
 pub struct Engine {
     plan: Arc<Plan>,
+    limits: Limits,
 }
 
 impl Engine {
     pub fn from_json(input: impl AsRef<str>) -> Result<Self, Error>;
 
+    pub fn from_json_with_limits(
+        input: impl AsRef<str>,
+        limits: Limits,
+    ) -> Result<Self, Error>;
+
     pub fn from_json_cached(
         input: impl AsRef<str>,
         cache: &Cache,
+    ) -> Result<Self, Error>;
+
+    pub fn from_json_cached_with_limits(
+        input: impl AsRef<str>,
+        cache: &Cache,
+        limits: Limits,
     ) -> Result<Self, Error>;
 
     pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
@@ -98,6 +110,7 @@ API 取向：
 - `from_json` 表达“从 JSON 规则定义构造引擎”，比 `load_json` 更符合 Rust 构造习惯。
 - `Engine::from_json(rule_json)?.execute(facts)?` 作为最常用路径。
 - 重复加载场景显式使用调用方持有的 `Cache` 和 `Engine::from_json_cached`，不使用全局缓存。
+- 默认入口使用有限的 `Limits::default()`；需要调整边界时使用显式 Limits 入口。
 - `Plan` 是 `Engine` 内部持有的可复用执行结构，不作为常规业务入口暴露。
 - `Raw`、`Typed`、`Compiled` 是编译管线内部结构，第一阶段最多 `pub(crate)`。
 - `Output` 是执行结果，业务代码可以读取命中规则、事件、修改后的 facts 和调用命令。
@@ -389,6 +402,7 @@ InvalidFact
 DuplicateFactId
 HitPolicyConflict
 InvalidCacheCapacity
+ResourceLimitExceeded
 ```
 
 ## 7. 编译流程
@@ -419,7 +433,7 @@ compile_expressions(typed)
 build_plan(compiled)
   -> Plan
 
-Engine { plan }
+Engine { plan, limits }
 ```
 
 每个阶段都应该单独可测试。
@@ -437,9 +451,9 @@ impl Engine {
 执行步骤：
 
 ```text
-1. 创建 Context，并构建 execution-local Memory 与 fact type index。
-2. 遍历规则并执行 matcher。
-3. 生成 hits。
+1. 检查 fact 数量，创建 Context，并构建 execution-local Memory 与 fact type index。
+2. 遍历规则并执行 matcher，累计 candidate visits 并限制每个 Pattern 后的 partial bindings。
+3. 生成 hits，并在 Policy 前限制所有规则的 aggregate hits。
 4. hit policy 排序和筛选。
 5. 应用 hitPolicy。
 6. 执行 actions。
@@ -486,9 +500,15 @@ fn match_rule(rule: &compiled::Rule, memory: &Memory) -> Result<Vec<Bindings>, E
 4. 首个谓词是 current/previous path 等式时，为安全的字符串或布尔键构建 lookup。
 5. lookup 不适用时回退有序候选扫描，并始终执行完整谓词序列。
 6. 输出 binding sets。
+7. binding 数量使用 checked growth，并在分配、追加前执行 `max_bindings` 检查。
+8. candidate 检查和 Join lookup 构建跨一次执行累计 `max_candidate_visits`。
 
 当前已实现 `cardinality = one / exists / not`。Alpha 结果和 lookup bucket 只在单条规则的
 本次匹配中复用，不进入 Memory、Plan 或 Cache。Plan 只保存静态 `Lookup` 描述。
+
+表达式 Scope 由表达式模块拥有。Matcher 和 Executor 只把 binding 对应的 Fact 引用注册到
+Scope；路径解析直接读取 Fact envelope/data，只 clone 最终求值结果。Executor 每个 Action
+重新创建 Scope，避免借用跨越 assign 修改，并保持后续 Action 可见前序修改。
 
 ## 11. Hit Policy 实现顺序
 
@@ -608,12 +628,14 @@ let engine = Engine::from_json_cached(rule_json, &cache)?;
 缓存 key：
 
 ```text
-ruleset_id + schema_version + BLAKE3(canonical_json)
+ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 ```
 
 缓存只保存成功编译后的 `Arc<Plan>`，使用 LRU 淘汰。`Cache` 的 clone 共享同一存储；
 `Engine` 构造完成后不持有 Cache。无效规则、Context、Memory 和 Output
-不进入缓存。当前只有一种存储实现，因此不引入没有实际替换需求的 Store trait。
+不进入缓存。表达式编译限制进入 key，避免严格构建请求复用宽松配置下的 Plan；
+`max_facts`、`max_candidate_visits`、`max_bindings` 和 `max_hits` 不改变 Plan。当前只有
+一种存储实现，因此不引入没有实际替换需求的 Store trait。
 
 ## 15. 测试计划
 
@@ -672,6 +694,14 @@ ruleset_id + schema_version + BLAKE3(canonical_json)
 - 高风险订单规则。
 - 多订单多 hit。
 - 执行结果包含 matched/events/updatedFacts。
+
+### 15.7 Matcher benchmark
+
+- Criterion benchmark 使用预编译 Engine，facts clone 位于计时区间外。
+- candidate 规模覆盖 `100 / 1,000 / 10,000`。
+- 覆盖 Alpha filter、Beta equality lookup、fallback、exists 和 not。
+- 不设置跨机器 wall-clock 断言，使用 baseline 比较趋势和 indexed/fallback 比率。
+- 具体命令和复杂度模型见 `docs/benchmarks.md`。
 
 ## 16. 实现里程碑
 
@@ -767,6 +797,22 @@ ruleset_id + schema_version + BLAKE3(canonical_json)
 - 执行时为同类型字符串或布尔键构建有序 bucket。
 - 路径、类型或 cardinality 不满足安全条件时回退有序扫描。
 - 完整谓词仍在 lookup 选出的候选上执行。
+
+### M9.3.1：Matcher 性能基线
+
+- Criterion 只测 `Engine::execute`，排除 Rule IR 编译和 fixture clone。
+- Alpha、indexed/fallback Beta Join、exists/not 覆盖三档 candidate 规模。
+- benchmark 使用公开 API，不向 Engine、Memory 或 Output 增加计数器。
+- 复杂度模型和 baseline 流程记录在 `docs/benchmarks.md`。
+
+### M9.3.2：编译与执行资源预算
+
+- `Limits::default()` 为现有入口提供有限默认值，并允许宿主显式覆盖。
+- 表达式 source bytes、tokens、parser nesting、AST depth 和 nodes 在编译阶段受限。
+- 编译限制逐表达式应用；当前受控规则定义不增加 Rule JSON、rule 数量或总 AST 预算。
+- fact 数量、Matcher candidate visits、partial bindings 和 Policy 前 aggregate hits 受限。
+- 编译限制进入 Plan Cache key，执行限制由 Engine 独立持有。
+- 超限统一返回 `ResourceLimitExceeded`。
 
 ### M9.4：增量网络（后续）
 

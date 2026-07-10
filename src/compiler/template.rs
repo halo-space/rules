@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
 use crate::expression;
+use crate::limits::Limits;
 use crate::model::compiled;
 
 use super::{schema_error, validate_references};
@@ -12,17 +13,18 @@ pub(super) fn compile(
     value: &Value,
     bindings: &HashSet<String>,
     rule_id: &str,
+    limits: &Limits,
 ) -> Result<compiled::Template, Error> {
     match value {
-        Value::String(value) => compile_string(value, bindings, rule_id),
+        Value::String(value) => compile_string(value, bindings, rule_id, limits),
         Value::Array(values) => values
             .iter()
-            .map(|value| compile(value, bindings, rule_id))
+            .map(|value| compile(value, bindings, rule_id, limits))
             .collect::<Result<Vec<_>, Error>>()
             .map(compiled::Template::Array),
         Value::Object(values) => values
             .iter()
-            .map(|(key, value)| Ok((key.clone(), compile(value, bindings, rule_id)?)))
+            .map(|(key, value)| Ok((key.clone(), compile(value, bindings, rule_id, limits)?)))
             .collect::<Result<Vec<_>, Error>>()
             .map(compiled::Template::Object),
         value => Ok(compiled::Template::Value(value.clone())),
@@ -33,11 +35,12 @@ fn compile_string(
     value: &str,
     bindings: &HashSet<String>,
     rule_id: &str,
+    limits: &Limits,
 ) -> Result<compiled::Template, Error> {
     let trimmed = value.trim();
     if let Some(expr) = exact_expression(trimmed) {
-        let expr =
-            expression::parse(expr).map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
+        let expr = expression::parse(expr, limits)
+            .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
         validate_references(
             &expr,
             bindings,
@@ -51,6 +54,12 @@ fn compile_string(
     let mut rest = value;
     while let Some(start) = rest.find("{{") {
         let (text, after_start) = rest.split_at(start);
+        if text.contains("}}") {
+            return Err(schema_error(
+                "unexpected template closing delimiter",
+                rule_id,
+            ));
+        }
         if !text.is_empty() {
             parts.push(compiled::TemplatePart::Text(text.to_owned()));
         }
@@ -59,7 +68,7 @@ fn compile_string(
         let Some(end) = find_closing_delimiter(after_start) else {
             return Err(schema_error("unterminated template expression", rule_id));
         };
-        let expr = expression::parse(after_start[..end].trim())
+        let expr = expression::parse(after_start[..end].trim(), limits)
             .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
         validate_references(
             &expr,

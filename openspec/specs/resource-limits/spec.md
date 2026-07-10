@@ -1,0 +1,160 @@
+# resource-limits Specification
+
+## Purpose
+
+Define configurable compilation and execution boundaries that fail explicitly
+without truncating successful rule output or changing Plan semantics.
+
+## Requirements
+### Requirement: engine construction has finite default limits
+
+The engine SHALL apply finite compilation and execution resource limits when
+constructed through `Engine::from_json` or `Engine::from_json_cached`.
+
+#### Scenario: existing construction API
+
+- GIVEN valid Rule JSON within the default resource limits
+- WHEN the caller uses `Engine::from_json(json)`
+- THEN construction succeeds without additional configuration
+- AND later execution uses the default execution limits
+
+### Requirement: callers can select explicit limits
+
+The engine SHALL expose one strongly typed `Limits` value for overriding
+compilation and execution boundaries without placing operational configuration
+in Rule JSON.
+
+#### Scenario: small execution budget
+
+- GIVEN a valid rule that can create more bindings than a caller permits
+- WHEN the caller constructs the Engine with explicit limits
+- THEN execution applies that caller-provided binding limit
+
+### Requirement: expression compilation is bounded
+
+The compiler SHALL reject an expression before accepting its AST when source
+bytes, tokens, parser nesting, AST nodes, or AST depth exceed the configured
+maximum.
+
+#### Scenario: deeply grouped expression
+
+- GIVEN an expression whose grouping exceeds the configured depth
+- WHEN Rule JSON is compiled
+- THEN construction fails with `ResourceLimitExceeded`
+- AND the process does not recurse beyond the configured parser boundary
+
+#### Scenario: long binary expression
+
+- GIVEN a left-associative expression whose AST exceeds the configured node or
+  depth maximum
+- WHEN Rule JSON is compiled
+- THEN construction fails with `ResourceLimitExceeded`
+
+#### Scenario: expression inside an action template
+
+- GIVEN an event or invoke template expression that exceeds a compilation limit
+- WHEN Rule JSON is compiled
+- THEN the same expression limits are enforced as for Pattern conditions
+
+### Requirement: partial binding materialization is bounded
+
+The matcher SHALL reject matching when the successful partial bindings after a
+Pattern would exceed `max_bindings`.
+
+#### Scenario: broad two-pattern rule
+
+- GIVEN two unconstrained Patterns whose candidates form a Cartesian product
+- WHEN the product exceeds `max_bindings`
+- THEN execution fails with `ResourceLimitExceeded`
+- AND no partial Output is returned
+
+#### Scenario: checked Cartesian growth
+
+- GIVEN binding and candidate counts whose multiplication cannot be represented
+  as `usize`
+- WHEN expansion capacity is calculated
+- THEN execution returns `ResourceLimitExceeded` instead of wrapping
+
+### Requirement: aggregate hit materialization is bounded
+
+The matcher SHALL reject execution when aggregate hits across rules would
+exceed `max_hits` before hit policy is applied.
+
+#### Scenario: first policy still exceeds matching budget
+
+- GIVEN hit policy `first` and rules producing more hits than permitted
+- WHEN execution matches the rules
+- THEN execution fails with `ResourceLimitExceeded`
+- AND hit policy does not hide the excess work
+
+### Requirement: cache reuse respects compilation limits
+
+Plan Cache identity SHALL include all compilation limits and SHALL exclude
+execution-only limits.
+
+#### Scenario: strict request follows permissive cached compilation
+
+- GIVEN one Rule JSON Plan cached under permissive compilation limits
+- WHEN the same JSON is requested with stricter compilation limits that it
+  exceeds
+- THEN the permissive cache entry is not reused
+- AND strict construction fails with `ResourceLimitExceeded`
+
+#### Scenario: execution limits differ
+
+- GIVEN the same Rule JSON and compilation limits
+- WHEN two Engines use different execution limits with one Plan Cache
+- THEN both Engines may reuse one cached Plan
+- AND each Engine applies its own execution limits
+
+### Requirement: resource failures are explicit and deterministic
+
+Every configured or allocation resource failure SHALL return
+`ErrorCode::ResourceLimitExceeded`, SHALL identify the active rule when known,
+and SHALL NOT be converted to a no-match or truncated successful result.
+
+#### Scenario: conditional match exceeds binding limit
+
+- GIVEN candidate conditions that produce one binding beyond the configured
+  maximum
+- WHEN the additional binding is encountered
+- THEN matching stops at that deterministic boundary
+- AND the error identifies the active rule
+
+### Requirement: execution fact count is bounded
+
+The Engine SHALL reject an execution before building Memory when the caller
+provides more Facts than `max_facts`.
+
+#### Scenario: oversized fact input
+
+- GIVEN an Engine with an explicit fact limit
+- AND an input containing one Fact beyond that limit
+- WHEN `Engine::execute` is called
+- THEN execution fails with `ResourceLimitExceeded`
+- AND no Memory index or partial Output is built
+
+### Requirement: aggregate matcher candidate visits are bounded
+
+The matcher SHALL bound candidate visits across all rules in one execution,
+including condition inspection and execution-local Join lookup construction.
+
+#### Scenario: fallback Join exceeds candidate visits
+
+- GIVEN a Join whose key type requires ordered fallback scanning
+- AND matching would inspect more candidates than `max_candidate_visits`
+- WHEN the Engine executes
+- THEN execution fails with `ResourceLimitExceeded`
+- AND the error identifies the active rule
+
+### Requirement: new execution limits do not change Plan Cache identity
+
+Fact and candidate-visit limits SHALL be held by each Engine and SHALL NOT
+participate in Plan Cache identity.
+
+#### Scenario: Engines use different candidate budgets
+
+- GIVEN the same Rule JSON and compilation limits
+- WHEN two Engines use different candidate-visit limits with one Plan Cache
+- THEN both Engines reuse one Plan
+- AND each execution applies its own candidate-visit limit

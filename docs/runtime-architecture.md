@@ -84,7 +84,7 @@ let output = Engine::from_json_cached(rule_json, &cache)?.execute(facts)?;
 
 ## 3. 关键结构
 
-命名约定：如果项目、crate 或模块已经叫 `rules`，公共运行时类型避免重复携带 `Rule` 前缀。业务侧主要使用 `Engine`、`Fact`、`Output`、`Error`，重复加载规则时可选用 `Cache`。`Raw`、`Typed`、`Compiled`、`Plan` 是内部阶段名，实体对象仍然可以叫 `Rule`、`Pattern`、`Action`。
+命名约定：如果项目、crate 或模块已经叫 `rules`，公共运行时类型避免重复携带 `Rule` 前缀。业务侧主要使用 `Engine`、`Fact`、`Output`、`Error`，重复加载规则时可选用 `Cache`，需要调整资源边界时使用 `Limits`。`Raw`、`Typed`、`Compiled`、`Plan` 是内部阶段名，实体对象仍然可以叫 `Rule`、`Pattern`、`Action`。
 
 ### 3.1 Engine
 
@@ -93,14 +93,26 @@ Engine 是对外执行入口。
 ```rust
 pub struct Engine {
     plan: Arc<Plan>,
+    limits: Limits,
 }
 
 impl Engine {
     pub fn from_json(input: impl AsRef<str>) -> Result<Self, Error>;
 
+    pub fn from_json_with_limits(
+        input: impl AsRef<str>,
+        limits: Limits,
+    ) -> Result<Self, Error>;
+
     pub fn from_json_cached(
         input: impl AsRef<str>,
         cache: &Cache,
+    ) -> Result<Self, Error>;
+
+    pub fn from_json_cached_with_limits(
+        input: impl AsRef<str>,
+        cache: &Cache,
+        limits: Limits,
     ) -> Result<Self, Error>;
 
     pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
@@ -112,7 +124,34 @@ Engine 的职责：
 - 从 JSON Rule IR 构建内部 `Plan`，或显式复用 Cache 中的 Plan。
 - 持有只读 Plan；表达式只调用内置纯函数，invoke 只产生命令。
 - 每次执行创建独立的 `Context` 和 `Memory`。
+- 编译表达式和执行 Matcher 时应用有限资源预算；默认入口使用 `Limits::default()`。
 - 返回业务可读的 `Output`。
+
+`Limits` 属于宿主运行配置，不属于 Canonical JSON Rule IR，也不写入 Plan：
+
+```rust
+pub struct Limits {
+    pub max_expression_bytes: usize,
+    pub max_expression_tokens: usize,
+    pub max_expression_depth: usize,
+    pub max_expression_nodes: usize,
+    pub max_facts: usize,
+    pub max_candidate_visits: usize,
+    pub max_bindings: usize,
+    pub max_hits: usize,
+}
+```
+
+表达式限制逐表达式执行，覆盖 Pattern、assign、event payload 和 invoke args。当前规则定义
+作为受控配置，不限制 Rule JSON 总字节、rule 数量或总 AST 节点数。
+
+`max_facts` 在构建 Memory 前限制一次输入的 Fact 数量；`max_candidate_visits` 跨本次执行的
+全部规则累计 matcher 检查 candidate 和构建 Join lookup 的次数。`max_bindings` 限制单条
+规则每个 Pattern 后的中间 binding 集合，`max_hits` 限制 Policy 之前所有规则的聚合 Hit。
+超限返回 `ResourceLimitExceeded`，不截断 Output。
+
+当前默认执行值为 `max_facts = 1_000_000`、`max_candidate_visits = 10_000_000`、
+`max_bindings = 100_000`、`max_hits = 100_000`；宿主可以按部署资源显式覆盖。
 
 ### 3.2 Raw
 
@@ -182,9 +221,11 @@ Compiled 是表达式已经编译后的规则集。
 - Pattern.where 已从字符串变成 Expression AST。
 - Pattern.where 的顶层 `&&` 已拆成保持源码顺序的 Alpha / Join predicates。
 - 可安全优化的首个 path equality 已提取为静态 Lookup 描述。
-- LocalParam / GlobalParam expression 已变成 Expression AST。
 - Action.value 已变成 Expression AST 或模板 AST。
 - 可以进行表达式依赖字段提取。
+
+当前非空 `localParams` 和 `globals` 在输入校验阶段直接拒绝，不进入 Compiled；对应表达式
+编译属于后续能力。
 
 ### 3.6 Plan
 
@@ -223,7 +264,25 @@ Context
 
 Context 不保存可长期复用的规则结构。
 
-### 3.8 Memory
+### 3.8 Expression Scope
+
+Scope 是一次表达式求值可见的 binding 集合。它可以持有 owned JSON Value，也可以借用
+Context / Memory 中的 Fact。Matcher 和 Executor 使用借用 Fact 的来源，路径解析直接读取
+Fact envelope 和 data：
+
+```text
+binding.id        -> Fact.id
+binding.type      -> Fact.type
+binding.data.x    -> Fact.data.x
+binding.x         -> Fact.data.x
+```
+
+中间路径只借用 JSON 值，表达式返回时才 clone 最终结果。只有表达式直接返回整个 binding
+根对象时，才构造包含扁平 data 字段以及 `id`、`type`、`data` 的兼容投影。每个 Action
+单独创建 Scope，因此后续 Action 仍能看到前序 assign 的修改。Fact 路径解析属于表达式
+边界，Matcher 不提供通用投影函数。
+
+### 3.9 Memory
 
 Memory 是一次执行中的 fact 容器，对应经典规则引擎中的 Working Memory 概念。
 
@@ -311,13 +370,14 @@ pattern.cardinality = one
 把所有表达式字符串编译为 AST：
 
 - Pattern.where。
-- LocalParam.expression。
-- GlobalParam.expression。
 - Action.assign.value。
 - event payload / invoke args 模板中的表达式。
 - Flow edge condition 后续也走同一编译器。
 - 拆分顶层 `&&`，并根据 binding 引用逐个分类 Alpha / Join predicate。
 - 从首个 direct path equality 提取可选 Lookup 描述。
+
+`LocalParam.expression` 和 `GlobalParam.expression` 只有在参数能力实现后才进入该阶段；当前
+非空配置在 Validate JSON 阶段返回 `InvalidSchema`。
 
 输出：Compiled。
 
@@ -337,9 +397,9 @@ pattern.cardinality = one
 第一阶段 stateless 执行流程：
 
 ```text
-1. 校验 facts。
+1. 检查 fact 数量并校验 facts。
 2. 创建 Context，并构建 Memory 与 fact type index。
-3. 遍历 Plan.rules，对每条 rule 执行多事实匹配。
+3. 遍历 Plan.rules，对每条 rule 执行有 candidate visit 预算的多事实匹配。
 4. 生成 Hits。
 5. 根据 hitPolicy 和 policy 排序选择 Hits。
 6. 执行 Actions。
@@ -395,6 +455,10 @@ matchRule(rule, memory):
 - Alpha 求值结果和 bucket 只在本条 rule 的本次匹配中存在，不写入 Memory、Plan 或 Cache。
 - `exists` / `not` 的 Alpha 判断保持候选顺序和短路行为。
 - 每组最终 binding 生成一个 Hit。
+- fact 数量在 Memory 建索引前检查 `max_facts`。
+- candidate 检查和 Join lookup 建 bucket 跨全部规则累计检查 `max_candidate_visits`。
+- binding 展开使用 checked arithmetic，并在分配和成功追加前检查 `max_bindings`。
+- 所有规则的 Hits 在 Policy 运行前检查 `max_hits`；`first` 等策略不能掩盖匹配阶段超限。
 - 后续再扩展数值/组合/range lookup，并评估可复用的 Alpha/Beta 网络。
 
 ## 7. Hit Policy
@@ -533,12 +597,16 @@ Plan 缓存由调用方显式创建和持有，不使用进程全局状态。`En
 缓存 key：
 
 ```text
-rulesetId + schemaVersion + BLAKE3(canonicalJson)
+rulesetId + schemaVersion + BLAKE3(canonicalJson) + compilationLimits
 ```
 
 Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表示。缓存使用有界 LRU，
 只保存成功编译后的 `Arc<Plan>`。Cache clone 共享存储，但 Engine 构建后不持有 Cache。
 并发 miss 可以在锁外重复编译，写入时统一返回先进入缓存的 Plan。
+
+四项表达式编译限制进入 cache key，防止宽松配置下的 Plan 绕过后续严格构建请求。
+`max_facts`、`max_candidate_visits`、`max_bindings` 和 `max_hits` 不改变 Plan，由每个
+Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 
 以下对象不缓存：
 
@@ -561,7 +629,7 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 
 第一阶段实现：
 
-- Engine::from_json / Engine::from_json_cached / Engine::execute。
+- Engine 默认和显式 Limits 构建入口，以及 Engine::execute。
 - JSON Rule IR 加载。
 - JSON Schema 校验。
 - Raw / Typed / Compiled / Plan 内部管线；Typed 已完成结构枚举化，Compiled
@@ -573,6 +641,7 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 - assign / event / invoke action executor。
 - Output。
 - Plan 缓存。
+- 逐表达式编译以及 facts、candidate visits、中间 bindings 和 aggregate hits 的有限预算。
 
 暂不实现：
 

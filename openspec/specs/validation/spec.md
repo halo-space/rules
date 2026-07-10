@@ -1,0 +1,165 @@
+# validation Specification
+
+## Purpose
+
+Define strict Canonical Rule IR, Fact, reference, template, and deterministic
+diagnostic validation requirements.
+
+## Requirements
+### Requirement: invalid conditions cannot become unconditional
+
+The compiler SHALL reject unknown rule fields and missing or empty `when`
+arrays.
+
+#### Scenario: misspelled when
+
+- GIVEN a rule containing `whne` instead of `when`
+- WHEN `Engine::from_json` is called
+- THEN compilation fails with `InvalidSchema`
+
+### Requirement: expression references are validated
+
+The compiler SHALL reject references that are not visible at the expression
+location.
+
+#### Scenario: reference to later pattern
+
+- GIVEN the first pattern references a binding introduced by the second pattern
+- WHEN `Engine::from_json` is called
+- THEN compilation fails with `UnknownPatternReference`
+
+### Requirement: quantified patterns have explicit semantics
+
+The matcher SHALL support `one`, `exists`, and `not` cardinality.
+
+#### Scenario: exists with multiple candidates
+
+- GIVEN multiple facts satisfy an `exists` pattern
+- WHEN the engine executes
+- THEN the preceding binding set produces one hit
+
+#### Scenario: not without a candidate
+
+- GIVEN no fact satisfies a `not` pattern
+- WHEN the engine executes
+- THEN the preceding binding set remains matched
+
+### Requirement: action templates compile eagerly
+
+The compiler SHALL parse and validate event payload and invoke args templates
+while building the Plan.
+
+#### Scenario: malformed event template
+
+- GIVEN an event payload with an unterminated expression
+- WHEN `Engine::from_json` is called
+- THEN compilation fails before execution
+
+### Requirement: facts use a strict envelope
+
+The runtime SHALL reject facts with empty identity fields or non-object data.
+
+#### Scenario: scalar fact data
+
+- GIVEN a fact whose data is a number
+- WHEN `Engine::execute` is called
+- THEN execution fails with `InvalidFact`
+
+### Requirement: numeric comparison preserves integer precision
+
+The expression runtime SHALL compare integer and floating-point JSON numbers
+without first converting the integer operand to `f64`.
+
+#### Scenario: integer above exact f64 range
+
+- GIVEN integer `9007199254740993`
+- AND floating-point number `9007199254740992.0`
+- WHEN the values are compared for equality
+- THEN they are not equal
+
+### Requirement: equality rejects different JSON types
+
+The expression runtime SHALL reject equality comparison between different JSON
+types rather than applying implicit conversion.
+
+#### Scenario: number compared with string
+
+- GIVEN number `1` and string `"1"`
+- WHEN the values are compared for equality
+- THEN execution fails with `ExpressionEvaluation`
+
+### Requirement: expression reference errors follow source order
+
+Compiler validation SHALL inspect unique expression binding roots in the order
+of their first occurrence in the expression AST and SHALL report the first
+invalid root deterministically.
+
+#### Scenario: two invalid pattern roots
+
+- GIVEN a Pattern expression `z.value == a.value`
+- AND neither `z` nor `a` is an allowed binding
+- WHEN the Rule is compiled repeatedly
+- THEN every compilation reports `z` as the unknown reference
+
+#### Scenario: repeated invalid root
+
+- GIVEN `z.left == z.right || a.value == 1`
+- WHEN references are inspected
+- THEN `z` appears once before `a`
+
+### Requirement: reference ordering does not change classification
+
+Alpha/Join classification SHALL depend on whether an expression references an
+exposed binding and SHALL NOT depend on reference container iteration order.
+
+#### Scenario: current and previous roots
+
+- GIVEN a predicate that first references the current binding and later a
+  previous binding
+- WHEN it is classified
+- THEN it is classified as Join regardless of reference order
+
+### Requirement: duplicate JSON object keys are rejected
+
+The Rule IR loader SHALL reject repeated keys in every JSON object before an
+earlier value can be overwritten.
+
+#### Scenario: duplicate rule-set id
+
+- GIVEN Rule JSON containing two top-level `id` members
+- WHEN `Engine::from_json` is called
+- THEN construction fails with `InvalidSchema`
+
+#### Scenario: duplicate nested Action field
+
+- GIVEN an Action object containing the same field twice
+- WHEN `Engine::from_json` is called
+- THEN construction fails with `InvalidSchema`
+
+### Requirement: Pattern bindings follow expression identifier syntax
+
+The compiler SHALL accept Pattern bindings only when they are valid expression
+identifiers and are not reserved keywords.
+
+#### Scenario: punctuation in a binding
+
+- GIVEN a Pattern with binding `order-item`
+- WHEN `Engine::from_json` is called
+- THEN construction fails with `InvalidSchema`
+
+#### Scenario: reserved binding
+
+- GIVEN a Pattern with binding `true`
+- WHEN `Engine::from_json` is called
+- THEN construction fails with `InvalidSchema`
+
+### Requirement: unmatched template closing delimiters are rejected
+
+The compiler SHALL reject an unmatched `}}` in any literal template segment.
+
+#### Scenario: stray delimiter before interpolation
+
+- GIVEN template text `invalid }} {{order.id}}`
+- WHEN the Rule is compiled
+- THEN construction fails with `InvalidSchema`
+- AND the error identifies the active rule

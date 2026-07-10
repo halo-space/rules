@@ -20,6 +20,8 @@ Current baseline:
 - Execution-local fact type index for matcher candidate lookup
 - Ordered Alpha/Join predicates with execution-local Alpha reuse
 - Conservative Beta equality lookup for homogeneous string and boolean keys
+- Criterion matcher baselines for Alpha, Beta lookup/fallback, and cardinality
+- Finite per-expression, fact, candidate-visit, binding, and hit limits
 
 Current public API:
 
@@ -65,6 +67,32 @@ let output = engine.execute(Fact::new("order", "order-1", json!({ "amount": 1000
 
 `Engine::from_json` remains uncached. The cache stores immutable Plans only;
 facts and execution output are isolated per `execute` call.
+
+Compilation and execution use finite defaults. Applications can override them
+without adding operational fields to Rule IR:
+
+```rust
+use rules::Limits;
+
+let limits = Limits {
+    max_facts: 100_000,
+    max_candidate_visits: 2_000_000,
+    max_bindings: 10_000,
+    max_hits: 20_000,
+    ..Limits::default()
+};
+
+let engine = Engine::from_json_with_limits(rule_json, limits)?;
+```
+
+Expression source, tokens, parser/AST depth, and AST nodes are checked during
+construction. Fact count, matcher candidate visits, partial bindings, and
+aggregate hits are checked during execution; an excess returns
+`ResourceLimitExceeded` and never a truncated `Output`.
+
+Compilation limits apply independently to each expression. The current engine
+does not impose aggregate Rule JSON, rule-count, or total-AST limits because
+rule definitions are treated as controlled configuration.
 
 `invoke` renders a directed command into `Output.invocations`; the host or a
 future Flow Runtime is responsible for external side effects:

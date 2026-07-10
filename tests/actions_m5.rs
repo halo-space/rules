@@ -132,6 +132,48 @@ fn event_action_appends_event_with_rendered_payload() {
 }
 
 #[test]
+fn event_can_render_the_whole_borrowed_fact_projection() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "projection_rules",
+      "rules": [
+        {
+          "id": "project_order",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": [
+            {
+              "type": "event",
+              "event": "Projected",
+              "payload": { "order": "{{order}}" }
+            }
+          ]
+        }
+      ]
+    }
+    "#;
+
+    let output = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new(
+            "order",
+            "order-1",
+            json!({ "id": "business-id", "amount": 100 }),
+        ))
+        .expect("rule should execute");
+
+    assert_eq!(
+        output.events[0].payload["order"],
+        json!({
+            "id": "order-1",
+            "type": "order",
+            "amount": 100,
+            "data": { "id": "business-id", "amount": 100 }
+        })
+    );
+}
+
+#[test]
 fn invoke_action_appends_rendered_command() {
     let input = r#"
     {

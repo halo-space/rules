@@ -19,6 +19,65 @@ fn misspelled_when_is_rejected_instead_of_becoming_unconditional() {
 }
 
 #[test]
+fn duplicate_json_object_keys_are_rejected_before_overwrite() {
+    let inputs = [
+        r#"
+        {
+          "schemaVersion": "1.0",
+          "id": "first",
+          "id": "second",
+          "rules": []
+        }
+        "#,
+        r#"
+        {
+          "schemaVersion": "1.0",
+          "id": "duplicate_action",
+          "rules": [{
+            "id": "rule",
+            "when": [{ "type": "order", "as": "order" }],
+            "then": [{
+              "type": "event",
+              "event": "First",
+              "event": "Second"
+            }]
+          }]
+        }
+        "#,
+    ];
+
+    for input in inputs {
+        let error = Engine::from_json(input).expect_err("duplicate key must fail");
+        assert_eq!(error.code(), &ErrorCode::InvalidSchema);
+        assert!(error.message().contains("duplicate JSON object key"));
+    }
+}
+
+#[test]
+fn pattern_bindings_must_be_expression_identifiers() {
+    for binding in ["order-item", "true", "9order", "order item"] {
+        let input = format!(
+            r#"
+            {{
+              "schemaVersion": "1.0",
+              "id": "invalid_binding",
+              "rules": [{{
+                "id": "rule",
+                "when": [{{ "type": "order", "as": "{binding}" }}],
+                "then": []
+              }}]
+            }}
+            "#
+        );
+
+        let error = Engine::from_json(input).expect_err("invalid binding must fail");
+        assert_eq!(error.code(), &ErrorCode::InvalidSchema);
+        assert_eq!(error.rule_id(), Some("rule"));
+        assert!(error.message().contains("invalid pattern binding"));
+    }
+}
+
+#[test]
 fn empty_when_is_rejected() {
     let input = r#"
     {
@@ -108,6 +167,35 @@ fn unknown_expression_reference_is_rejected() {
 
     assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
     assert_eq!(error.rule_id(), Some("typo"));
+}
+
+#[test]
+fn multiple_unknown_references_report_the_first_source_occurrence() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "reference_rules",
+      "rules": [
+        {
+          "id": "ordered_error",
+          "when": [
+            {
+              "type": "value",
+              "as": "value",
+              "where": "z.amount == a.amount"
+            }
+          ],
+          "then": []
+        }
+      ]
+    }
+    "#;
+
+    for _ in 0..16 {
+        let error = Engine::from_json(input).expect_err("unknown references must fail");
+        assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
+        assert!(error.message().contains("`z`"));
+    }
 }
 
 #[test]
@@ -237,6 +325,37 @@ fn malformed_template_is_rejected_during_compilation() {
 
     assert_eq!(error.code(), &ErrorCode::InvalidSchema);
     assert_eq!(error.rule_id(), Some("bad_template"));
+}
+
+#[test]
+fn stray_template_closing_delimiter_before_expression_is_rejected() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_rules",
+      "rules": [
+        {
+          "id": "bad_template_closing",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": [{
+            "type": "event",
+            "event": "Invalid",
+            "payload": { "message": "invalid }} {{order.id}}" }
+          }]
+        }
+      ]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("stray closing delimiter must fail");
+
+    assert_eq!(error.code(), &ErrorCode::InvalidSchema);
+    assert_eq!(error.rule_id(), Some("bad_template_closing"));
+    assert!(
+        error
+            .message()
+            .contains("unexpected template closing delimiter")
+    );
 }
 
 #[test]

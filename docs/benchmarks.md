@@ -1,0 +1,101 @@
+# Matcher 性能基线
+
+## 1. 目标
+
+Matcher benchmark 用于观察 fact 数量增长时的执行成本，并比较 M9.3 Beta equality
+lookup 与有序 fallback。它不作为功能测试，也不在生产运行时加入计数器。
+
+## 2. 运行方式
+
+编译 benchmark：
+
+```bash
+CRITERION_HOME=target/criterion RUSTUP_TOOLCHAIN=stable \
+  cargo bench --bench matcher --no-run
+```
+
+快速执行每个 case 一次，验证 fixture 和规则可以运行：
+
+```bash
+CRITERION_HOME=target/criterion RUSTUP_TOOLCHAIN=stable \
+  cargo test --bench matcher
+```
+
+运行全部 matcher benchmark：
+
+```bash
+CRITERION_HOME=target/criterion RUSTUP_TOOLCHAIN=stable \
+  cargo bench --bench matcher
+```
+
+只运行一组：
+
+```bash
+CRITERION_HOME=target/criterion RUSTUP_TOOLCHAIN=stable \
+  cargo bench --bench matcher -- matcher/beta_join
+```
+
+Criterion 默认把结果写到 Cargo target 下的 `criterion` 目录；在相同环境重复运行时会展示
+与已有 baseline 的变化。CI 可以把该目录作为性能任务 artifact 保存，不提交到 Git。
+
+这里显式设置 `CRITERION_HOME`，避免 Criterion 为定位 target 目录再次启动 `cargo metadata`。
+在 Cargo 1.97 下，嵌套 Cargo 可能等待外层 benchmark 持有的 package-cache lock。
+
+## 3. 计时边界
+
+每个 Engine 在 benchmark iteration 外完成 JSON 编译。Facts 也预先生成，并通过
+`iter_batched` 在 setup 阶段 clone。计时区间只包含：
+
+```text
+Engine::execute(owned facts) -> Output
+```
+
+因此结果包含 Memory/type index 构建、matcher、hit policy、空 action traversal 和 Output
+构建，不包含 Rule IR 编译和测试数据 clone。
+
+## 4. 数据集
+
+每组使用 `100 / 1,000 / 10,000` 个候选 facts，并报告 candidate throughput。
+
+| Group | 场景 | 预期工作量 |
+|---|---|---|
+| `matcher/alpha_filter` | 单 order Alpha 条件，半数命中 | `N` 次 Alpha 判断 |
+| `matcher/beta_join/indexed_string` | 32 users，字符串 ID 等值 lookup | `N` 次建 key，约 `N` 次 Join |
+| `matcher/beta_join/fallback_number` | 32 users，数值业务键回退扫描 | 约 `32 * N` 次 equality |
+| `matcher/quantified_alpha/exists_match_last` | 最后一个 signal 命中 | `N` 次 Alpha 判断 |
+| `matcher/quantified_alpha/not_no_match` | 没有 signal 命中 | `N` 次 Alpha 判断 |
+
+Indexed 与 fallback Join 使用相同 user/order 关系、相同 active 分布和相同命中数量，区别
+只有 join key 类型。当前 lookup 支持同类型字符串/布尔键，数值键按设计走 fallback。
+
+## 5. 结果使用
+
+- 不设置跨机器 wall-clock 断言，避免 CI 硬件差异造成不稳定失败。
+- 对比结果时固定 Rust toolchain、构建模式和机器负载。
+- 重点观察规模增长趋势和 indexed/fallback 比率，而不是单次绝对耗时。
+- Criterion 输出保存在 `target/criterion`，不提交生成结果。
+- 扩展数值、组合或 range lookup 前，先保存当前 baseline。
+
+## 6. 初始快照
+
+2026-07-10 使用 Rust/Cargo 1.97.0、aarch64 macOS、Criterion 0.8.2、bench profile
+得到以下中位估计。该表只作为趋势起点，不是跨机器性能门禁。
+
+| Scenario | 100 | 1,000 | 10,000 |
+|---|---:|---:|---:|
+| Alpha filter | 118.90 us | 1.1910 ms | 10.570 ms |
+| Beta indexed string | 361.46 us | 3.5258 ms | 36.201 ms |
+| Beta fallback number | 5.7873 ms | 64.907 ms | 585.88 ms |
+| Alpha exists, match last | 106.11 us | 1.2012 ms | 11.943 ms |
+| Alpha not, no match | 107.70 us | 1.0699 ms | 11.378 ms |
+
+Beta indexed/fallback 的中位耗时比：
+
+| Candidates | Indexed speedup |
+|---:|---:|
+| 100 | 16.0x |
+| 1,000 | 18.4x |
+| 10,000 | 16.2x |
+
+结果符合复杂度预期：Alpha 和 quantified full scan 接近线性；固定 32 users 时，数值键
+fallback 需要扫描约 `32 * N` 个 Join 组合，而字符串 lookup 只选择对应 bucket。

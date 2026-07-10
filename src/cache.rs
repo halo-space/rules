@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::{Map, Value};
 
 use crate::error::{Error, ErrorCode};
+use crate::limits::CompilationLimits;
 use crate::model::Plan;
 
 #[derive(Debug, Clone)]
@@ -47,7 +48,7 @@ impl Cache {
         self.len() == 0
     }
 
-    pub(crate) fn build_key(value: &Value) -> Key {
+    pub(crate) fn build_key(value: &Value, limits: CompilationLimits) -> Key {
         let rule_set_id = value
             .get("id")
             .and_then(Value::as_str)
@@ -65,6 +66,7 @@ impl Cache {
             rule_set_id,
             schema_version,
             content_hash: blake3::hash(encoded.as_bytes()).into(),
+            limits,
         }
     }
 
@@ -134,6 +136,7 @@ pub(crate) struct Key {
     rule_set_id: String,
     schema_version: String,
     content_hash: [u8; 32],
+    limits: CompilationLimits,
 }
 
 fn canonicalize(value: &Value) -> Value {
@@ -160,14 +163,18 @@ mod tests {
     use serde_json::json;
 
     use super::Cache;
-    use crate::compiler;
+    use crate::{Limits, compiler};
 
     #[test]
     fn canonical_key_ignores_object_order() {
         let left = json!({ "schemaVersion": "1.0", "id": "rules", "rules": [] });
         let right = json!({ "rules": [], "id": "rules", "schemaVersion": "1.0" });
 
-        assert_eq!(Cache::build_key(&left), Cache::build_key(&right));
+        let limits = Limits::default().compilation();
+        assert_eq!(
+            Cache::build_key(&left, limits),
+            Cache::build_key(&right, limits)
+        );
     }
 
     #[test]
@@ -211,8 +218,9 @@ mod tests {
                 "then": []
             }]
         });
-        let key = Cache::build_key(&value);
-        let plan = compiler::from_value(value).expect("rule should compile");
+        let limits = Limits::default();
+        let key = Cache::build_key(&value, limits.compilation());
+        let plan = compiler::from_value(value, &limits).expect("rule should compile");
         (key, Arc::new(plan))
     }
 }

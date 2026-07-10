@@ -168,9 +168,6 @@ Rule IR 是系统最核心的数据结构。JSON、DSL、Decision Table 都必�
   "description": "新用户大额订单标记为高风险",
   "enabled": true,
   "salience": 100,
-  "agendaGroup": "risk",
-  "activationGroup": null,
-  "noLoop": true,
   "when": [
     {
       "as": "user",
@@ -214,9 +211,9 @@ Rule IR 是系统最核心的数据结构。JSON、DSL、Decision Table 都必�
 | `description` | 规则描述 |
 | `enabled` | 是否启用 |
 | `salience` | 优先级，数值越大越先执行 |
-| `agendaGroup` | Agenda 分组 |
-| `activationGroup` | 同组命中后互斥执行 |
-| `noLoop` | 防止规则动作更新 fact 后重复激活自身 |
+| `agendaGroup` | 后续 Agenda 分组能力；当前必须省略或为 null |
+| `activationGroup` | 后续互斥执行能力；当前必须省略或为 null |
+| `noLoop` | 后续循环抑制能力；当前必须省略或为 false |
 | `when` | fact pattern 列表 |
 | `then` | action 列表 |
 | `metadata` | 扩展元数据 |
@@ -438,7 +435,6 @@ Hit 包含：
 {
   "ruleId": "high_risk_order",
   "salience": 100,
-  "agendaGroup": "risk",
   "bindings": {
     "user": "User:user_001",
     "order": "Order:order_001"
@@ -629,6 +625,7 @@ Output 示例：
 - assign / event / invoke 三类 action。
 - Output。
 - 调用方持有的有界 Plan 缓存。
+- 逐表达式编译限制，以及 facts、candidate visits、bindings、hits 的执行预算。
 - Flow Engine 预留 `ruleset/execute` 节点规范，不在第一阶段实现流程运行时。
 - Decision Table 规范草案。
 
@@ -669,6 +666,7 @@ Output 示例：
 
 - 已完成：编译期有序 Alpha / Join predicates 与 execution-local Alpha 结果复用。
 - 已完成：安全字符串/布尔路径等值 Beta lookup 和有序扫描回退。
+- 已完成：Alpha、Beta lookup/fallback、exists/not 的 Criterion 性能基线。
 - 下一步：数值、组合和 range lookup。
 - 增量匹配。
 - Rete/Alpha-Beta 网络优化。

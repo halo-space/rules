@@ -3,78 +3,106 @@ use serde_json::Value;
 use super::ast::{BinaryOp, Builtin, Expr, Path, UnaryOp};
 use super::lexer::{Token, TokenKind, lex};
 use crate::error::{Error, ErrorCode};
+use crate::limits::Limits;
 
-pub(crate) fn parse(input: &str) -> Result<Expr, Error> {
-    let tokens = lex(input)?;
-    let mut parser = Parser::new(tokens);
+pub(crate) fn parse(input: &str, limits: &Limits) -> Result<Expr, Error> {
+    if input.len() > limits.max_expression_bytes {
+        return Err(limit_error(
+            "expression bytes",
+            limits.max_expression_bytes,
+            input.len(),
+        ));
+    }
+
+    let tokens = lex(input, limits.max_expression_tokens)?;
+    let mut parser = Parser::new(tokens, limits);
     parser.parse()
+}
+
+struct Parsed {
+    expr: Expr,
+    depth: usize,
 }
 
 struct Parser {
     tokens: Vec<Token>,
     current: usize,
+    nesting: usize,
+    nodes: usize,
+    max_depth: usize,
+    max_nodes: usize,
 }
 
 impl Parser {
-    fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, current: 0 }
+    fn new(tokens: Vec<Token>, limits: &Limits) -> Self {
+        Self {
+            tokens,
+            current: 0,
+            nesting: 0,
+            nodes: 0,
+            max_depth: limits.max_expression_depth,
+            max_nodes: limits.max_expression_nodes,
+        }
     }
 
     fn parse(&mut self) -> Result<Expr, Error> {
-        let expr = self.parse_or()?;
+        let parsed = self.parse_or()?;
         self.expect_eof()?;
-        Ok(expr)
+        Ok(parsed.expr)
     }
 
-    fn parse_or(&mut self) -> Result<Expr, Error> {
-        let mut expr = self.parse_and()?;
+    fn parse_or(&mut self) -> Result<Parsed, Error> {
+        let mut parsed = self.parse_and()?;
 
         while self.matches(&TokenKind::OrOr) {
             let right = self.parse_and()?;
-            expr = binary(expr, BinaryOp::Or, right);
+            parsed = self.binary(parsed, BinaryOp::Or, right)?;
         }
 
-        Ok(expr)
+        Ok(parsed)
     }
 
-    fn parse_and(&mut self) -> Result<Expr, Error> {
-        let mut expr = self.parse_equality()?;
+    fn parse_and(&mut self) -> Result<Parsed, Error> {
+        let mut parsed = self.parse_equality()?;
 
         while self.matches(&TokenKind::AndAnd) {
             let right = self.parse_equality()?;
-            expr = binary(expr, BinaryOp::And, right);
+            parsed = self.binary(parsed, BinaryOp::And, right)?;
         }
 
-        Ok(expr)
+        Ok(parsed)
     }
 
-    fn parse_equality(&mut self) -> Result<Expr, Error> {
-        let mut expr = self.parse_comparison()?;
+    fn parse_equality(&mut self) -> Result<Parsed, Error> {
+        let mut parsed = self.parse_comparison()?;
 
         loop {
-            if self.matches(&TokenKind::EqEq) {
-                let right = self.parse_comparison()?;
-                expr = binary(expr, BinaryOp::Eq, right);
+            let op = if self.matches(&TokenKind::EqEq) {
+                Some(BinaryOp::Eq)
             } else if self.matches(&TokenKind::NotEq) {
-                let right = self.parse_comparison()?;
-                expr = binary(expr, BinaryOp::Ne, right);
+                Some(BinaryOp::Ne)
             } else if self.matches(&TokenKind::In) {
-                let right = self.parse_comparison()?;
-                expr = binary(expr, BinaryOp::In, right);
+                Some(BinaryOp::In)
             } else if self.matches(&TokenKind::Not) {
                 self.consume(&TokenKind::In, "expected `in` after `not`")?;
+                Some(BinaryOp::NotIn)
+            } else {
+                None
+            };
+
+            if let Some(op) = op {
                 let right = self.parse_comparison()?;
-                expr = binary(expr, BinaryOp::NotIn, right);
+                parsed = self.binary(parsed, op, right)?;
             } else {
                 break;
             }
         }
 
-        Ok(expr)
+        Ok(parsed)
     }
 
-    fn parse_comparison(&mut self) -> Result<Expr, Error> {
-        let mut expr = self.parse_additive()?;
+    fn parse_comparison(&mut self) -> Result<Parsed, Error> {
+        let mut parsed = self.parse_additive()?;
 
         loop {
             let op = if self.matches(&TokenKind::Gt) {
@@ -91,17 +119,17 @@ impl Parser {
 
             if let Some(op) = op {
                 let right = self.parse_additive()?;
-                expr = binary(expr, op, right);
+                parsed = self.binary(parsed, op, right)?;
             } else {
                 break;
             }
         }
 
-        Ok(expr)
+        Ok(parsed)
     }
 
-    fn parse_additive(&mut self) -> Result<Expr, Error> {
-        let mut expr = self.parse_multiplicative()?;
+    fn parse_additive(&mut self) -> Result<Parsed, Error> {
+        let mut parsed = self.parse_multiplicative()?;
 
         loop {
             let op = if self.matches(&TokenKind::Plus) {
@@ -114,17 +142,17 @@ impl Parser {
 
             if let Some(op) = op {
                 let right = self.parse_multiplicative()?;
-                expr = binary(expr, op, right);
+                parsed = self.binary(parsed, op, right)?;
             } else {
                 break;
             }
         }
 
-        Ok(expr)
+        Ok(parsed)
     }
 
-    fn parse_multiplicative(&mut self) -> Result<Expr, Error> {
-        let mut expr = self.parse_unary()?;
+    fn parse_multiplicative(&mut self) -> Result<Parsed, Error> {
+        let mut parsed = self.parse_unary()?;
 
         loop {
             let op = if self.matches(&TokenKind::Star) {
@@ -139,52 +167,49 @@ impl Parser {
 
             if let Some(op) = op {
                 let right = self.parse_unary()?;
-                expr = binary(expr, op, right);
+                parsed = self.binary(parsed, op, right)?;
             } else {
                 break;
             }
         }
 
-        Ok(expr)
+        Ok(parsed)
     }
 
-    fn parse_unary(&mut self) -> Result<Expr, Error> {
+    fn parse_unary(&mut self) -> Result<Parsed, Error> {
         if self.matches(&TokenKind::Bang) {
-            let expr = self.parse_unary()?;
-            return Ok(Expr::Unary {
-                op: UnaryOp::Not,
-                expr: Box::new(expr),
-            });
+            let parsed = self.nested(Parser::parse_unary)?;
+            return self.unary(UnaryOp::Not, parsed);
         }
         if self.matches(&TokenKind::Minus) {
-            let expr = self.parse_unary()?;
-            return Ok(Expr::Unary {
-                op: UnaryOp::Neg,
-                expr: Box::new(expr),
-            });
+            let parsed = self.nested(Parser::parse_unary)?;
+            return self.unary(UnaryOp::Neg, parsed);
         }
 
         self.parse_primary()
     }
 
-    fn parse_primary(&mut self) -> Result<Expr, Error> {
+    fn parse_primary(&mut self) -> Result<Parsed, Error> {
         match self.advance().kind {
-            TokenKind::String(value) => Ok(Expr::Literal(Value::String(value))),
-            TokenKind::Number(value) => Ok(Expr::Literal(Value::Number(value))),
-            TokenKind::Bool(value) => Ok(Expr::Literal(Value::Bool(value))),
-            TokenKind::Null => Ok(Expr::Literal(Value::Null)),
+            TokenKind::String(value) => self.leaf(Expr::Literal(Value::String(value))),
+            TokenKind::Number(value) => self.leaf(Expr::Literal(Value::Number(value))),
+            TokenKind::Bool(value) => self.leaf(Expr::Literal(Value::Bool(value))),
+            TokenKind::Null => self.leaf(Expr::Literal(Value::Null)),
             TokenKind::Identifier(root) => self.parse_path_or_call(root),
-            TokenKind::LeftBracket => self.parse_array(),
+            TokenKind::LeftBracket => {
+                let items = self.nested(|parser| parser.parse_items(&TokenKind::RightBracket))?;
+                self.collection(items, Expr::Array)
+            }
             TokenKind::LeftParen => {
-                let expr = self.parse_or()?;
+                let parsed = self.nested(Parser::parse_or)?;
                 self.consume(&TokenKind::RightParen, "expected `)` after expression")?;
-                Ok(expr)
+                Ok(parsed)
             }
             other => Err(parse_error(format!("expected expression, found {other:?}"))),
         }
     }
 
-    fn parse_path_or_call(&mut self, root: String) -> Result<Expr, Error> {
+    fn parse_path_or_call(&mut self, root: String) -> Result<Parsed, Error> {
         let mut fields = Vec::new();
 
         while self.matches(&TokenKind::Dot) {
@@ -205,7 +230,7 @@ impl Parser {
                 .join(".");
             let function = Builtin::parse(&name)
                 .ok_or_else(|| parse_error(format!("unknown function `{name}`")))?;
-            let args = self.parse_items(&TokenKind::RightParen)?;
+            let args = self.nested(|parser| parser.parse_items(&TokenKind::RightParen))?;
             if args.len() != function.arity() {
                 return Err(parse_error(format!(
                     "function `{name}` expects {} arguments, got {}",
@@ -213,17 +238,13 @@ impl Parser {
                     args.len()
                 )));
             }
-            return Ok(Expr::Call { function, args });
+            return self.collection(args, |args| Expr::Call { function, args });
         }
 
-        Ok(Expr::Path(Path { root, fields }))
+        self.leaf(Expr::Path(Path { root, fields }))
     }
 
-    fn parse_array(&mut self) -> Result<Expr, Error> {
-        Ok(Expr::Array(self.parse_items(&TokenKind::RightBracket)?))
-    }
-
-    fn parse_items(&mut self, closing: &TokenKind) -> Result<Vec<Expr>, Error> {
+    fn parse_items(&mut self, closing: &TokenKind) -> Result<Vec<Parsed>, Error> {
         let mut items = Vec::new();
         if self.matches(closing) {
             return Ok(items);
@@ -236,6 +257,82 @@ impl Parser {
             }
             self.consume(&TokenKind::Comma, "expected `,` between items")?;
         }
+    }
+
+    fn leaf(&mut self, expr: Expr) -> Result<Parsed, Error> {
+        self.node(expr, 1)
+    }
+
+    fn unary(&mut self, op: UnaryOp, parsed: Parsed) -> Result<Parsed, Error> {
+        let depth = next_depth(parsed.depth)?;
+        self.node(
+            Expr::Unary {
+                op,
+                expr: Box::new(parsed.expr),
+            },
+            depth,
+        )
+    }
+
+    fn binary(&mut self, left: Parsed, op: BinaryOp, right: Parsed) -> Result<Parsed, Error> {
+        let depth = next_depth(left.depth.max(right.depth))?;
+        self.node(
+            Expr::Binary {
+                left: Box::new(left.expr),
+                op,
+                right: Box::new(right.expr),
+            },
+            depth,
+        )
+    }
+
+    fn collection(
+        &mut self,
+        items: Vec<Parsed>,
+        build: impl FnOnce(Vec<Expr>) -> Expr,
+    ) -> Result<Parsed, Error> {
+        let child_depth = items.iter().map(|item| item.depth).max().unwrap_or(0);
+        let depth = next_depth(child_depth)?;
+        let items = items.into_iter().map(|item| item.expr).collect();
+        self.node(build(items), depth)
+    }
+
+    fn node(&mut self, expr: Expr, depth: usize) -> Result<Parsed, Error> {
+        let attempted = self
+            .nodes
+            .checked_add(1)
+            .ok_or_else(|| limit_error("expression AST nodes", self.max_nodes, usize::MAX))?;
+        if attempted > self.max_nodes {
+            return Err(limit_error(
+                "expression AST nodes",
+                self.max_nodes,
+                attempted,
+            ));
+        }
+        if depth > self.max_depth {
+            return Err(limit_error("expression AST depth", self.max_depth, depth));
+        }
+        self.nodes = attempted;
+        Ok(Parsed { expr, depth })
+    }
+
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {
+        let attempted = self
+            .nesting
+            .checked_add(1)
+            .ok_or_else(|| limit_error("expression parser nesting", self.max_depth, usize::MAX))?;
+        if attempted > self.max_depth {
+            return Err(limit_error(
+                "expression parser nesting",
+                self.max_depth,
+                attempted,
+            ));
+        }
+
+        self.nesting = attempted;
+        let result = parse(self);
+        self.nesting -= 1;
+        result
     }
 
     fn matches(&mut self, expected: &TokenKind) -> bool {
@@ -280,14 +377,22 @@ impl Parser {
     }
 }
 
-fn binary(left: Expr, op: BinaryOp, right: Expr) -> Expr {
-    Expr::Binary {
-        left: Box::new(left),
-        op,
-        right: Box::new(right),
-    }
+fn next_depth(depth: usize) -> Result<usize, Error> {
+    depth.checked_add(1).ok_or_else(|| {
+        Error::new(
+            ErrorCode::ResourceLimitExceeded,
+            "expression AST depth cannot be represented",
+        )
+    })
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::ExpressionParse, message)
+}
+
+fn limit_error(resource: &str, maximum: usize, attempted: usize) -> Error {
+    Error::new(
+        ErrorCode::ResourceLimitExceeded,
+        format!("{resource} limit exceeded: maximum {maximum}, attempted {attempted}"),
+    )
 }

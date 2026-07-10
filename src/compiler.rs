@@ -1,4 +1,5 @@
 mod input;
+mod json;
 mod template;
 
 use std::collections::HashSet;
@@ -7,26 +8,34 @@ use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
 use crate::expression;
+use crate::limits::Limits;
 use crate::model::{Cardinality, Compiled, HitPolicy, Plan, Raw, Typed, compiled, raw, typed};
 
-pub(crate) fn from_json(input: &str) -> Result<Plan, Error> {
-    from_value(parse_json(input)?)
+pub(crate) fn from_json(input: &str, limits: &Limits) -> Result<Plan, Error> {
+    from_value(parse_json(input)?, limits)
 }
 
 pub(crate) fn parse_json(input: &str) -> Result<Value, Error> {
-    serde_json::from_str(input).map_err(|source| {
-        Error::new(
-            ErrorCode::InvalidJson,
-            format!("invalid JSON Rule IR: {source}"),
-        )
+    json::parse(input).map_err(|source| {
+        if source.classify() == serde_json::error::Category::Data {
+            Error::new(
+                ErrorCode::InvalidSchema,
+                format!("invalid JSON Rule IR schema: {source}"),
+            )
+        } else {
+            Error::new(
+                ErrorCode::InvalidJson,
+                format!("invalid JSON Rule IR: {source}"),
+            )
+        }
     })
 }
 
-pub(crate) fn from_value(value: Value) -> Result<Plan, Error> {
+pub(crate) fn from_value(value: Value, limits: &Limits) -> Result<Plan, Error> {
     let raw = deserialize(value)?;
     input::validate(&raw)?;
     let typed = normalize(raw)?;
-    let compiled = compile(typed)?;
+    let compiled = compile(typed, limits)?;
 
     Ok(build_plan(compiled))
 }
@@ -122,9 +131,12 @@ fn parse_hit_policy(hit_policy: Option<&str>) -> Result<HitPolicy, Error> {
 
 fn normalize_pattern(value: &Value, rule_id: &str) -> Result<typed::Pattern, Error> {
     let pattern: input::Pattern = input::deserialize(value, "pattern", rule_id)?;
-    if pattern.fact_type.trim().is_empty() || pattern.binding.trim().is_empty() {
+    if pattern.fact_type.trim().is_empty() {
+        return Err(schema_error("pattern has an empty type", rule_id));
+    }
+    if !expression::is_identifier(&pattern.binding) {
         return Err(schema_error(
-            "pattern has an empty type or binding",
+            format!("invalid pattern binding `{}`", pattern.binding),
             rule_id,
         ));
     }
@@ -167,13 +179,13 @@ fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error
     }
 }
 
-fn compile(typed: Typed) -> Result<Compiled, Error> {
+fn compile(typed: Typed, limits: &Limits) -> Result<Compiled, Error> {
     let rules = typed
         .rules
         .into_iter()
         .map(|rule| {
             let enabled = rule.enabled;
-            compile_rule(rule).map(|compiled| (enabled, compiled))
+            compile_rule(rule, limits).map(|compiled| (enabled, compiled))
         })
         .collect::<Result<Vec<_>, Error>>()?
         .into_iter()
@@ -188,9 +200,9 @@ fn compile(typed: Typed) -> Result<Compiled, Error> {
     })
 }
 
-fn compile_rule(rule: typed::Rule) -> Result<compiled::Rule, Error> {
-    let (when, bindings) = compile_patterns(&rule)?;
-    let actions = compile_actions(&rule, &bindings)?;
+fn compile_rule(rule: typed::Rule, limits: &Limits) -> Result<compiled::Rule, Error> {
+    let (when, bindings) = compile_patterns(&rule, limits)?;
+    let actions = compile_actions(&rule, &bindings, limits)?;
 
     Ok(compiled::Rule {
         when,
@@ -203,6 +215,7 @@ fn compile_rule(rule: typed::Rule) -> Result<compiled::Rule, Error> {
 
 fn compile_patterns(
     rule: &typed::Rule,
+    limits: &Limits,
 ) -> Result<(Vec<compiled::Pattern>, HashSet<String>), Error> {
     let mut seen_bindings = HashSet::new();
     let mut exposed_bindings = HashSet::new();
@@ -225,6 +238,7 @@ fn compile_patterns(
             &pattern.binding,
             &exposed_bindings,
             &rule.id,
+            limits,
         )?;
 
         if pattern.cardinality == Cardinality::One {
@@ -247,12 +261,14 @@ fn compile_pattern_condition(
     binding: &str,
     exposed_bindings: &HashSet<String>,
     rule_id: &str,
+    limits: &Limits,
 ) -> Result<Option<compiled::Condition>, Error> {
     let Some(source) = source else {
         return Ok(None);
     };
 
-    let expr = expression::parse(source).map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
+    let expr = expression::parse(source, limits)
+        .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
     let references = expression::references(&expr);
     let mut allowed = exposed_bindings.clone();
     allowed.insert(binding.to_owned());
@@ -266,7 +282,10 @@ fn compile_pattern_condition(
     let predicates = expression::split_conjunction(expr)
         .into_iter()
         .map(|expr| {
-            if expression::references(&expr).is_disjoint(exposed_bindings) {
+            if expression::references(&expr)
+                .iter()
+                .all(|reference| !exposed_bindings.contains(reference))
+            {
                 compiled::Predicate::Alpha(expr)
             } else {
                 compiled::Predicate::Join(expr)
@@ -311,10 +330,11 @@ fn compile_lookup(
 fn compile_actions(
     rule: &typed::Rule,
     bindings: &HashSet<String>,
+    limits: &Limits,
 ) -> Result<Vec<compiled::Action>, Error> {
     rule.actions
         .iter()
-        .map(|action| compile_action(rule, action, bindings))
+        .map(|action| compile_action(rule, action, bindings, limits))
         .collect()
 }
 
@@ -322,16 +342,17 @@ fn compile_action(
     rule: &typed::Rule,
     action: &typed::Action,
     bindings: &HashSet<String>,
+    limits: &Limits,
 ) -> Result<compiled::Action, Error> {
     match action {
         typed::Action::Assign { target, value } => {
-            compile_assign_action(rule, target, value, bindings)
+            compile_assign_action(rule, target, value, bindings, limits)
         }
         typed::Action::Event { name, payload } => {
-            compile_event_action(rule, name, payload.as_ref(), bindings)
+            compile_event_action(rule, name, payload.as_ref(), bindings, limits)
         }
         typed::Action::Invoke { name, args } => {
-            compile_invoke_action(rule, name, args.as_ref(), bindings)
+            compile_invoke_action(rule, name, args.as_ref(), bindings, limits)
         }
     }
 }
@@ -341,9 +362,11 @@ fn compile_assign_action(
     target: &str,
     source: &str,
     bindings: &HashSet<String>,
+    limits: &Limits,
 ) -> Result<compiled::Action, Error> {
     validate_assign_target(target, bindings, &rule.id)?;
-    let value = expression::parse(source).map_err(|error| error.with_rule_id(rule.id.clone()))?;
+    let value =
+        expression::parse(source, limits).map_err(|error| error.with_rule_id(rule.id.clone()))?;
     validate_references(
         &value,
         bindings,
@@ -362,9 +385,10 @@ fn compile_event_action(
     name: &str,
     payload: Option<&Value>,
     bindings: &HashSet<String>,
+    limits: &Limits,
 ) -> Result<compiled::Action, Error> {
     let payload = payload
-        .map(|payload| template::compile(payload, bindings, &rule.id))
+        .map(|payload| template::compile(payload, bindings, &rule.id, limits))
         .transpose()?;
 
     Ok(compiled::Action::Event {
@@ -378,9 +402,10 @@ fn compile_invoke_action(
     name: &str,
     args: Option<&Value>,
     bindings: &HashSet<String>,
+    limits: &Limits,
 ) -> Result<compiled::Action, Error> {
     let args = args
-        .map(|args| template::compile(args, bindings, &rule.id))
+        .map(|args| template::compile(args, bindings, &rule.id, limits))
         .transpose()?;
 
     Ok(compiled::Action::Invoke {
@@ -411,7 +436,7 @@ fn validate_references(
 }
 
 fn validate_reference_names(
-    references: &HashSet<String>,
+    references: &[String],
     allowed: &HashSet<String>,
     code: ErrorCode,
     rule_id: &str,
@@ -479,6 +504,7 @@ fn build_plan(compiled: Compiled) -> Plan {
 mod tests {
     use std::collections::HashSet;
 
+    use crate::Limits;
     use crate::model::compiled::{Lookup, Predicate};
 
     use super::compile_pattern_condition;
@@ -490,6 +516,7 @@ mod tests {
             "order",
             &HashSet::new(),
             "rule",
+            &Limits::default(),
         )
         .expect("condition should compile");
 
@@ -505,9 +532,14 @@ mod tests {
     fn classifies_current_binding_condition_as_alpha() {
         let exposed = HashSet::from(["user".to_owned()]);
 
-        let condition =
-            compile_pattern_condition(Some("order.amount >= 5000"), "order", &exposed, "rule")
-                .expect("condition should compile");
+        let condition = compile_pattern_condition(
+            Some("order.amount >= 5000"),
+            "order",
+            &exposed,
+            "rule",
+            &Limits::default(),
+        )
+        .expect("condition should compile");
 
         let condition = condition.expect("condition should exist");
         assert!(matches!(
@@ -521,8 +553,9 @@ mod tests {
     fn classifies_constant_condition_as_alpha() {
         let exposed = HashSet::from(["user".to_owned()]);
 
-        let condition = compile_pattern_condition(Some("true"), "order", &exposed, "rule")
-            .expect("condition should compile");
+        let condition =
+            compile_pattern_condition(Some("true"), "order", &exposed, "rule", &Limits::default())
+                .expect("condition should compile");
 
         let condition = condition.expect("condition should exist");
         assert!(matches!(
@@ -541,6 +574,7 @@ mod tests {
             "order",
             &exposed,
             "rule",
+            &Limits::default(),
         )
         .expect("condition should compile");
 
@@ -563,10 +597,15 @@ mod tests {
     fn normalizes_reversed_equality_lookup() {
         let exposed = HashSet::from(["user".to_owned()]);
 
-        let condition =
-            compile_pattern_condition(Some("user.id == order.userId"), "order", &exposed, "rule")
-                .expect("condition should compile")
-                .expect("condition should exist");
+        let condition = compile_pattern_condition(
+            Some("user.id == order.userId"),
+            "order",
+            &exposed,
+            "rule",
+            &Limits::default(),
+        )
+        .expect("condition should compile")
+        .expect("condition should exist");
 
         assert_eq!(
             condition.lookup,
@@ -587,6 +626,7 @@ mod tests {
             "order",
             &exposed,
             "rule",
+            &Limits::default(),
         )
         .expect("condition should compile")
         .expect("condition should exist");
@@ -606,6 +646,7 @@ mod tests {
             "order",
             &exposed,
             "rule",
+            &Limits::default(),
         )
         .expect("condition should compile")
         .expect("condition should exist");
