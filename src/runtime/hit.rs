@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-pub(crate) type Bindings = HashMap<String, usize>;
+use super::memory::FactHandle;
+
+pub(crate) type Bindings = HashMap<String, FactHandle>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Hit {

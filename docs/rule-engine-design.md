@@ -666,7 +666,14 @@ Output 示例：
 - 已完成：编译期有序 Alpha / Join predicates 与 execution-local Alpha 结果复用。
 - 已完成：安全字符串/布尔/数值单键与组合路径等值 Beta lookup 和有序扫描回退。
 - 已完成：Alpha、单键/组合 Beta lookup/fallback、exists/not 的 Criterion 性能基线。
-- 下一步：range lookup。
+- 已完成 M9.4.1：Memory 内部 FactHandle 和 scan oracle，为增量生命周期测试提供基线。
+- 已完成 M9.4.2：test-only insert Alpha network，并验证 canonical error/Hit order parity。
+- 已完成 M9.4.3：test-only 多 Pattern cardinality one、有序 Join propagation 和 prefix 去重，
+  并验证迟到 Fact、错误顺序和资源边界 parity。
+- 已完成 M9.4.4：test-only exists/not ordered frontier、首 witness 短路、空 not 输出和
+  prefix-local Join 量词，并验证 not 下游逻辑失效与 ScanOracle parity。
+- 下一步 M9.4.5：update/retract、frontier rewind 和反向依赖失效清理。
+- 后续：range lookup。
 - 增量匹配。
 - Rete/Alpha-Beta 网络优化。
 - 评估是否需要参考 Drools Phreak 的 lazy propagation、segment linking 等思想。

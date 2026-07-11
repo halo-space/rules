@@ -37,6 +37,10 @@ API while the Rule IR and runtime semantics are validated.
   keys. Broader indexes and Rete-like networks remain future work.
 - Matcher optimizations require deterministic Criterion baselines before their
   supported key or network scope is expanded.
+- A test-only ordered network currently validates multi-Pattern one/exists/not,
+  Join propagation, ordered witnesses, and negative invalidation against the
+  scan oracle; Engine execution remains on the scan matcher until lifecycle
+  parity, live-state limits, and propagation-time limits pass.
 - Compilation limits apply per expression; controlled Rule definitions do not
   currently have aggregate document, rule-count, or total-AST budgets.
 - Each execution bounds Facts, candidate visits, partial bindings, and Hits
@@ -62,5 +66,5 @@ API while the Rule IR and runtime semantics are validated.
 - Visual editor integration
 - Flow runtime
 - Stateful working memory
-- Rete / Alpha-Beta network
+- Production Rete / Alpha-Beta network
 - Action execution side effects

@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::error::{Error, ErrorCode};
 use crate::model::Raw;
 
-use super::schema_error;
+use super::validation;
 
 pub(super) fn validate(raw: &Raw) -> Result<(), Error> {
     if raw.schema_version != "1.0" {
@@ -78,7 +78,7 @@ pub(super) fn deserialize<T: for<'de> Deserialize<'de>>(
     rule_id: &str,
 ) -> Result<T, Error> {
     serde_json::from_value(value.clone())
-        .map_err(|source| schema_error(format!("invalid {name}: {source}"), rule_id))
+        .map_err(|source| validation::schema(format!("invalid {name}: {source}"), rule_id))
 }
 
 #[derive(Debug, Deserialize)]

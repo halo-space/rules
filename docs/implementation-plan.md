@@ -43,7 +43,7 @@ Output
 - Decision Table compiler。
 - 可视化编辑器。
 - Stateful Memory。
-- Rete/Alpha-Beta 网络。
+- 生产 Rete/Alpha-Beta 增量网络。
 - 自研详细 Trace。
 - 复杂 action error policy。
 
@@ -834,6 +834,15 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 
 ### M9.4：增量网络（后续）
 
+- 已完成 M9.4.1：内部 FactHandle、handle-based scan binding 和 scan oracle 测试基础设施。
+- 已完成 M9.4.2：test-only 单 Pattern Alpha network、insert propagation、canonical settle
+  和 scan differential；不接入 Engine。
+- 已完成 M9.4.3：test-only 多 Pattern cardinality one、有序 Join propagation、prefix 去重、
+  迟到 Fact 扩展和 ScanOracle differential；不接入 Engine。
+- 已完成 M9.4.4：test-only exists/not ordered frontier、首 witness 短路、空 not 输出、
+  prefix-local Join 量词和 not 下游逻辑失效；不接入 Engine。
+- 下一步 M9.4.5：update/retract、frontier rewind 和反向依赖失效清理。
+- 后续：live-state limits、传播期预算、性能基线和生产切换评估。
 - 增量匹配。
 - 评估 Rete/Alpha-Beta 网络。
 - 参考 Drools Phreak，但不影响 `Engine::execute` 对外 API。

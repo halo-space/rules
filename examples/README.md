@@ -9,6 +9,7 @@ are focused references for individual public capabilities.
 | `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Output consumption |
 | `basic` | `Engine::from_json`, `Fact`, and `Engine::execute` |
 | `expression` | Arithmetic, membership, and built-in pure functions |
+| `operators` | Every unary and binary expression operator |
 | `multi_fact` | Multi-Fact matching and composite equality Join lookup |
 | `cardinality` | `exists` and `not` pattern cardinality |
 | `hit_policy` | `all`, `first`, `priority`, and `unique` |
@@ -21,6 +22,7 @@ Run one example from the repository root:
 ```bash
 RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
 RUSTUP_TOOLCHAIN=stable cargo run --example basic
+RUSTUP_TOOLCHAIN=stable cargo run --example operators
 RUSTUP_TOOLCHAIN=stable cargo run --example multi_fact
 RUSTUP_TOOLCHAIN=stable cargo run --example actions
 ```

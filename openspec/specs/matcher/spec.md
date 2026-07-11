@@ -4,7 +4,6 @@
 
 Define stateless multi-Fact matching, cardinality, Memory indexing, ordered
 Alpha/Join predicates, and conservative Beta lookup behavior.
-
 ## Requirements
 ### Requirement: engine returns matched rules
 
@@ -478,3 +477,207 @@ fallback, or execution ownership.
 - WHEN the matcher builds the lookup
 - THEN it uses the original ordered candidate scan
 - AND existing expression behavior is preserved
+
+### Requirement: handle conversion preserves scan semantics
+
+The handle-based scan matcher SHALL preserve candidate order, binding order,
+cardinality, short-circuiting, strict errors, hit policy input, and action
+bindings.
+
+#### Scenario: multi-Fact Join remains ordered
+
+- GIVEN a user-order equality Join with interleaved input Facts
+- WHEN the scan matcher uses Fact handles
+- THEN matched bindings have the same order and FactRef values as before
+
+### Requirement: scan oracle produces canonical snapshots
+
+The crate-internal scan oracle SHALL rebuild a stateless snapshot after each
+valid fixture operation and SHALL represent matches by observable rule ids and
+FactRef bindings rather than internal handles.
+
+#### Scenario: operation sequence is replayed
+
+- GIVEN a deterministic sequence of insert, update, and retract fixture changes
+- WHEN the scan oracle replays the sequence
+- THEN each snapshot contains only Facts present after that change
+- AND snapshot ordering follows the current scan matcher
+
+### Requirement: scan errors remain comparable
+
+The scan oracle SHALL retain the complete Error metadata returned by matching,
+including code, rule id, path, and message.
+
+#### Scenario: strict error is reached
+
+- GIVEN a fixture whose rule expression returns a strict evaluation error
+- WHEN the oracle produces a snapshot
+- THEN the error is returned rather than converted to no-match
+- AND its metadata can be compared with a future incremental backend
+
+### Requirement: inserted Facts route by type
+
+State insertion SHALL evaluate only ordered Pattern entries registered for the
+inserted Fact type and SHALL retain path, Pattern, and Fact insertion order.
+
+#### Scenario: unrelated Fact is inserted
+
+- GIVEN a Network contains only order Pattern entries
+- WHEN a user Fact is inserted
+- THEN no order Pattern predicate is evaluated
+- AND the current order snapshot is unchanged
+
+### Requirement: supported snapshots match the scan oracle
+
+Settled candidate snapshots SHALL equal ScanOracle snapshots for supported
+Rules containing ordered one, exists, or not Patterns with Alpha or Join
+predicates.
+
+#### Scenario: quantified Facts are inserted
+
+- GIVEN the same supported quantified Plan and ordered Fact inserts
+- WHEN State and ScanOracle settle after each insert
+- THEN their matches, bindings, ordering, and errors are equal
+
+### Requirement: settling preserves canonical error precedence
+
+Candidate snapshot settling SHALL report stored strict expression errors in rule
+source order and Fact insertion order rather than discovery time.
+
+#### Scenario: later rule error is discovered first
+
+- GIVEN a later rule errors for an earlier inserted Fact
+- AND an earlier rule errors for a later inserted Fact
+- WHEN the candidate snapshot is settled
+- THEN the earlier rule error is returned
+- AND its metadata equals the scan oracle error
+
+### Requirement: hit policy consumes canonical candidate Hits
+
+Candidate snapshot settling SHALL create ordered Hits before applying the
+existing all, first, priority, or unique hit policy.
+
+#### Scenario: priority rules match
+
+- GIVEN supported rules with different salience values match inserted Facts
+- WHEN the candidate snapshot is settled with priority policy
+- THEN it selects the same ordered matches as the scan oracle
+
+### Requirement: Join propagation uses previous bindings
+
+For a cardinality-one Pattern, a Join predicate SHALL evaluate with the current
+candidate and all bindings from previous Patterns.
+
+#### Scenario: order joins to user
+
+- GIVEN a user Pattern precedes an order Pattern
+- AND the order condition compares order.userId with user.id
+- WHEN matching Facts are inserted
+- THEN only corresponding user-order tuples become Hits
+
+### Requirement: inserted Facts extend existing paths
+
+For cardinality-one Pattern positions, inserting a Fact SHALL enumerate only
+combinations containing its handle while allowing existing Facts in other
+Pattern positions.
+
+#### Scenario: later Pattern completes a tuple
+
+- GIVEN a user Fact is already present
+- AND no matching order Fact is present
+- WHEN the order Fact is inserted
+- THEN one new joined tuple and Hit are created
+
+#### Scenario: earlier Pattern arrives after later Facts
+
+- GIVEN order Facts are already present
+- AND no user Fact is present
+- WHEN a matching user Fact is inserted
+- THEN the existing order candidates are joined
+- AND the same Hits as a full scan are produced
+
+### Requirement: prefix evaluations are deduplicated
+
+The candidate SHALL create at most one evaluation for one Rule, Pattern
+position, incoming cardinality-one handle prefix, and candidate FactHandle, and
+at most one terminal Hit for one ordered bound-handle tuple.
+
+#### Scenario: repeated Fact type Patterns
+
+- GIVEN two cardinality-one Patterns use the same Fact type
+- WHEN one inserted Fact can occupy either Pattern position
+- THEN each logical ordered tuple appears once
+- AND no duplicate Hit is emitted
+
+### Requirement: Join errors preserve source semantics
+
+Join propagation SHALL preserve previous-binding visibility, predicate order,
+left-to-right short-circuiting, and canonical error precedence.
+
+#### Scenario: false Join suppresses later error
+
+- GIVEN an earlier Join predicate is false
+- AND a later Alpha predicate would return a strict error
+- WHEN the tuple is evaluated
+- THEN the later predicate is not evaluated
+- AND the scan and candidate errors remain equal
+
+### Requirement: exists uses the first ordered witness
+
+Each reachable exists frontier SHALL evaluate candidates in FactHandle order
+until its first true result or strict error and SHALL emit at most one outgoing
+prefix.
+
+#### Scenario: later candidate follows a witness
+
+- GIVEN an exists frontier already has a matching witness
+- AND a later candidate would return a strict error
+- WHEN the later candidate is inserted
+- THEN it is not evaluated
+- AND the existing outgoing prefix remains active
+
+### Requirement: not invalidates output on the first witness
+
+Each reachable not frontier SHALL emit one outgoing prefix only while all
+evaluated candidates are false, and its first true witness SHALL make that
+prefix and downstream Hits unreachable.
+
+#### Scenario: witness arrives after a not Hit
+
+- GIVEN a not frontier has no matching candidate and currently produces a Hit
+- WHEN a matching candidate is inserted
+- THEN the Hit is absent from the next snapshot
+- AND later candidates remain unevaluated while the witness exists
+
+### Requirement: quantified frontiers are prefix-local
+
+A quantified Join condition SHALL maintain independent ordered frontier state
+for each incoming cardinality-one bound prefix.
+
+#### Scenario: orders exist for only one user
+
+- GIVEN two user prefixes and an exists order Pattern joined by user id
+- WHEN only one user has a matching order
+- THEN only that user's prefix reaches the next Pattern
+
+### Requirement: candidate arrival before a prefix is preserved
+
+Creating an incoming prefix SHALL evaluate already stored candidates from the
+beginning in FactHandle order.
+
+#### Scenario: order arrives before user
+
+- GIVEN candidate orders exist before a user prefix is created
+- WHEN the user Fact is inserted
+- THEN its quantified frontier evaluates the existing orders in order
+- AND the snapshot equals a full scan
+
+### Requirement: empty not frontiers are active
+
+A reachable not frontier with no candidate Facts SHALL emit its incoming prefix.
+
+#### Scenario: no Facts are inserted
+
+- GIVEN a Rule contains one terminal not Pattern
+- WHEN a fresh State is settled
+- THEN the Rule produces one Hit with no quantified binding

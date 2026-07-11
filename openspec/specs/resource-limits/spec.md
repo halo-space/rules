@@ -4,7 +4,6 @@
 
 Define configurable compilation and execution boundaries that fail explicitly
 without truncating successful rule output or changing Plan semantics.
-
 ## Requirements
 ### Requirement: engine construction has finite default limits
 
@@ -158,3 +157,76 @@ participate in Plan Cache identity.
 - WHEN two Engines use different candidate-visit limits with one Plan Cache
 - THEN both Engines reuse one Plan
 - AND each execution applies its own candidate-visit limit
+
+### Requirement: candidate snapshots reproduce current limit results
+
+The test candidate SHALL enforce max_facts on insert and SHALL account for
+max_candidate_visits, max_bindings, and max_hits in canonical settling order.
+
+#### Scenario: Alpha matches exceed binding limit
+
+- GIVEN one supported Alpha path matches more Facts than max_bindings
+- WHEN the candidate snapshot is settled
+- THEN it fails with ResourceLimitExceeded
+- AND the rule id and attempted boundary match scan semantics
+
+### Requirement: production integration waits for propagation-time bounds
+
+The candidate Network SHALL remain test-only until actual predicate propagation
+work is bounded when it occurs rather than only during later settling.
+
+#### Scenario: candidate visit limit is small
+
+- GIVEN inserts would evaluate more Alpha paths than the configured work budget
+- WHEN M9.4.4 is reviewed for production integration
+- THEN the backend is not switched
+- AND propagation-time accounting is required by a later OpenSpec
+
+### Requirement: prefix boundaries use existing limits
+
+The candidate SHALL enforce max_bindings after each successful Pattern prefix
+and SHALL enforce max_hits after each completed Rule before applying hit policy.
+
+#### Scenario: intermediate prefix exceeds binding limit
+
+- GIVEN a first Pattern creates more bindings than max_bindings
+- WHEN the candidate settles that Pattern
+- THEN it returns ResourceLimitExceeded
+- AND it does not continue to later Patterns
+
+### Requirement: candidate and scan limit results remain comparable
+
+For supported fixtures, canonical settling SHALL report the same configured
+candidate-visit and aggregate-hit boundary as ScanOracle.
+
+#### Scenario: Join expansion exceeds candidate budget
+
+- GIVEN a multi-Pattern Join requires more candidate visits than allowed
+- WHEN both models settle
+- THEN both return ResourceLimitExceeded
+- AND neither truncates successful output
+
+### Requirement: quantified candidate accounting short-circuits
+
+Canonical candidate-visit accounting SHALL stop at the first quantified witness
+or strict error and SHALL NOT charge suppressed later candidates.
+
+#### Scenario: exists witness precedes an error candidate
+
+- GIVEN an exists Pattern whose first candidate matches
+- AND a later candidate would error
+- WHEN the candidate snapshot is settled with a tight visit budget
+- THEN only work through the witness consumes candidate visits
+- AND the later candidate neither consumes budget nor reports its error
+
+### Requirement: quantified output uses existing binding limits
+
+Exists and not SHALL retain or remove incoming prefixes without multiplying
+them, and every retained prefix SHALL remain subject to max_bindings.
+
+#### Scenario: many incoming prefixes pass exists
+
+- GIVEN an Alpha-only exists witness applies to multiple incoming prefixes
+- WHEN the prefixes are retained
+- THEN their order and count remain unchanged
+- AND no prefix beyond max_bindings is materialized

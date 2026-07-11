@@ -1,11 +1,8 @@
-use std::collections::HashSet;
 use std::sync::Arc;
-
-use serde_json::Value;
 
 use crate::cache::Cache;
 use crate::compiler;
-use crate::error::{Error, ErrorCode};
+use crate::error::Error;
 use crate::limits::{Limits, resource_limit_error};
 use crate::model::{Fact, Output, Plan};
 use crate::runtime;
@@ -84,7 +81,7 @@ impl Engine {
                 facts.len(),
             ));
         }
-        validate_facts(&facts)?;
+        runtime::validate_facts(&facts)?;
         let ctx = runtime::Context::new(facts);
         let hits = runtime::match_rules(self.plan.rules(), ctx.memory(), &self.limits)?;
         let hits = runtime::apply_policy(hits, self.plan.hit_policy())?;
@@ -98,46 +95,6 @@ impl Engine {
 
     fn from_plan(plan: Arc<Plan>, limits: Limits) -> Self {
         Self { plan, limits }
-    }
-}
-
-fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
-    let mut identities = HashSet::new();
-    for fact in facts {
-        if fact.fact_type.trim().is_empty() {
-            return Err(Error::new(ErrorCode::InvalidFact, "fact type is empty"));
-        }
-        if fact.id.trim().is_empty() {
-            return Err(Error::new(ErrorCode::InvalidFact, "fact id is empty"));
-        }
-        if !fact.data.is_object() {
-            return Err(Error::new(
-                ErrorCode::InvalidFact,
-                format!(
-                    "fact `{}` data must be a JSON object, found {}",
-                    fact.id,
-                    json_type_name(&fact.data),
-                ),
-            ));
-        }
-        if !identities.insert((fact.fact_type.as_str(), fact.id.as_str())) {
-            return Err(Error::new(
-                ErrorCode::DuplicateFactId,
-                format!("duplicate fact identity: {}:{}", fact.fact_type, fact.id),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn json_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
     }
 }
 

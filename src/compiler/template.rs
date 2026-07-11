@@ -7,7 +7,7 @@ use crate::expression;
 use crate::limits::Limits;
 use crate::model::compiled;
 
-use super::{schema_error, validate_references};
+use super::validation;
 
 pub(super) fn compile(
     value: &Value,
@@ -41,7 +41,7 @@ fn compile_string(
     if let Some(expr) = exact_expression(trimmed) {
         let expr = expression::parse(expr, limits)
             .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
-        validate_references(
+        validation::references(
             &expr,
             bindings,
             ErrorCode::UnknownExpressionReference,
@@ -55,7 +55,7 @@ fn compile_string(
     while let Some(start) = rest.find("{{") {
         let (text, after_start) = rest.split_at(start);
         if text.contains("}}") {
-            return Err(schema_error(
+            return Err(validation::schema(
                 "unexpected template closing delimiter",
                 rule_id,
             ));
@@ -66,11 +66,14 @@ fn compile_string(
 
         let after_start = &after_start[2..];
         let Some(end) = find_closing_delimiter(after_start) else {
-            return Err(schema_error("unterminated template expression", rule_id));
+            return Err(validation::schema(
+                "unterminated template expression",
+                rule_id,
+            ));
         };
         let expr = expression::parse(after_start[..end].trim(), limits)
             .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
-        validate_references(
+        validation::references(
             &expr,
             bindings,
             ErrorCode::UnknownExpressionReference,
@@ -81,7 +84,7 @@ fn compile_string(
     }
 
     if rest.contains("}}") {
-        return Err(schema_error(
+        return Err(validation::schema(
             "unexpected template closing delimiter",
             rule_id,
         ));

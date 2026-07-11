@@ -398,7 +398,7 @@ pattern.cardinality = one
 
 ```text
 1. 检查 fact 数量并校验 facts。
-2. 创建 Context，并构建 Memory 与 fact type index。
+2. 创建 Context，并构建 Memory、内部 FactHandle 和 fact type index。
 3. 遍历 Plan.rules，对每条 rule 执行有 candidate visit 预算的多事实匹配。
 4. 生成 Hits。
 5. 根据 hitPolicy 和 policy 排序选择 Hits。
@@ -422,7 +422,7 @@ matchRule(rule, memory):
 
   for pattern in rule.when:
     nextBindings = []
-    candidates = memory.facts_by_type[pattern.type]
+    candidates = memory.handles_by_type[pattern.type]
 
     predicates = pattern.condition.predicates
     lookup = buildSafeLookup(pattern.lookups, candidates)
@@ -430,7 +430,7 @@ matchRule(rule, memory):
     for binding in bindings:
       selected = lookupCandidates(binding) or candidates
       for fact in selected:
-        newBinding = binding + { pattern.as: fact }
+        newBinding = binding + { pattern.as: factHandle }
         if evalPredicatesInOrder(predicates, newBinding, alphaCache):
           nextBindings.append(newBinding)
 
@@ -444,6 +444,8 @@ matchRule(rule, memory):
 说明：
 
 - Pattern 按 `when` 顺序执行。
+- Memory 为每个输入 Fact 分配执行内稳定的 FactHandle；Bindings、candidate bucket 和 Hit
+  只保存 handle，通过 Memory 解析真实 Fact。
 - Pattern 可以引用前面已绑定变量。
 - 顶层 `&&` 保持从左到右拆分，`||`、`!`、函数和比较内部 AST 不拆分。
 - 只引用当前 binding 或不引用 binding 的 predicate 标记为 Alpha；引用任一前序 binding
@@ -454,14 +456,38 @@ matchRule(rule, memory):
   布尔或符合表达式等值语义的数字键。
 - 缺失路径、不支持的值或同一分量位置的异构候选会使整个 lookup 回退扫描。
 - lookup 选出的候选仍执行完整 predicates，bucket 保持 Memory 输入顺序。
-- Alpha 求值结果和 bucket 只在本条 rule 的本次匹配中存在，不写入 Memory、Plan 或 Cache。
+- Alpha 求值结果和 bucket 只在本条 rule 的本次匹配中存在，不写入 Plan 或 Cache；Memory
+  只负责本次执行的 Fact 与 handle 解析。
 - `exists` / `not` 的 Alpha 判断保持候选顺序和短路行为。
 - 每组最终 binding 生成一个 Hit。
 - fact 数量在 Memory 建索引前检查 `max_facts`。
 - candidate 检查和 Join lookup 建 bucket 跨全部规则累计检查 `max_candidate_visits`。
 - binding 展开使用 checked arithmetic，并在分配和成功追加前检查 `max_bindings`。
-- 所有规则的 Hits 在 Policy 运行前检查 `max_hits`；`first` 等策略不能掩盖匹配阶段超限。
-- 后续再扩展 range lookup，并评估可复用的 Alpha/Beta 网络。
+
+### M9.4 test-only ordered network
+
+`runtime/network.rs` 只在 crate unit tests 中编译，当前支持一个或多个
+`one / exists / not` Pattern，以及按源码顺序执行的 Alpha/Join predicate。Network 只保存
+不可变的 rule-local path；State 保存 execution-owned Memory、FactHandle、candidate evaluation
+和 quantified frontier。
+
+只有 cardinality one 会把 handle 追加到 bound prefix。`exists/not` 使用
+`rule index + Pattern position + ordered one-handle prefix` 标识独立 frontier，状态为 open cursor、
+首个 witness 或首个 strict failure；witness 不进入后续 binding 或 Hit。纯 Alpha 量词共享候选
+结果，Join 量词按 incoming prefix 独立推进。
+
+insert 按 Fact type 和 Pattern position 路由。`exists` 在首个 witness 到达时激活下游；`not`
+在空候选时生效，首个 witness 到达后让已有下游结果在下一次 snapshot 中不可达。witness 或
+strict error 之后的候选保持未求值，避免暴露本应被短路的错误。连续的 leading `not` frontier
+在 State 初始化时建立，因此空 Fact 集也保持扫描器语义。
+
+snapshot 按扫描器的规则顺序和 Pattern 展开顺序结算 `max_candidate_visits`、
+`max_bindings`、`max_hits`，然后复用现有 hit policy。ScanOracle 覆盖初始插入、后续插入、
+迟到的前后 Pattern、量词激活/失效、重复类型、错误顺序和资源边界。
+
+这是 M9.4.4 的 test-only 验证实现：不做 Beta equality lookup、节点共享、update/retract、
+不可达缓存物理清理或生产传播预算，也不回退到 scan。`Engine::execute` 仍使用现有 matcher；
+下一步完成 update/retract frontier rewind 和反向依赖失效，再评估 live-state limits 与生产切换。
 
 ## 7. Hit Policy
 

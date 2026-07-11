@@ -1,0 +1,94 @@
+use rules::{Engine, ErrorCode, Fact};
+use serde_json::json;
+
+#[test]
+fn fact_requires_identity_type_and_object_data() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "fact_rules",
+      "rules": [
+        {
+          "id": "any_order",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": []
+        }
+      ]
+    }
+    "#;
+    let engine = Engine::from_json(input).expect("rule should compile");
+
+    let error = engine
+        .execute(Fact::new("order", "order-1", json!(42)))
+        .expect_err("scalar fact data must fail");
+
+    assert_eq!(error.code(), &ErrorCode::InvalidFact);
+}
+
+#[test]
+fn duplicate_fact_identity_is_rejected() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "fact_rules",
+      "rules": [
+        {
+          "id": "any_order",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": []
+        }
+      ]
+    }
+    "#;
+    let engine = Engine::from_json(input).expect("rule should compile");
+
+    let error = engine
+        .execute(vec![
+            Fact::new("order", "order-1", json!({ "amount": 1 })),
+            Fact::new("order", "order-1", json!({ "amount": 2 })),
+        ])
+        .expect_err("duplicate fact identity must fail");
+
+    assert_eq!(error.code(), &ErrorCode::DuplicateFactId);
+}
+
+#[test]
+fn fact_json_uses_canonical_type_field() {
+    let fact = Fact::new("order", "order-1", json!({ "amount": 100 }));
+    let value = serde_json::to_value(fact).expect("fact should serialize");
+
+    assert_eq!(value["type"], json!("order"));
+    assert!(value.get("factType").is_none());
+}
+
+#[test]
+fn output_json_matches_public_contract() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "output_rules",
+      "version": "1",
+      "rules": [
+        {
+          "id": "match_order",
+          "when": [{ "type": "order", "as": "order" }],
+          "then": []
+        }
+      ]
+    }
+    "#;
+    let output = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new("order", "order-1", json!({})))
+        .expect("rule should execute");
+    let value = serde_json::to_value(output).expect("output should serialize");
+
+    assert_eq!(value["id"], json!("output_rules"));
+    assert_eq!(value["version"], json!("1"));
+    assert!(value.get("matched").is_some());
+    assert!(value.get("updatedFacts").is_some());
+    assert!(value.get("invocations").is_some());
+    assert!(value.get("facts").is_some());
+    assert!(value.get("rulesetId").is_none());
+    assert!(value.get("success").is_none());
+}

@@ -4,7 +4,6 @@
 
 Define internal pipeline naming and the small public type and error surface used
 by the rules crate.
-
 ## Requirements
 ### Requirement: stage entities use module qualification
 
@@ -100,3 +99,125 @@ independent binary values and optional data.
 - WHEN the internal Rust type is designed
 - THEN the contributor considers an enum or dedicated type
 - AND adds exhaustive matching and focused state-transition tests where needed
+
+### Requirement: matcher identity uses an opaque Fact handle
+
+Internal matcher bindings and candidate indexes SHALL store an opaque Fact
+handle rather than a raw position in the Fact collection.
+
+#### Scenario: storage position is not a binding contract
+
+- GIVEN a Memory contains interleaved Facts
+- WHEN a pattern creates a binding
+- THEN the binding stores a Fact handle
+- AND no public Output value exposes the handle representation
+
+### Requirement: Memory resolves handles
+
+Memory SHALL own handle-to-Fact resolution for immutable reads, mutable action
+reads, and ordered candidate lookup.
+
+#### Scenario: handle resolves the intended Fact
+
+- GIVEN two Facts have different handles
+- WHEN matcher or executor resolves one handle
+- THEN it reads or mutates only the associated Fact
+- AND it does not infer identity from binding map iteration order
+
+### Requirement: public contracts remain handle-free
+
+FactHandle SHALL remain crate-internal and SHALL NOT change FactRef, Matched,
+Output, JSON Rule IR, or the primary Engine API.
+
+#### Scenario: existing caller executes rules
+
+- GIVEN a caller uses Engine::from_json(rule_json)?.execute(facts)?
+- WHEN the handle-based matcher runs
+- THEN the caller observes the same public Output shape
+- AND no handle field is serialized
+
+### Requirement: candidate topology and state have separate owners
+
+The test candidate Network SHALL own only immutable ordered rule-local Pattern
+topology, while State SHALL own Facts, handles, candidate evaluation results,
+quantified frontiers, and Hits.
+
+#### Scenario: two states use one network
+
+- GIVEN one compiled candidate Network
+- WHEN two States insert different Facts
+- THEN they share only immutable topology
+- AND their handles, evaluations, and snapshots remain isolated
+
+### Requirement: unsupported shapes are rejected explicitly
+
+Candidate Network compilation SHALL reject malformed empty paths without
+invoking the scan matcher as a fallback, while supporting one or more Patterns
+using cardinality one, exists, or not.
+
+#### Scenario: quantified path is compiled
+
+- GIVEN a Rule contains one, exists, and not Patterns
+- WHEN candidate Network compilation is attempted
+- THEN it succeeds with cardinality retained in each ordered Pattern stage
+- AND no scan fallback is invoked
+
+### Requirement: candidate network remains non-production
+
+M9.4.4 SHALL keep the candidate Network crate-internal and test-only and SHALL
+NOT change Engine::execute or add runtime backend selection.
+
+#### Scenario: existing Engine executes
+
+- GIVEN an application calls Engine::execute
+- WHEN M9.4.4 is present
+- THEN the existing scan matcher remains the production path
+- AND no Network configuration is visible to the caller
+
+### Requirement: ordered rule paths own Pattern topology
+
+The candidate Network SHALL preserve Rule and Pattern source order in immutable
+rule-local topology.
+
+#### Scenario: three Patterns are compiled
+
+- GIVEN a Rule contains three cardinality-one Patterns
+- WHEN its topology is compiled
+- THEN propagation stages are ordered Pattern zero, one, and two
+- AND terminal metadata remains associated with the source Rule
+
+### Requirement: prefix state is execution-owned
+
+State SHALL own candidate, bound-prefix, and quantified-frontier evaluation
+results and SHALL NOT store them in Network or Plan.
+
+#### Scenario: two States share topology
+
+- GIVEN one Network is used by two States
+- WHEN different Fact sets are inserted
+- THEN prefix results and terminal matches remain isolated
+- AND the Network contains no FactHandle or Fact-derived result
+
+### Requirement: quantified state is execution-owned
+
+Quantified frontier cursors, witnesses, failures, and candidate results SHALL
+belong to State and SHALL NOT be stored in Network, Plan, Engine, or Plan Cache.
+
+#### Scenario: two States share quantified topology
+
+- GIVEN one Network containing an exists Pattern
+- WHEN two States insert different candidate Facts
+- THEN each State has independent frontier and witness state
+- AND the immutable Network contains no FactHandle or Fact-derived result
+
+### Requirement: quantified candidates remain unbound
+
+An exists or not witness SHALL NOT append its handle to the outgoing bound
+prefix or public Hit bindings.
+
+#### Scenario: quantified Pattern precedes another Pattern
+
+- GIVEN an exists order Pattern followed by a product Pattern
+- WHEN an order witness permits the product Pattern to match
+- THEN the Hit contains the product binding
+- AND it does not contain the quantified order binding

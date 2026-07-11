@@ -1,6 +1,6 @@
 use crate::model::{Event, Fact, Invocation, Matched, Output, UpdatedFact};
 
-use super::memory::Memory;
+use super::memory::{FactHandle, Memory};
 
 #[derive(Debug)]
 pub(crate) struct Context {
@@ -22,12 +22,8 @@ impl Context {
         }
     }
 
-    pub(crate) fn facts(&self) -> &[Fact] {
-        self.memory.facts()
-    }
-
-    pub(crate) fn fact_mut(&mut self, index: usize) -> Option<&mut Fact> {
-        self.memory.fact_mut(index)
+    pub(crate) fn fact_mut(&mut self, handle: FactHandle) -> Option<&mut Fact> {
+        self.memory.fact_mut(handle)
     }
 
     pub(crate) const fn memory(&self) -> &Memory {
