@@ -1,0 +1,40 @@
+[
+  {
+    "type": "tenant",
+    "id": "tenant-a",
+    "data": {
+      "name": "Shanghai Store"
+    }
+  },
+  {
+    "type": "user",
+    "id": "user-1",
+    "data": {
+      "tenantId": "tenant-a",
+      "key": 1001.0,
+      "level": "vip",
+      "region": "cn-east",
+      "tags": ["trusted", "early-access"]
+    }
+  },
+  {
+    "type": "order",
+    "id": "order-1",
+    "data": {
+      "tenantId": "tenant-a",
+      "userKey": 1001,
+      "amount": 12000,
+      "status": "paid"
+    }
+  },
+  {
+    "type": "signal",
+    "id": "signal-1",
+    "data": {
+      "userId": "user-1",
+      "orderId": "order-1",
+      "score": 85,
+      "blocked": false
+    }
+  }
+]

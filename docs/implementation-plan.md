@@ -309,7 +309,7 @@ pub(crate) mod compiled {
 
     pub struct Condition {
         pub predicates: Vec<Predicate>,
-        pub lookup: Option<Lookup>,
+        pub lookups: Vec<Lookup>,
     }
 
     pub enum Predicate {
@@ -479,10 +479,11 @@ impl Engine {
 order.amount >= 5000
 user.level == 'vip'
 order.userId == user.id && order.amount > 10000
-user.address?.city == 'Shanghai'
 user.level in ['vip', 'svip']
 string.contains(user.name, 'risk')
 ```
+
+显式空值安全访问（`?.`）属于后续表达式能力，不列入当前第一批实现范围。
 
 ## 10. Matcher 实现顺序
 
@@ -497,14 +498,14 @@ fn match_rule(rule: &compiled::Rule, memory: &Memory) -> Result<Vec<Bindings>, E
 1. 从 `Memory` 的 type index 获取候选 facts。
 2. 编译期按顶层 `&&` 拆成有序谓词，并分别分类为 Alpha 或 Join。
 3. Alpha-only 条件按候选 fact 求值一次；混合条件中的 Alpha 谓词按需缓存。
-4. 首个谓词是 current/previous path 等式时，为安全的字符串、布尔或数字键构建 lookup。
+4. 从条件开头连续提取安全的 current/previous path 等式，并构建单键或组合键 lookup。
 5. lookup 不适用时回退有序候选扫描，并始终执行完整谓词序列。
 6. 输出 binding sets。
 7. binding 数量使用 checked growth，并在分配、追加前执行 `max_bindings` 检查。
 8. candidate 检查和 Join lookup 构建跨一次执行累计 `max_candidate_visits`。
 
 当前已实现 `cardinality = one / exists / not`。Alpha 结果和 lookup bucket 只在单条规则的
-本次匹配中复用，不进入 Memory、Plan 或 Cache。Plan 只保存静态 `Lookup` 描述。
+本次匹配中复用，不进入 Memory、Plan 或 Cache。Plan 只保存有序静态 `Lookup` 描述。
 
 表达式 Scope 由表达式模块拥有。Matcher 和 Executor 只把 binding 对应的 Fact 引用注册到
 Scope；路径解析直接读取 Fact envelope/data，只 clone 最终求值结果。Executor 每个 Action
@@ -655,7 +656,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - 字符串比较。
 - boolean 逻辑。
 - 字段访问。
-- 空值安全访问。
+- 缺失字段和 `null` 路径访问。
 - 函数调用。
 - 表达式解析错误。
 - 表达式执行错误。
@@ -699,7 +700,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 
 - Criterion benchmark 使用预编译 Engine，facts clone 位于计时区间外。
 - candidate 规模覆盖 `100 / 1,000 / 10,000`。
-- 覆盖 Alpha filter、Beta equality lookup、fallback、exists 和 not。
+- 覆盖 Alpha filter、单键/组合 Beta equality lookup、fallback、exists 和 not。
 - 不设置跨机器 wall-clock 断言，使用 baseline 比较趋势和 indexed/fallback 比率。
 - 具体命令和复杂度模型见 `docs/benchmarks.md`。
 
@@ -821,6 +822,15 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - 同质数字候选使用 execution-local lookup；异构类型或无法安全取 key 时回退有序扫描。
 - lookup 命中的候选仍执行完整谓词，保持严格类型错误、顺序、预算和执行隔离。
 - Criterion 使用同一套数值 facts 对比 indexed 与故意不满足提取条件的 fallback。
+
+### M9.3.4：组合等值 Join lookup
+
+- 编译期收集条件开头连续且可安全索引的 direct path equality，遇到其他谓词立即停止。
+- `Condition.lookups` 按源码顺序保存静态路径描述，不把运行时组合 key 放进 Plan。
+- 单分量继续使用标量 key；多分量按顺序构造 composite key，不同位置可以使用不同标量类型。
+- 任一分量路径、值或对应位置类型不安全时回退完整有序扫描，并保留严格错误语义。
+- 支持组合分量引用不同的前序 binding，保持 candidate、binding、Hit 和执行隔离语义。
+- Criterion 使用相同 facts 和谓词对比 composite 与仅首分量 lookup。
 
 ### M9.4：增量网络（后续）
 

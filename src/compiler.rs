@@ -292,11 +292,15 @@ fn compile_pattern_condition(
             }
         })
         .collect::<Vec<_>>();
-    let lookup = predicates
-        .first()
-        .and_then(|predicate| compile_lookup(predicate, binding, exposed_bindings));
+    let lookups = predicates
+        .iter()
+        .map_while(|predicate| compile_lookup(predicate, binding, exposed_bindings))
+        .collect();
 
-    Ok(Some(compiled::Condition { predicates, lookup }))
+    Ok(Some(compiled::Condition {
+        predicates,
+        lookups,
+    }))
 }
 
 fn compile_lookup(
@@ -525,7 +529,7 @@ mod tests {
             condition.predicates.as_slice(),
             [Predicate::Alpha(_)]
         ));
-        assert!(condition.lookup.is_none());
+        assert!(condition.lookups.is_empty());
     }
 
     #[test]
@@ -546,7 +550,7 @@ mod tests {
             condition.predicates.as_slice(),
             [Predicate::Alpha(_)]
         ));
-        assert!(condition.lookup.is_none());
+        assert!(condition.lookups.is_empty());
     }
 
     #[test]
@@ -562,7 +566,7 @@ mod tests {
             condition.predicates.as_slice(),
             [Predicate::Alpha(_)]
         ));
-        assert!(condition.lookup.is_none());
+        assert!(condition.lookups.is_empty());
     }
 
     #[test]
@@ -584,12 +588,12 @@ mod tests {
             [Predicate::Join(_), Predicate::Alpha(_)]
         ));
         assert_eq!(
-            condition.lookup,
-            Some(Lookup {
+            condition.lookups,
+            vec![Lookup {
                 current: vec!["userId".to_owned()],
                 binding: "user".to_owned(),
                 previous: vec!["id".to_owned()],
-            })
+            }]
         );
     }
 
@@ -608,13 +612,79 @@ mod tests {
         .expect("condition should exist");
 
         assert_eq!(
-            condition.lookup,
-            Some(Lookup {
+            condition.lookups,
+            vec![Lookup {
                 current: vec!["userId".to_owned()],
                 binding: "user".to_owned(),
                 previous: vec!["id".to_owned()],
-            })
+            }]
         );
+    }
+
+    #[test]
+    fn extracts_leading_composite_equality_lookups_in_source_order() {
+        let exposed = HashSet::from(["user".to_owned()]);
+
+        let condition = compile_pattern_condition(
+            Some("order.tenant == user.tenant && user.key == order.userKey"),
+            "order",
+            &exposed,
+            "rule",
+            &Limits::default(),
+        )
+        .expect("condition should compile")
+        .expect("condition should exist");
+
+        assert_eq!(
+            condition.lookups,
+            vec![
+                Lookup {
+                    current: vec!["tenant".to_owned()],
+                    binding: "user".to_owned(),
+                    previous: vec!["tenant".to_owned()],
+                },
+                Lookup {
+                    current: vec!["userKey".to_owned()],
+                    binding: "user".to_owned(),
+                    previous: vec!["key".to_owned()],
+                },
+            ]
+        );
+        assert!(matches!(
+            condition.predicates.as_slice(),
+            [Predicate::Join(_), Predicate::Join(_)]
+        ));
+    }
+
+    #[test]
+    fn lookup_extraction_stops_at_first_non_indexable_predicate() {
+        let exposed = HashSet::from(["user".to_owned()]);
+
+        let condition = compile_pattern_condition(
+            Some(
+                "order.tenant == user.tenant && order.amount >= user.minimum && \
+                 order.userKey == user.key",
+            ),
+            "order",
+            &exposed,
+            "rule",
+            &Limits::default(),
+        )
+        .expect("condition should compile")
+        .expect("condition should exist");
+
+        assert_eq!(
+            condition.lookups,
+            vec![Lookup {
+                current: vec!["tenant".to_owned()],
+                binding: "user".to_owned(),
+                previous: vec!["tenant".to_owned()],
+            }]
+        );
+        assert!(matches!(
+            condition.predicates.as_slice(),
+            [Predicate::Join(_), Predicate::Join(_), Predicate::Join(_)]
+        ));
     }
 
     #[test]
@@ -655,6 +725,6 @@ mod tests {
             condition.predicates.as_slice(),
             [Predicate::Alpha(_), Predicate::Join(_)]
         ));
-        assert!(condition.lookup.is_none());
+        assert!(condition.lookups.is_empty());
     }
 }

@@ -23,6 +23,12 @@ struct PatternContext<'a> {
     max_bindings: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Quantifier {
+    Exists,
+    Not,
+}
+
 struct MatchBudget {
     candidate_visits: usize,
     max_candidate_visits: usize,
@@ -111,10 +117,11 @@ fn match_patterns(
             condition => {
                 let mut alpha_cache = AlphaCache::new();
                 let lookup = if pattern.cardinality == Cardinality::One
-                    && let Some(descriptor) =
-                        condition.and_then(|condition| condition.lookup.as_ref())
+                    && let Some(descriptors) = condition
+                        .map(|condition| condition.lookups.as_slice())
+                        .filter(|descriptors| !descriptors.is_empty())
                 {
-                    JoinLookup::build(descriptor, candidate_indices, memory.facts(), budget)?
+                    JoinLookup::build(descriptors, candidate_indices, memory.facts(), budget)?
                 } else {
                     None
                 };
@@ -123,12 +130,20 @@ fn match_patterns(
                     Cardinality::One => {
                         match_one(pattern, &context, lookup.as_ref(), &mut alpha_cache, budget)?
                     }
-                    Cardinality::Exists => {
-                        match_quantified(pattern, &context, true, &mut alpha_cache, budget)?
-                    }
-                    Cardinality::Not => {
-                        match_quantified(pattern, &context, false, &mut alpha_cache, budget)?
-                    }
+                    Cardinality::Exists => match_quantified(
+                        pattern,
+                        &context,
+                        Quantifier::Exists,
+                        &mut alpha_cache,
+                        budget,
+                    )?,
+                    Cardinality::Not => match_quantified(
+                        pattern,
+                        &context,
+                        Quantifier::Not,
+                        &mut alpha_cache,
+                        budget,
+                    )?,
                 }
             }
         };
@@ -165,8 +180,12 @@ fn match_alpha(
                 context.max_bindings,
             )
         }
-        Cardinality::Exists => match_alpha_quantified(pattern, condition, context, true, budget),
-        Cardinality::Not => match_alpha_quantified(pattern, condition, context, false, budget),
+        Cardinality::Exists => {
+            match_alpha_quantified(pattern, condition, context, Quantifier::Exists, budget)
+        }
+        Cardinality::Not => {
+            match_alpha_quantified(pattern, condition, context, Quantifier::Not, budget)
+        }
     }
 }
 
@@ -194,7 +213,7 @@ fn match_alpha_quantified(
     pattern: &compiled::Pattern,
     condition: &Condition,
     context: &PatternContext<'_>,
-    expected: bool,
+    quantifier: Quantifier,
     budget: &mut MatchBudget,
 ) -> Result<Vec<Bindings>, Error> {
     let mut found = false;
@@ -205,10 +224,10 @@ fn match_alpha_quantified(
         }
     }
 
-    if found == expected {
-        clone_bindings(context.bindings, context.max_bindings)
-    } else {
-        Ok(Vec::new())
+    match quantifier {
+        Quantifier::Exists if found => clone_bindings(context.bindings, context.max_bindings),
+        Quantifier::Not if !found => clone_bindings(context.bindings, context.max_bindings),
+        Quantifier::Exists | Quantifier::Not => Ok(Vec::new()),
     }
 }
 
@@ -298,7 +317,7 @@ fn match_one(
 fn match_quantified(
     pattern: &compiled::Pattern,
     context: &PatternContext<'_>,
-    expected: bool,
+    quantifier: Quantifier,
     alpha_cache: &mut AlphaCache,
     budget: &mut MatchBudget,
 ) -> Result<Vec<Bindings>, Error> {
@@ -320,13 +339,24 @@ fn match_quantified(
                 break;
             }
         }
-        if found == expected {
-            push_bounded(
-                &mut matched,
-                binding_set.clone(),
-                context.max_bindings,
-                "partial bindings",
-            )?;
+        match quantifier {
+            Quantifier::Exists if found => {
+                push_bounded(
+                    &mut matched,
+                    binding_set.clone(),
+                    context.max_bindings,
+                    "partial bindings",
+                )?;
+            }
+            Quantifier::Not if !found => {
+                push_bounded(
+                    &mut matched,
+                    binding_set.clone(),
+                    context.max_bindings,
+                    "partial bindings",
+                )?;
+            }
+            Quantifier::Exists | Quantifier::Not => {}
         }
     }
     Ok(matched)
@@ -460,62 +490,121 @@ fn build_scope<'a>(binding_set: &Bindings, facts: &'a [Fact]) -> Scope<'a> {
 }
 
 struct JoinLookup<'a> {
-    descriptor: &'a Lookup,
-    kind: Option<KeyKind>,
-    buckets: HashMap<Key, Vec<usize>>,
+    descriptors: &'a [Lookup],
+    state: LookupState,
+}
+
+enum LookupState {
+    Empty,
+    Ready {
+        shape: KeyShape,
+        buckets: HashMap<JoinKey, Vec<usize>>,
+    },
 }
 
 impl<'a> JoinLookup<'a> {
     fn build(
-        descriptor: &'a Lookup,
+        descriptors: &'a [Lookup],
         candidate_indices: &[usize],
         facts: &[Fact],
         budget: &mut MatchBudget,
     ) -> Result<Option<Self>, Error> {
-        let mut kind = None;
-        let mut buckets: HashMap<Key, Vec<usize>> = HashMap::new();
+        if descriptors.is_empty() {
+            return Ok(None);
+        }
 
-        for candidate_index in candidate_indices {
+        let Some((first_candidate_index, remaining_candidate_indices)) =
+            candidate_indices.split_first()
+        else {
+            return Ok(Some(Self {
+                descriptors,
+                state: LookupState::Empty,
+            }));
+        };
+
+        budget.visit_candidate()?;
+        let Some(first_fact) = facts.get(*first_candidate_index) else {
+            return Ok(None);
+        };
+        let Some(first_key) = candidate_key(first_fact, descriptors) else {
+            return Ok(None);
+        };
+        let shape = first_key.shape();
+        let mut buckets: HashMap<JoinKey, Vec<usize>> = HashMap::new();
+        buckets
+            .entry(first_key)
+            .or_default()
+            .push(*first_candidate_index);
+
+        for candidate_index in remaining_candidate_indices {
             budget.visit_candidate()?;
             let Some(fact) = facts.get(*candidate_index) else {
                 return Ok(None);
             };
-            let Some(key) = fact_key(fact, &descriptor.current) else {
+            let Some(key) = candidate_key(fact, descriptors) else {
                 return Ok(None);
             };
-            let key_kind = key.kind();
-            if kind.is_some_and(|kind| kind != key_kind) {
+            if !key.matches_shape(&shape) {
                 return Ok(None);
             }
-            kind = Some(key_kind);
             buckets.entry(key).or_default().push(*candidate_index);
         }
 
         Ok(Some(Self {
-            descriptor,
-            kind,
-            buckets,
+            descriptors,
+            state: LookupState::Ready { shape, buckets },
         }))
     }
 
     fn candidates<'b>(&'b self, bindings: &Bindings, facts: &[Fact]) -> Option<&'b [usize]> {
-        let Some(kind) = self.kind else {
-            return Some(&[]);
-        };
-        let fact_index = bindings.get(&self.descriptor.binding)?;
-        let fact = facts.get(*fact_index)?;
-        let key = fact_key(fact, &self.descriptor.previous)?;
-        if key.kind() != kind {
-            return None;
-        }
+        match &self.state {
+            LookupState::Empty => Some(&[]),
+            LookupState::Ready { shape, buckets } => {
+                let key = binding_key(bindings, facts, self.descriptors)?;
+                if !key.matches_shape(shape) {
+                    return None;
+                }
 
-        Some(
-            self.buckets
-                .get(&key)
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        )
+                Some(buckets.get(&key).map(Vec::as_slice).unwrap_or_default())
+            }
+        }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum JoinKey {
+    Scalar(Key),
+    Composite(Vec<Key>),
+}
+
+impl JoinKey {
+    fn shape(&self) -> KeyShape {
+        match self {
+            Self::Scalar(key) => KeyShape::Scalar(key.kind()),
+            Self::Composite(keys) => KeyShape::Composite(keys.iter().map(Key::kind).collect()),
+        }
+    }
+
+    fn matches_shape(&self, shape: &KeyShape) -> bool {
+        match (self, shape) {
+            (Self::Scalar(key), KeyShape::Scalar(kind)) => key.kind() == *kind,
+            (Self::Composite(keys), KeyShape::Composite(kinds)) => {
+                keys.len() == kinds.len()
+                    && keys
+                        .iter()
+                        .zip(kinds)
+                        .all(|(key, kind)| key.kind() == *kind)
+            }
+            (Self::Scalar(_), KeyShape::Composite(_))
+            | (Self::Composite(_), KeyShape::Scalar(_)) => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyShape {
+    Scalar(KeyKind),
+    Composite(Vec<KeyKind>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -540,6 +629,36 @@ impl Key {
             Self::Number(_) => KeyKind::Number,
         }
     }
+}
+
+fn candidate_key(fact: &Fact, descriptors: &[Lookup]) -> Option<JoinKey> {
+    match descriptors {
+        [] => None,
+        [descriptor] => fact_key(fact, &descriptor.current).map(JoinKey::Scalar),
+        descriptors => descriptors
+            .iter()
+            .map(|descriptor| fact_key(fact, &descriptor.current))
+            .collect::<Option<Vec<_>>>()
+            .map(JoinKey::Composite),
+    }
+}
+
+fn binding_key(bindings: &Bindings, facts: &[Fact], descriptors: &[Lookup]) -> Option<JoinKey> {
+    match descriptors {
+        [] => None,
+        [descriptor] => previous_key(bindings, facts, descriptor).map(JoinKey::Scalar),
+        descriptors => descriptors
+            .iter()
+            .map(|descriptor| previous_key(bindings, facts, descriptor))
+            .collect::<Option<Vec<_>>>()
+            .map(JoinKey::Composite),
+    }
+}
+
+fn previous_key(bindings: &Bindings, facts: &[Fact], descriptor: &Lookup) -> Option<Key> {
+    let fact_index = bindings.get(&descriptor.binding)?;
+    let fact = facts.get(*fact_index)?;
+    fact_key(fact, &descriptor.previous)
 }
 
 fn fact_key(fact: &Fact, fields: &[String]) -> Option<Key> {
@@ -579,10 +698,16 @@ fn value_key(value: &Value, fields: &[String]) -> Option<Key> {
 mod tests {
     use serde_json::json;
 
-    use super::{Bindings, JoinLookup, MatchBudget, expanded_count};
+    use super::{
+        AlphaCache, Bindings, JoinLookup, MatchBudget, PatternContext, Quantifier, expanded_count,
+        match_quantified,
+    };
     use crate::{
         ErrorCode,
-        model::{Fact, compiled::Lookup},
+        model::{
+            Cardinality, Fact,
+            compiled::{self, Lookup},
+        },
     };
 
     #[test]
@@ -594,6 +719,59 @@ mod tests {
     }
 
     #[test]
+    fn quantified_modes_preserve_only_the_expected_candidate_state() {
+        let facts = [Fact::new("order", "order-1", json!({}))];
+        let run = |quantifier, candidate_indices: &[usize]| {
+            let pattern = compiled::Pattern {
+                fact_type: "order".to_owned(),
+                binding: "order".to_owned(),
+                cardinality: Cardinality::Exists,
+                condition: None,
+            };
+            let bindings = [Bindings::new()];
+            let context = PatternContext {
+                condition: None,
+                bindings: &bindings,
+                candidate_indices,
+                facts: &facts,
+                max_bindings: 1,
+            };
+            let mut alpha_cache = AlphaCache::new();
+            let mut budget = MatchBudget::new(usize::MAX);
+
+            match_quantified(
+                &pattern,
+                &context,
+                quantifier,
+                &mut alpha_cache,
+                &mut budget,
+            )
+            .expect("quantified matching should succeed")
+        };
+
+        assert!(run(Quantifier::Exists, &[]).is_empty());
+        assert_eq!(run(Quantifier::Not, &[]), vec![Bindings::new()]);
+        assert_eq!(run(Quantifier::Exists, &[0]), vec![Bindings::new()]);
+        assert!(run(Quantifier::Not, &[0]).is_empty());
+    }
+
+    #[test]
+    fn empty_join_lookup_does_not_probe_bindings() {
+        let descriptors = [Lookup {
+            current: vec!["userId".to_owned()],
+            binding: "missing".to_owned(),
+            previous: vec!["id".to_owned()],
+        }];
+        let mut budget = MatchBudget::new(usize::MAX);
+        let lookup = JoinLookup::build(&descriptors, &[], &[], &mut budget)
+            .expect("empty lookup construction should stay within budget")
+            .expect("valid descriptors should build an empty lookup");
+
+        assert_eq!(lookup.candidates(&Bindings::new(), &[]), Some(&[][..]));
+        assert_eq!(budget.candidate_visits, 0);
+    }
+
+    #[test]
     fn join_lookup_preserves_bucket_candidate_order() {
         let facts = vec![
             Fact::new("user", "user-1", json!({})),
@@ -601,13 +779,13 @@ mod tests {
             Fact::new("order", "order-x", json!({ "userId": "user-2" })),
             Fact::new("order", "order-1", json!({ "userId": "user-1" })),
         ];
-        let descriptor = Lookup {
+        let descriptors = [Lookup {
             current: vec!["userId".to_owned()],
             binding: "user".to_owned(),
             previous: vec!["id".to_owned()],
-        };
+        }];
         let mut budget = MatchBudget::new(usize::MAX);
-        let lookup = JoinLookup::build(&descriptor, &[1, 2, 3], &facts, &mut budget)
+        let lookup = JoinLookup::build(&descriptors, &[1, 2, 3], &facts, &mut budget)
             .expect("lookup construction should stay within budget")
             .expect("homogeneous string keys should build a lookup");
         let bindings = Bindings::from([("user".to_owned(), 0)]);
@@ -642,13 +820,13 @@ mod tests {
                 json!({ "userKey": 9_223_372_036_854_775_808.0 }),
             ),
         ];
-        let descriptor = Lookup {
+        let descriptors = [Lookup {
             current: vec!["userKey".to_owned()],
             binding: "user".to_owned(),
             previous: vec!["key".to_owned()],
-        };
+        }];
         let mut budget = MatchBudget::new(usize::MAX);
-        let lookup = JoinLookup::build(&descriptor, &[1, 2, 3], &facts, &mut budget)
+        let lookup = JoinLookup::build(&descriptors, &[1, 2, 3], &facts, &mut budget)
             .expect("lookup construction should stay within budget")
             .expect("homogeneous numeric keys should build a lookup");
         let bindings = Bindings::from([("user".to_owned(), 0)]);
@@ -660,20 +838,100 @@ mod tests {
     }
 
     #[test]
+    fn join_lookup_combines_components_from_different_bindings() {
+        let facts = vec![
+            Fact::new("account", "tenant-a", json!({})),
+            Fact::new("user", "user-1", json!({ "key": 1.0 })),
+            Fact::new(
+                "order",
+                "order-2",
+                json!({ "tenantId": "tenant-a", "userKey": 1 }),
+            ),
+            Fact::new(
+                "order",
+                "order-x",
+                json!({ "tenantId": "tenant-a", "userKey": 2 }),
+            ),
+            Fact::new(
+                "order",
+                "order-1",
+                json!({ "tenantId": "tenant-a", "userKey": 1.0 }),
+            ),
+        ];
+        let descriptors = [
+            Lookup {
+                current: vec!["tenantId".to_owned()],
+                binding: "account".to_owned(),
+                previous: vec!["id".to_owned()],
+            },
+            Lookup {
+                current: vec!["userKey".to_owned()],
+                binding: "user".to_owned(),
+                previous: vec!["key".to_owned()],
+            },
+        ];
+        let mut budget = MatchBudget::new(usize::MAX);
+        let lookup = JoinLookup::build(&descriptors, &[2, 3, 4], &facts, &mut budget)
+            .expect("lookup construction should stay within budget")
+            .expect("homogeneous composite keys should build a lookup");
+        let bindings = Bindings::from([("account".to_owned(), 0), ("user".to_owned(), 1)]);
+
+        assert_eq!(
+            lookup.candidates(&bindings, &facts),
+            Some([2, 4].as_slice())
+        );
+    }
+
+    #[test]
+    fn join_lookup_rejects_heterogeneous_composite_component() {
+        let facts = vec![
+            Fact::new(
+                "order",
+                "order-1",
+                json!({ "tenantId": "tenant-a", "userKey": 1 }),
+            ),
+            Fact::new(
+                "order",
+                "order-2",
+                json!({ "tenantId": "tenant-a", "userKey": "1" }),
+            ),
+        ];
+        let descriptors = [
+            Lookup {
+                current: vec!["tenantId".to_owned()],
+                binding: "user".to_owned(),
+                previous: vec!["tenant".to_owned()],
+            },
+            Lookup {
+                current: vec!["userKey".to_owned()],
+                binding: "user".to_owned(),
+                previous: vec!["key".to_owned()],
+            },
+        ];
+        let mut budget = MatchBudget::new(usize::MAX);
+
+        assert!(
+            JoinLookup::build(&descriptors, &[0, 1], &facts, &mut budget)
+                .expect("lookup construction should stay within budget")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn join_lookup_rejects_heterogeneous_candidate_keys() {
         let facts = vec![
             Fact::new("order", "order-1", json!({ "userId": "user-1" })),
             Fact::new("order", "order-2", json!({ "userId": 2 })),
         ];
-        let descriptor = Lookup {
+        let descriptors = [Lookup {
             current: vec!["userId".to_owned()],
             binding: "user".to_owned(),
             previous: vec!["id".to_owned()],
-        };
+        }];
         let mut budget = MatchBudget::new(usize::MAX);
 
         assert!(
-            JoinLookup::build(&descriptor, &[0, 1], &facts, &mut budget)
+            JoinLookup::build(&descriptors, &[0, 1], &facts, &mut budget)
                 .expect("lookup construction should stay within budget")
                 .is_none()
         );

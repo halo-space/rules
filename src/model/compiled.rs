@@ -32,7 +32,7 @@ pub(crate) struct Pattern {
 #[derive(Debug, Clone)]
 pub(crate) struct Condition {
     pub predicates: Vec<Predicate>,
-    pub lookup: Option<Lookup>,
+    pub lookups: Vec<Lookup>,
 }
 
 #[derive(Debug, Clone)]

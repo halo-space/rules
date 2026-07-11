@@ -89,7 +89,9 @@ pub(super) struct Pattern {
     #[serde(rename = "as")]
     pub binding: String,
     #[serde(rename = "where")]
+    #[serde(default, deserialize_with = "crate::model::raw::non_null")]
     pub where_expr: Option<String>,
+    #[serde(default, deserialize_with = "crate::model::raw::non_null")]
     pub cardinality: Option<String>,
 }
 
@@ -103,10 +105,12 @@ pub(super) enum Action {
     Event {
         #[serde(rename = "event")]
         name: String,
+        #[serde(default, deserialize_with = "crate::model::raw::non_null")]
         payload: Option<Value>,
     },
     Invoke {
         name: String,
+        #[serde(default, deserialize_with = "crate::model::raw::non_null")]
         args: Option<Value>,
     },
 }

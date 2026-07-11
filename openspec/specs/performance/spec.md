@@ -4,6 +4,7 @@
 
 Define reproducible matcher performance baselines and the benchmark timing and
 fixture boundaries used to compare optimizations.
+
 ## Requirements
 ### Requirement: benchmarks measure reusable Engine execution
 
@@ -41,9 +42,9 @@ deterministic mix of matching and non-matching facts.
 
 ### Requirement: benchmarks compare indexed and fallback Joins
 
-The benchmark suite SHALL include equivalent multi-fact equality joins for
-supported string lookup, supported numeric lookup, and a deliberately
-ineligible numeric fallback using the same numeric fixtures.
+The benchmark suite SHALL include supported string lookup, supported numeric
+lookup, deliberately ineligible numeric fallback, and comparable composite
+versus single-component equality lookup scenarios.
 
 #### Scenario: supported string keys
 
@@ -65,6 +66,14 @@ ineligible numeric fallback using the same numeric fixtures.
 - WHEN the fallback-number benchmark executes
 - THEN current lookup extraction is ineligible
 - AND matcher uses ordered candidate scanning with the same business Hits
+
+#### Scenario: composite versus single-component lookup
+
+- GIVEN identical multi-tenant facts and expected Hits
+- WHEN indexed-composite and indexed-single-component benchmarks execute
+- THEN the composite case indexes both tenant and user key
+- AND the single-component case indexes tenant only before evaluating residual
+  predicates
 
 ### Requirement: benchmarks cover quantified full scans
 

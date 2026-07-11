@@ -1,15 +1,28 @@
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
+
+pub(crate) fn non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Raw {
     pub schema_version: String,
     pub id: String,
+    #[serde(default, deserialize_with = "non_null")]
     pub version: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
     pub description: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
     pub mode: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
     pub hit_policy: Option<String>,
     #[serde(default)]
     pub imports: Vec<Value>,
@@ -24,12 +37,17 @@ pub(crate) struct Raw {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Rule {
     pub id: String,
+    #[serde(default, deserialize_with = "non_null")]
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
     pub description: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
     pub enabled: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
     pub salience: Option<i32>,
     pub agenda_group: Option<String>,
     pub activation_group: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
     pub no_loop: Option<bool>,
     #[serde(default)]
     pub local_params: Vec<Value>,

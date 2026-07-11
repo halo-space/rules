@@ -220,7 +220,7 @@ Compiled 是表达式已经编译后的规则集。
 
 - Pattern.where 已从字符串变成 Expression AST。
 - Pattern.where 的顶层 `&&` 已拆成保持源码顺序的 Alpha / Join predicates。
-- 可安全优化的首个 path equality 已提取为静态 Lookup 描述。
+- 条件开头连续且可安全优化的 path equality 已提取为有序静态 Lookup 描述。
 - Action.value 已变成 Expression AST 或模板 AST。
 - 可以进行表达式依赖字段提取。
 
@@ -244,7 +244,7 @@ Plan 是最终执行计划。
 rule set identity + typed hit policy + compiled rules
 ```
 
-当前 Plan 保存有序 Alpha / Join predicates 和静态 Lookup 描述，但不保存 Alpha 求值结果
+当前 Plan 保存有序 Alpha / Join predicates 和静态 Lookup 描述列表，但不保存 Alpha 求值结果
 或 fact 相关 lookup bucket；后续再加入更复杂的 Alpha/Beta 节点网络。
 
 ### 3.7 Context
@@ -374,7 +374,7 @@ pattern.cardinality = one
 - event payload / invoke args 模板中的表达式。
 - Flow edge condition 后续也走同一编译器。
 - 拆分顶层 `&&`，并根据 binding 引用逐个分类 Alpha / Join predicate。
-- 从首个 direct path equality 提取可选 Lookup 描述。
+- 从条件开头连续的 direct path equality 提取有序 Lookup 描述，遇到其他谓词停止。
 
 `LocalParam.expression` 和 `GlobalParam.expression` 只有在参数能力实现后才进入该阶段；当前
 非空配置在 Validate JSON 阶段返回 `InvalidSchema`。
@@ -425,7 +425,7 @@ matchRule(rule, memory):
     candidates = memory.facts_by_type[pattern.type]
 
     predicates = pattern.condition.predicates
-    lookup = buildSafeLookup(pattern.lookup, candidates)
+    lookup = buildSafeLookup(pattern.lookups, candidates)
 
     for binding in bindings:
       selected = lookupCandidates(binding) or candidates
@@ -449,9 +449,10 @@ matchRule(rule, memory):
 - 只引用当前 binding 或不引用 binding 的 predicate 标记为 Alpha；引用任一前序 binding
   的 predicate 标记为 Join。
 - 混合条件按源码顺序执行，Alpha predicate 只在原短路流程到达时按候选惰性复用。
-- `one` pattern 的首个 current/previous direct path equality 可以生成 Beta lookup。
-- 当前 lookup 接受同类型字符串、布尔键，以及符合表达式等值语义的数字键；缺失路径、
-  不支持的值和异构候选回退扫描。
+- `one` pattern 开头连续的 current/previous direct path equality 可以共同生成 Beta lookup。
+- 单分量使用标量 key，多分量按谓词顺序构造 composite key；各位置可以分别使用字符串、
+  布尔或符合表达式等值语义的数字键。
+- 缺失路径、不支持的值或同一分量位置的异构候选会使整个 lookup 回退扫描。
 - lookup 选出的候选仍执行完整 predicates，bucket 保持 Memory 输入顺序。
 - Alpha 求值结果和 bucket 只在本条 rule 的本次匹配中存在，不写入 Memory、Plan 或 Cache。
 - `exists` / `not` 的 Alpha 判断保持候选顺序和短路行为。
@@ -460,7 +461,7 @@ matchRule(rule, memory):
 - candidate 检查和 Join lookup 建 bucket 跨全部规则累计检查 `max_candidate_visits`。
 - binding 展开使用 checked arithmetic，并在分配和成功追加前检查 `max_bindings`。
 - 所有规则的 Hits 在 Policy 运行前检查 `max_hits`；`first` 等策略不能掩盖匹配阶段超限。
-- 后续再扩展组合/range lookup，并评估可复用的 Alpha/Beta 网络。
+- 后续再扩展 range lookup，并评估可复用的 Alpha/Beta 网络。
 
 ## 7. Hit Policy
 

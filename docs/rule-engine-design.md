@@ -413,14 +413,13 @@ product: Product(product.id == order.productId && product.category == "high-risk
 1. Memory 按 fact type 建立执行级索引。
 2. 编译期按顶层 `&&` 拆分并逐个分类 Alpha / Join predicate。
 3. Alpha-only 条件提前过滤，混合条件中的 Alpha predicate 保持源码顺序并惰性复用。
-4. 安全的首个路径等值 Join 使用 execution-local lookup，否则按 partial binding 扫描。
+4. 条件开头连续的安全路径等值 Join 使用单键或组合 execution-local lookup。
 5. lookup 选出的候选仍执行完整 predicates。
 6. 每个最终 binding 生成一条 rule hit。
 ```
 
 后续优化方向：
 
-- 扩展组合等值 lookup。
 - range index。
 - 可复用的 Alpha/Beta node。
 - 增量匹配。
@@ -665,16 +664,17 @@ Output 示例：
 ### 阶段三：匹配算法优化
 
 - 已完成：编译期有序 Alpha / Join predicates 与 execution-local Alpha 结果复用。
-- 已完成：安全字符串/布尔/数值路径等值 Beta lookup 和有序扫描回退。
-- 已完成：Alpha、Beta lookup/fallback、exists/not 的 Criterion 性能基线。
-- 下一步：组合和 range lookup。
+- 已完成：安全字符串/布尔/数值单键与组合路径等值 Beta lookup 和有序扫描回退。
+- 已完成：Alpha、单键/组合 Beta lookup/fallback、exists/not 的 Criterion 性能基线。
+- 下一步：range lookup。
 - 增量匹配。
 - Rete/Alpha-Beta 网络优化。
 - 评估是否需要参考 Drools Phreak 的 lazy propagation、segment linking 等思想。
 
 说明：
 
-- 当前 matcher 已优化单事实 Alpha 和常见路径等值 Join，其余 Join 保持有序扫描。
+- 当前 matcher 已优化单事实 Alpha，以及条件开头连续的单键/组合路径等值 Join；其余 Join
+  保持有序扫描。
 - Drools 的 Working Memory、Pattern Matching、Agenda、Rule Execution 是核心参考模型。
 - Drools 的 Rete/Phreak 属于后续性能优化，不在第一阶段强行实现。
 

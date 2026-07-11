@@ -4,6 +4,7 @@
 
 Define stateless multi-Fact matching, cardinality, Memory indexing, ordered
 Alpha/Join predicates, and conservative Beta lookup behavior.
+
 ## Requirements
 ### Requirement: engine returns matched rules
 
@@ -346,3 +347,134 @@ and its fact-dependent keys and buckets SHALL remain local to one execution.
 - GIVEN one Engine executing two different numeric fact sets
 - WHEN an indexed numeric Join is matched in each execution
 - THEN each result contains only candidates from its own execution
+
+### Requirement: compiler extracts a leading equality lookup prefix
+
+The compiler SHALL preserve an ordered lookup component for every safely
+indexable direct-path Join equality in the maximal leading predicate prefix.
+
+#### Scenario: two leading direct-path equalities
+
+- GIVEN `order.tenant == user.tenant && order.userKey == user.key`
+- WHEN the order condition is compiled
+- THEN two lookup components are stored in source order
+- AND all original predicates remain in the compiled condition
+
+#### Scenario: non-indexable predicate ends the prefix
+
+- GIVEN one indexable equality followed by a non-indexable predicate and another
+  indexable equality
+- WHEN the condition is compiled
+- THEN only the first equality becomes lookup metadata
+- AND extraction does not resume after the non-indexable predicate
+
+### Requirement: eligible composite equalities use one execution-local lookup
+
+A cardinality `one` pattern with two or more compiled lookup components SHALL
+narrow candidates through an ordered composite key built from supported scalar
+keys.
+
+#### Scenario: mixed component key kinds
+
+- GIVEN a composite equality over string tenant and numeric user key
+- AND candidate values are homogeneous at each component position
+- WHEN the Join is matched
+- THEN lookup selects only candidates matching both components
+- AND every selected candidate evaluates the full predicate sequence
+
+#### Scenario: identical first component and different second component
+
+- GIVEN candidates sharing one tenant but having different user keys
+- WHEN composite lookup is probed
+- THEN candidates with a different user key are not selected
+
+#### Scenario: components reference different previous bindings
+
+- GIVEN one component joins the current fact to an account binding
+- AND another component joins the current fact to a user binding
+- WHEN composite lookup is probed for a partial binding
+- THEN each previous value is resolved from its declared binding and path
+- AND only candidates matching both components are selected
+
+### Requirement: unsafe composite lookup preserves ordered fallback
+
+Composite lookup SHALL use the original candidate sequence whenever any
+component path, scalar key, or per-position key kind cannot preserve normal
+expression semantics.
+
+#### Scenario: heterogeneous second component
+
+- GIVEN candidates whose tenant components are strings
+- AND whose user-key components mix strings and numbers
+- WHEN the composite equality Join is matched
+- THEN matcher uses normal ordered expression evaluation
+- AND existing strict equality errors are preserved
+
+### Requirement: composite lookup preserves order and execution ownership
+
+Composite lookup SHALL preserve partial-binding, candidate, Hit, and action
+order, and its fact-dependent keys and buckets SHALL remain local to one
+execution.
+
+#### Scenario: interleaved composite candidates
+
+- GIVEN previous bindings and candidate composite keys in interleaved input
+  order
+- WHEN the equality Join is matched
+- THEN Hits remain ordered by previous binding expansion and candidate input
+  order
+
+#### Scenario: repeated composite lookup execution
+
+- GIVEN one Engine executing two different composite-key fact sets
+- WHEN the indexed Join is matched in each execution
+- THEN each result contains only candidates from its own execution
+
+### Requirement: quantified matching modes are explicit
+
+The matcher SHALL represent `exists` and `not` execution modes with a dedicated
+internal enum and SHALL exhaustively select their success conditions.
+
+#### Scenario: exists finds a candidate
+
+- GIVEN an `exists` pattern with at least one matching candidate
+- WHEN quantified matching runs
+- THEN the incoming binding is preserved
+
+#### Scenario: not finds no candidate
+
+- GIVEN a `not` pattern with no matching candidate
+- WHEN quantified matching runs
+- THEN the incoming binding is preserved
+
+### Requirement: Join lookup has explicit empty and ready states
+
+A successfully constructed Join lookup SHALL be either explicitly empty or
+ready with both a non-optional key shape and its candidate buckets.
+
+#### Scenario: no candidates exist
+
+- GIVEN valid lookup descriptors and an empty candidate slice
+- WHEN the lookup is built and probed
+- THEN it returns an empty candidate slice
+- AND it does not require a previous binding value to do so
+
+#### Scenario: candidates establish a lookup shape
+
+- GIVEN one or more candidates with compatible lookup keys
+- WHEN the lookup is built
+- THEN the first candidate establishes the non-optional key shape
+- AND all buckets belong to the same ready state
+
+### Requirement: matcher behavior remains unchanged
+
+The type-state refactor SHALL NOT change matcher results, predicate evaluation
+order, short-circuiting, strict errors, candidate-visit accounting, ordered
+fallback, or execution ownership.
+
+#### Scenario: unsafe lookup key
+
+- GIVEN candidate keys that cannot safely form one lookup shape
+- WHEN the matcher builds the lookup
+- THEN it uses the original ordered candidate scan
+- AND existing expression behavior is preserved

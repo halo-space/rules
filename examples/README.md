@@ -1,0 +1,32 @@
+# Examples
+
+Start with `complete_workflow`. It separates Rule JSON, Facts, and Rust host code
+and demonstrates the complete compile-to-output lifecycle. The smaller examples
+are focused references for individual public capabilities.
+
+| Example | Covers |
+|---|---|
+| `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Output consumption |
+| `basic` | `Engine::from_json`, `Fact`, and `Engine::execute` |
+| `expression` | Arithmetic, membership, and built-in pure functions |
+| `multi_fact` | Multi-Fact matching and composite equality Join lookup |
+| `cardinality` | `exists` and `not` pattern cardinality |
+| `hit_policy` | `all`, `first`, `priority`, and `unique` |
+| `actions` | `assign`, `event`, and command-producing `invoke` |
+| `cache` | Caller-owned Plan cache and execution isolation |
+| `limits` | Explicit execution resource limits and errors |
+
+Run one example from the repository root:
+
+```bash
+RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
+RUSTUP_TOOLCHAIN=stable cargo run --example basic
+RUSTUP_TOOLCHAIN=stable cargo run --example multi_fact
+RUSTUP_TOOLCHAIN=stable cargo run --example actions
+```
+
+Compile every example:
+
+```bash
+RUSTUP_TOOLCHAIN=stable cargo test --examples
+```

@@ -65,6 +65,7 @@ JSON Rule ────────────────┘
 |---|---|---:|---|---|
 | `schemaVersion` | string | 是 | 无 | Rule IR schema 版本 |
 | `id` | string | 是 | 无 | 规则集唯一标识 |
+| `version` | string | 否 | 无 | 规则集业务版本 |
 | `name` | string | 否 | 无 | 规则集名称 |
 | `description` | string | 否 | `""` | 描述 |
 | `mode` | enum | 否 | `stateless` | 执行模式，第一阶段只支持 `stateless` |
@@ -73,6 +74,10 @@ JSON Rule ────────────────┘
 | `globals` | array | 否 | `[]` | 预留字段，当前必须为空 |
 | `rules` | array | 是 | 无 | 规则列表 |
 | `metadata` | object | 否 | `{}` | 扩展元数据 |
+
+除类型明确写为 `string/null` 的字段外，“非必填”只表示字段可以省略，不表示可以
+显式填写 JSON `null`。例如 `mode`、`hitPolicy`、`enabled`、`where`、
+`payload` 和 `args` 填写 `null` 都会返回 `InvalidSchema`。
 
 ## 3. RuleSet.mode
 
@@ -387,10 +392,12 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 当一条规则的 `when` 产生一组绑定时，生成一个 Hit。
 
+本节描述运行时内部 Hit；当前公共 `Output.matched` 只序列化 `ruleId` 和
+`bindings`，不返回规则名称、salience 或 sequence。
+
 ```json
 {
   "ruleId": "high_risk_order",
-  "ruleName": "高风险订单",
   "salience": 100,
   "sequence": 0,
   "bindings": {
@@ -405,7 +412,6 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | 字段 | 说明 |
 |---|---|
 | `ruleId` | 规则 ID |
-| `ruleName` | 规则名称 |
 | `salience` | 优先级 |
 | `sequence` | 规则在 RuleSet 中的位置 |
 | `bindings` | 变量到 fact 的绑定 |
@@ -468,7 +474,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 同一个 `activationGroup` 内，如果某个 hit 被执行，则取消同组其他未执行 hit。当前版本尚未实现该能力，非空配置会在加载阶段被拒绝。
 
-第一阶段语义：
+后续预期语义：
 
 ```text
 按 policy 顺序遍历。

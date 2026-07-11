@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0",
+  "id": "order_decision_workflow",
+  "version": "2026-07-11",
+  "hitPolicy": "all",
+  "rules": [
+    {
+      "id": "evaluate_order_risk",
+      "salience": 100,
+      "when": [
+        {
+          "type": "tenant",
+          "as": "tenant"
+        },
+        {
+          "type": "user",
+          "as": "user",
+          "where": "user.tenantId == tenant.id && user.level in ['vip', 'svip'] && string.startsWith(user.region, 'cn-') && list.contains(user.tags, 'trusted')"
+        },
+        {
+          "type": "order",
+          "as": "order",
+          "where": "order.tenantId == tenant.id && order.userKey == user.key && order.amount >= 10000 && order.status == 'paid'"
+        },
+        {
+          "type": "signal",
+          "as": "blockedSignal",
+          "cardinality": "not",
+          "where": "blockedSignal.orderId == order.id && blockedSignal.blocked == true"
+        }
+      ],
+      "then": [
+        {
+          "type": "assign",
+          "target": "order.riskLevel",
+          "value": "'high'"
+        },
+        {
+          "type": "event",
+          "event": "OrderRiskDetected",
+          "payload": {
+            "tenantId": "{{tenant.id}}",
+            "userId": "{{user.id}}",
+            "orderId": "{{order.id}}",
+            "amount": "{{order.amount}}",
+            "riskLevel": "{{order.riskLevel}}"
+          }
+        },
+        {
+          "type": "invoke",
+          "name": "risk.review",
+          "args": {
+            "tenantId": "{{tenant.id}}",
+            "orderId": "{{order.id}}",
+            "riskLevel": "{{order.riskLevel}}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "record_user_signal",
+      "salience": 50,
+      "when": [
+        {
+          "type": "user",
+          "as": "user"
+        },
+        {
+          "type": "signal",
+          "as": "signal",
+          "cardinality": "exists",
+          "where": "signal.userId == user.id && signal.score >= 80"
+        }
+      ],
+      "then": [
+        {
+          "type": "event",
+          "event": "UserRiskSignalObserved",
+          "payload": {
+            "userId": "{{user.id}}",
+            "region": "{{user.region}}"
+          }
+        }
+      ]
+    }
+  ]
+}

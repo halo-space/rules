@@ -1,5 +1,5 @@
 use rules::{Engine, ErrorCode, Fact};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
 fn misspelled_when_is_rejected_instead_of_becoming_unconditional() {
@@ -51,6 +51,67 @@ fn duplicate_json_object_keys_are_rejected_before_overwrite() {
         assert_eq!(error.code(), &ErrorCode::InvalidSchema);
         assert!(error.message().contains("duplicate JSON object key"));
     }
+}
+
+#[test]
+fn optional_non_null_fields_reject_explicit_null() {
+    let mut cases = Vec::new();
+    for field in ["version", "name", "description", "mode", "hitPolicy"] {
+        let mut input = minimal_rule_ir();
+        input[field] = Value::Null;
+        cases.push((format!("RuleSet.{field}"), input));
+    }
+    for field in ["name", "description", "enabled", "salience", "noLoop"] {
+        let mut input = minimal_rule_ir();
+        input["rules"][0][field] = Value::Null;
+        cases.push((format!("Rule.{field}"), input));
+    }
+    for field in ["where", "cardinality"] {
+        let mut input = minimal_rule_ir();
+        input["rules"][0]["when"][0][field] = Value::Null;
+        cases.push((format!("Pattern.{field}"), input));
+    }
+
+    let mut event = minimal_rule_ir();
+    event["rules"][0]["then"] = json!([{ "type": "event", "event": "Created", "payload": null }]);
+    cases.push(("Event.payload".to_owned(), event));
+
+    let mut invoke = minimal_rule_ir();
+    invoke["rules"][0]["then"] = json!([{ "type": "invoke", "name": "risk.review", "args": null }]);
+    cases.push(("Invoke.args".to_owned(), invoke));
+
+    for (field, input) in cases {
+        let error = Engine::from_json(input.to_string())
+            .expect_err("explicit null must not become a missing field");
+
+        assert_eq!(error.code(), &ErrorCode::InvalidSchema, "field: {field}");
+    }
+}
+
+#[test]
+fn omitted_fields_and_nullable_reserved_groups_remain_valid() {
+    let mut input = minimal_rule_ir();
+    input["rules"][0]["agendaGroup"] = Value::Null;
+    input["rules"][0]["activationGroup"] = Value::Null;
+
+    let output = Engine::from_json(input.to_string())
+        .expect("omitted defaults and nullable groups should compile")
+        .execute(Fact::new("value", "value-1", json!({})))
+        .expect("default one cardinality should execute");
+
+    assert_eq!(output.matched.len(), 1);
+}
+
+fn minimal_rule_ir() -> Value {
+    json!({
+        "schemaVersion": "1.0",
+        "id": "strict_optional_fields",
+        "rules": [{
+            "id": "rule",
+            "when": [{ "type": "value", "as": "value" }],
+            "then": []
+        }]
+    })
 }
 
 #[test]

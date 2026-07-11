@@ -9,7 +9,7 @@ Current baseline:
 - JSON Rule IR first
 - OpenSpec-style change tracking under `openspec/`
 - Internal expression engine for `where` parsing and JSON-backed evaluation
-- Simple matcher for condition-only rules
+- Stateless multi-Fact matcher with ordered Alpha/Join predicates
 - Hit policy ordering: `all` / `first` / `priority` / `unique`
 - Action executor for `assign`, `event`, and command-producing `invoke`
 - Strict Rule IR validation for schema `1.0` and stateless execution
@@ -19,8 +19,8 @@ Current baseline:
 - Caller-owned bounded Plan cache with canonical JSON keys
 - Execution-local fact type index for matcher candidate lookup
 - Ordered Alpha/Join predicates with execution-local Alpha reuse
-- Conservative Beta equality lookup for homogeneous string and boolean keys
-- Criterion matcher baselines for Alpha, Beta lookup/fallback, and cardinality
+- Conservative Beta equality lookup for string, boolean, numeric, and composite keys
+- Criterion matcher baselines for Alpha, scalar/composite Beta lookup, fallback, and cardinality
 - Finite per-expression, fact, candidate-visit, binding, and hit limits
 
 Current public API:
@@ -53,6 +53,22 @@ let rule_json = r#"
 let engine = Engine::from_json(rule_json)?;
 let output = engine.execute(vec![Fact::new("order", "order-1", json!({ "amount": 10000 }))])?;
 assert_eq!(output.matched[0].rule_id, "high_risk_order");
+```
+
+## Examples
+
+Runnable examples live in [`examples/`](examples/README.md):
+
+```bash
+RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
+RUSTUP_TOOLCHAIN=stable cargo run --example basic
+RUSTUP_TOOLCHAIN=stable cargo run --example expression
+RUSTUP_TOOLCHAIN=stable cargo run --example multi_fact
+RUSTUP_TOOLCHAIN=stable cargo run --example cardinality
+RUSTUP_TOOLCHAIN=stable cargo run --example hit_policy
+RUSTUP_TOOLCHAIN=stable cargo run --example actions
+RUSTUP_TOOLCHAIN=stable cargo run --example cache
+RUSTUP_TOOLCHAIN=stable cargo run --example limits
 ```
 
 Applications that repeatedly load definitions can explicitly share a cache:
