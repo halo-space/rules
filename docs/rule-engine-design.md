@@ -147,8 +147,8 @@ Action 是规则命中后执行的动作。第一阶段只支持受控动作，�
                     │
                     ▼
 ┌──────────────────────────────────────────┐
-│ Outputs                                  │
-│ - Output                                  │
+│ Results                                  │
+│ - Decision                                │
 │ - Updated Facts                           │
 │ - Events                                  │
 │ - fastrace spans                          │
@@ -501,14 +501,14 @@ Hit 包含：
 }
 ```
 
-规则引擎只渲染 `args` 并把命令写入 `Output.invocations`，不直接调用宿主函数。
+规则引擎只渲染 `args` 并把命令写入 `Decision.invocations`，不直接调用宿主函数。
 宿主或后续 Flow Runtime 负责执行副作用以及超时、重试和幂等控制。
 
-## 13. Output 和链路追踪
+## 13. Decision 和链路追踪
 
 规则执行结果保留业务必要输出；详细链路、性能和调试信息后续通过 `fast/fastrace` 采集，不在规则引擎中自研完整 Trace 结构。
 
-Output 示例：
+Decision 示例：
 
 ```json
 {
@@ -537,7 +537,7 @@ Output 示例：
 }
 ```
 
-失败通过 `Result<Output, Error>` 返回；当前 Output 不包含失败条件诊断，详细诊断后续交给 fastrace。
+失败通过 `Result<Decision, Error>` 返回；当前 Decision 不包含失败条件诊断，详细诊断后续交给 fastrace。
 
 后续 fastrace 埋点需要覆盖：
 
@@ -620,7 +620,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - 多事实匹配。
 - salience 优先级。
 - assign / event / invoke 三类 action。
-- Output。
+- Decision。
 - 调用方持有的有界 Plan 缓存。
 - 逐表达式编译限制，以及 facts、candidate visits、bindings、hits 的执行预算。
 - Flow Engine 预留 `ruleset/execute` 节点规范，不在第一阶段实现流程运行时。
@@ -665,7 +665,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - 已完成：安全字符串/布尔/数值单键与组合路径等值 Beta lookup 和有序扫描回退。
 - 已完成：Alpha、单键/组合 Beta lookup/fallback、exists/not 的 Criterion 性能基线。
 - 已完成 M9.4.1：Memory 内部 FactHandle 和 scan oracle，为增量生命周期测试提供基线。
-- 已完成 M9.4.2：test-only insert Alpha network，并验证 canonical error/Hit order parity。
+- 已完成 M9.4.2：test-only insert Alpha 增量匹配，并验证 canonical error/Hit order parity。
 - 已完成 M9.4.3：test-only 多 Pattern cardinality one、有序 Join propagation 和 prefix 去重，
   并验证迟到 Fact、错误顺序和资源边界 parity。
 - 已完成 M9.4.4：test-only exists/not ordered frontier、首 witness 短路、空 not 输出和
@@ -679,10 +679,11 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
   cold load 不再逐 Fact clone State，无关 Facts 不触发 path rebuild，但相关 Join path 仍需 lookup。
 - 已完成 M9.4.9：每条 rule path 独立拥有派生记录，事务 checkpoint 不再扫描无关 path；
   aggregate dependency/revision overflow 保持原子失败，并补齐真实无关 path 测量。
+- 已完成 M9.4.10：业务结果使用 `Decision`，内部实验实现使用 incremental、Index、State、
+  Records 的上下文命名，移除容易误导的旧实验术语。
 - 后续：range lookup。
 - 增量匹配。
-- Rete/Alpha-Beta 网络优化。
-- 评估是否需要参考 Drools Phreak 的 lazy propagation、segment linking 等思想。
+- 按实际负载设计 path-local index、增量失效和传播调度。
 
 说明：
 
@@ -720,7 +721,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 | 项目 | 吸收点 | 放置位置 |
 |---|---|---|
 | Drools | Working Memory、Pattern Matching、Agenda、salience、hitPolicy、后续 Rete/Phreak 优化 | 规则运行时 |
-| Microsoft RulesEngine | JSON 化规则、表达式规则、执行结果树、轻量 API | JSON Rule IR / Output / Engine API |
+| Microsoft RulesEngine | JSON 化规则、表达式规则、执行结果树、轻量 API | JSON Rule IR / Decision / Engine API |
 | gengine | DSL 到 AST、运行时加载、salience | DSL parser / Expression |
 | RuleGo | JSON 规则链、节点编排、relation type 路由 | 未来 Flow runtime |
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::network::topology::PathId;
+use crate::runtime::incremental::layout::PathId;
 
 const TWO_PATHS: &str = r#"
 {
@@ -29,17 +29,17 @@ const TWO_PATHS: &str = r#"
 fn bulk_load_matches_scan_and_rejects_invalid_batches() {
     let limits = Limits::default();
     let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
     let facts = vec![
         Fact::new("user", "user-1", json!({})),
         Fact::new("order", "order-1", json!({ "userId":"user-1" })),
     ];
-    let state = State::load(&network, limits, facts.clone()).expect("batch should load");
+    let state = State::load(&index, limits, facts.clone()).expect("batch should load");
     let oracle = ScanOracle::new(facts).expect("oracle should load");
     assert_eq!(state.snapshot(), oracle.snapshot(&plan, &limits));
 
     let duplicate = State::load(
-        &network,
+        &index,
         limits,
         vec![
             Fact::new("user", "user-1", json!({})),
@@ -54,7 +54,7 @@ fn bulk_load_matches_scan_and_rejects_invalid_batches() {
         ..limits
     };
     let error = State::load(
-        &network,
+        &index,
         bounded,
         vec![
             Fact::new("user", "user-1", json!({})),
@@ -69,9 +69,9 @@ fn bulk_load_matches_scan_and_rejects_invalid_batches() {
 fn mutation_rebuilds_only_paths_for_the_changed_type() {
     let limits = Limits::default();
     let plan = compiler::from_json(TWO_PATHS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
     let mut state = State::load(
-        &network,
+        &index,
         limits,
         vec![
             Fact::new("order", "order-1", json!({ "active":false })),
@@ -109,11 +109,11 @@ fn mutation_rebuilds_only_paths_for_the_changed_type() {
 }
 
 #[test]
-fn unrelated_fact_lifecycle_does_not_rebuild_any_path() {
+fn unrelated_fact_does_not_rebuild_any_path() {
     let limits = Limits::default();
     let plan = compiler::from_json(TWO_PATHS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let before = [
         state.rebuild_count(PathId(0)),
         state.rebuild_count(PathId(1)),
@@ -155,12 +155,12 @@ fn unrelated_fact_lifecycle_does_not_rebuild_any_path() {
 fn earlier_quantified_candidate_regains_error_precedence() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
     let facts = vec![
         Fact::new("order", "order-1", json!({ "active":false })),
         Fact::new("order", "order-2", json!({ "active":true })),
     ];
-    let mut state = State::load(&network, limits, facts.clone()).expect("state should load");
+    let mut state = State::load(&index, limits, facts.clone()).expect("state should load");
     let mut oracle = ScanOracle::new(facts).expect("oracle should load");
 
     let change = FactChange::Update(Fact::new("order", "order-1", json!({ "active":1 })));
@@ -184,12 +184,12 @@ fn earlier_quantified_candidate_regains_error_precedence() {
 fn retracting_earlier_quantified_candidate_preserves_witness_order() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
     let facts = vec![
         Fact::new("order", "order-1", json!({ "active":false })),
         Fact::new("order", "order-2", json!({ "active":true })),
     ];
-    let mut state = State::load(&network, limits, facts.clone()).expect("state should load");
+    let mut state = State::load(&index, limits, facts.clone()).expect("state should load");
     let mut oracle = ScanOracle::new(facts).expect("oracle should load");
 
     let change = FactChange::Retract {
@@ -208,9 +208,9 @@ fn retracting_earlier_quantified_candidate_preserves_witness_order() {
 fn revision_overflow_preserves_fact_and_path_records() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
     let mut state = State::load(
-        &network,
+        &index,
         limits,
         vec![Fact::new("order", "order-1", json!({ "active":true }))],
     )
@@ -238,9 +238,9 @@ fn revision_overflow_preserves_fact_and_path_records() {
 fn propagation_limit_failure_restores_update_exactly() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
     let mut state = State::load(
-        &network,
+        &index,
         limits,
         vec![Fact::new("order", "order-1", json!({ "active":true }))],
     )

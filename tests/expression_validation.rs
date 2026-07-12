@@ -23,7 +23,7 @@ fn ordered_comparison_preserves_large_integer_precision() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "order",
@@ -32,7 +32,7 @@ fn ordered_comparison_preserves_large_integer_precision() {
         ))
         .expect("comparison should execute");
 
-    assert_eq!(output.matched.len(), 1);
+    assert_eq!(decision.matched.len(), 1);
 }
 
 #[test]
@@ -53,12 +53,12 @@ fn numeric_equality_treats_integer_and_float_as_one_number_type() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(Fact::new("value", "value-1", json!({ "number": 1 })))
         .expect("comparison should execute");
 
-    assert_eq!(output.matched.len(), 1);
+    assert_eq!(decision.matched.len(), 1);
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn mixed_integer_float_comparison_preserves_large_integer_precision() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "value",
@@ -92,7 +92,7 @@ fn mixed_integer_float_comparison_preserves_large_integer_precision() {
         ))
         .expect("comparison should execute");
 
-    assert_eq!(output.matched.len(), 1);
+    assert_eq!(decision.matched.len(), 1);
 }
 
 #[test]

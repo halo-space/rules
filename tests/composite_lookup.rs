@@ -28,7 +28,7 @@ fn composite_join_uses_all_components_and_preserves_order_under_budget() {
         max_candidate_visits: 15,
         ..Limits::default()
     };
-    let output = Engine::from_json_with_limits(COMPOSITE_RULE, limits)
+    let decision = Engine::from_json_with_limits(COMPOSITE_RULE, limits)
         .expect("rule should compile")
         .execute(vec![
             Fact::new(
@@ -80,7 +80,7 @@ fn composite_join_uses_all_components_and_preserves_order_under_budget() {
         ])
         .expect("composite lookup should stay within the candidate budget");
 
-    let bindings = output
+    let bindings = decision
         .matched
         .iter()
         .map(|matched| {
@@ -130,7 +130,7 @@ fn composite_join_can_resolve_different_previous_bindings() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("account", "account-a", json!({})),
@@ -154,7 +154,7 @@ fn composite_join_can_resolve_different_previous_bindings() {
         ])
         .expect("composite join should execute");
 
-    let bindings = output
+    let bindings = decision
         .matched
         .iter()
         .map(|matched| {

@@ -21,16 +21,16 @@ fn assign_action_updates_fact_and_records_updated_fact() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
 
-    assert_eq!(output.matched.len(), 1);
-    assert_eq!(output.updated_facts.len(), 1);
-    assert_eq!(output.updated_facts[0].path, "order.riskLevel");
-    assert_eq!(output.updated_facts[0].value, json!("high"));
-    assert_eq!(output.facts[0].data["riskLevel"], json!("high"));
+    assert_eq!(decision.matched.len(), 1);
+    assert_eq!(decision.updated_facts.len(), 1);
+    assert_eq!(decision.updated_facts[0].path, "order.riskLevel");
+    assert_eq!(decision.updated_facts[0].value, json!("high"));
+    assert_eq!(decision.facts[0].data["riskLevel"], json!("high"));
 }
 
 #[test]
@@ -53,13 +53,13 @@ fn explicit_data_path_can_update_fields_named_id_or_type() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "id": "business-1" })))
         .expect("execute should work");
 
-    assert_eq!(output.facts[0].id, "order-1");
-    assert_eq!(output.facts[0].data["id"], json!("business-2"));
+    assert_eq!(decision.facts[0].id, "order-1");
+    assert_eq!(decision.facts[0].data["id"], json!("business-2"));
 }
 
 #[test]
@@ -116,17 +116,17 @@ fn event_action_appends_event_with_rendered_payload() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
 
-    assert_eq!(output.events.len(), 1);
-    assert_eq!(output.events[0].name, "RiskDetected");
-    assert_eq!(output.events[0].payload["orderId"], json!("order-1"));
-    assert_eq!(output.events[0].payload["riskLevel"], json!("high"));
+    assert_eq!(decision.events.len(), 1);
+    assert_eq!(decision.events[0].name, "RiskDetected");
+    assert_eq!(decision.events[0].payload["orderId"], json!("order-1"));
+    assert_eq!(decision.events[0].payload["riskLevel"], json!("high"));
     assert_eq!(
-        output.events[0].payload["message"],
+        decision.events[0].payload["message"],
         json!("order order-1 is high")
     );
 }
@@ -153,7 +153,7 @@ fn event_can_render_the_whole_borrowed_fact_projection() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "order",
@@ -163,7 +163,7 @@ fn event_can_render_the_whole_borrowed_fact_projection() {
         .expect("rule should execute");
 
     assert_eq!(
-        output.events[0].payload["order"],
+        decision.events[0].payload["order"],
         json!({
             "id": "order-1",
             "type": "order",
@@ -201,13 +201,13 @@ fn invoke_action_appends_rendered_command() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
 
-    assert_eq!(output.invocations.len(), 1);
-    let invocation = &output.invocations[0];
+    assert_eq!(decision.invocations.len(), 1);
+    let invocation = &decision.invocations[0];
     assert_eq!(invocation.name, "risk.notify");
     assert_eq!(invocation.rule_id, "invoke_notify");
     assert_eq!(invocation.args["orderId"], json!("order-1"));
@@ -266,16 +266,16 @@ fn matching_uses_input_snapshot_while_actions_observe_prior_assignments() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "status": "new" })))
         .expect("execution should work");
 
-    assert_eq!(output.matched.len(), 2);
-    assert_eq!(output.events.len(), 1);
-    assert_eq!(output.events[0].name, "Observed");
-    assert_eq!(output.events[0].payload["status"], json!("approved"));
-    assert_eq!(output.facts[0].data["status"], json!("approved"));
+    assert_eq!(decision.matched.len(), 2);
+    assert_eq!(decision.events.len(), 1);
+    assert_eq!(decision.events[0].name, "Observed");
+    assert_eq!(decision.events[0].payload["status"], json!("approved"));
+    assert_eq!(decision.facts[0].data["status"], json!("approved"));
 }
 
 #[test]
@@ -314,7 +314,7 @@ fn arithmetic_and_functions_work_in_actions_and_templates() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "order",
@@ -323,7 +323,7 @@ fn arithmetic_and_functions_work_in_actions_and_templates() {
         ))
         .expect("rule should execute");
 
-    assert_eq!(output.facts[0].data["total"], json!(110));
-    assert_eq!(output.events[0].payload["total"], json!(110));
-    assert_eq!(output.events[0].payload["normalized"], json!("PAID"));
+    assert_eq!(decision.facts[0].data["total"], json!(110));
+    assert_eq!(decision.events[0].payload["total"], json!(110));
+    assert_eq!(decision.events[0].payload["normalized"], json!("PAID"));
 }

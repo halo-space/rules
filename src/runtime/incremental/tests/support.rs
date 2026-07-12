@@ -6,8 +6,8 @@ pub(super) fn assert_differential(input: &str, facts: Vec<Fact>) {
 
 pub(super) fn assert_differential_with_limits(input: &str, facts: Vec<Fact>, limits: Limits) {
     let plan = compiler::from_json(input, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("rules should build a network");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("rules should build an index");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let mut oracle = ScanOracle::new(Vec::new()).expect("empty oracle should be valid");
 
     assert_eq!(

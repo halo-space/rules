@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
-use rules::benchmark::Topology;
+use rules::benchmark::Lifecycle;
 use rules::{Fact, Limits};
 use serde_json::json;
 
@@ -15,14 +15,18 @@ pub(super) fn run(c: &mut Criterion, limits: Limits) {
 
     for count in CHECKPOINT_PATH_COUNTS {
         let source = rules_with_unrelated_paths(count);
-        let topology = Topology::from_json(&source, limits)
-            .expect("checkpoint topology with unrelated paths should compile");
+        let lifecycle = Lifecycle::from_json(&source, limits)
+            .expect("checkpoint lifecycle with unrelated paths should compile");
         let facts = facts_with_unrelated_paths(count);
         group.throughput(Throughput::Elements(1));
 
         group.bench_with_input(BenchmarkId::new("update", count), &facts, |b, facts| {
             b.iter_batched(
-                || topology.load(facts.clone()).expect("network should load"),
+                || {
+                    lifecycle
+                        .load(facts.clone())
+                        .expect("incremental matcher should load")
+                },
                 |mut runtime| {
                     runtime
                         .update(updated_order())
@@ -35,7 +39,11 @@ pub(super) fn run(c: &mut Criterion, limits: Limits) {
 
         group.bench_with_input(BenchmarkId::new("retract", count), &facts, |b, facts| {
             b.iter_batched(
-                || topology.load(facts.clone()).expect("network should load"),
+                || {
+                    lifecycle
+                        .load(facts.clone())
+                        .expect("incremental matcher should load")
+                },
                 |mut runtime| {
                     runtime
                         .retract("order", "order-0")

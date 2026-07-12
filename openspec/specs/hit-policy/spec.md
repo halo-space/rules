@@ -15,7 +15,7 @@ ascending, then binding sequence ascending.
 
 - GIVEN two matching rules with salience `10` and `1`
 - WHEN the engine executes with hit policy `all`
-- THEN the higher salience rule appears first in output matches
+- THEN the higher salience rule appears first in decision matches
 
 ### Requirement: first hit policy keeps first hit
 
@@ -25,7 +25,7 @@ The runtime SHALL keep only the first sorted hit for hit policy `first`.
 
 - GIVEN two matching rules
 - WHEN the rule set uses hit policy `first`
-- THEN output contains one matched rule
+- THEN decision contains one matched rule
 
 ### Requirement: priority hit policy keeps highest salience hits
 
@@ -37,7 +37,7 @@ The runtime SHALL keep all hits with the highest salience for hit policy
 - GIVEN three matching rules
 - AND two rules share the highest salience
 - WHEN the rule set uses hit policy `priority`
-- THEN output contains the two highest salience rules
+- THEN decision contains the two highest salience rules
 
 ### Requirement: unique hit policy rejects multiple hits
 

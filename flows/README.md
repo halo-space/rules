@@ -15,7 +15,7 @@ The M10.1 runtime is intentionally deterministic:
 
 Register the built-in `decision` factory to execute inline Rule IR. It accepts a
 message payload containing a JSON Fact array and emits `matched` or `unmatched`
-with the serialized `rules::Output` as its new payload.
+with the serialized `rules::Decision` as its new payload.
 
 ```bash
 RUSTUP_TOOLCHAIN=stable cargo run -p flows --example decision

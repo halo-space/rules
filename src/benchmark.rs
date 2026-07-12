@@ -4,26 +4,26 @@ use crate::compiler;
 use crate::error::{Error, ErrorCode};
 use crate::limits::Limits;
 use crate::model::Fact;
-use crate::runtime::network::{Network, State, Unsupported};
+use crate::runtime::incremental::{CompileError, Index, State};
 
-/// Precompiled topology used by internal Criterion scenarios.
+/// Compiled lifecycle fixture used by internal Criterion scenarios.
 #[doc(hidden)]
-pub struct Topology {
-    network: Network,
+pub struct Lifecycle {
+    index: Index,
     limits: Limits,
 }
 
-impl Topology {
-    /// Compiles a benchmark topology without constructing runtime state.
+impl Lifecycle {
+    /// Compiles a benchmark index without constructing runtime state.
     pub fn from_json(source: &str, limits: Limits) -> Result<Self, Error> {
         let plan = compiler::from_json(source, &limits)?;
-        let network = Network::compile(&plan).map_err(unsupported)?;
-        Ok(Self { network, limits })
+        let index = Index::compile(&plan).map_err(compile_error)?;
+        Ok(Self { index, limits })
     }
 
-    /// Loads Facts into fresh internal Network state.
+    /// Loads Facts into fresh incremental state.
     pub fn load(&self, facts: Vec<Fact>) -> Result<Runtime<'_>, Error> {
-        let state = State::load(&self.network, self.limits, facts)?;
+        let state = State::load(&self.index, self.limits, facts)?;
         Ok(Runtime { state })
     }
 }
@@ -51,12 +51,12 @@ impl Runtime<'_> {
     }
 }
 
-fn unsupported(error: Unsupported) -> Error {
+fn compile_error(error: CompileError) -> Error {
     match error {
-        Unsupported::PatternCount { rule_id, count } => Error::new(
+        CompileError::PatternCount { rule_id, count } => Error::new(
             ErrorCode::InvalidSchema,
             format!(
-                "benchmark Network requires non-empty rule `{rule_id}`, found {count} Patterns"
+                "incremental benchmark requires non-empty rule `{rule_id}`, found {count} Patterns"
             ),
         ),
     }

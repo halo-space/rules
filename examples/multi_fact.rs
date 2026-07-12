@@ -30,7 +30,7 @@ const RULES: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let output = Engine::from_json(RULES)?.execute(vec![
+    let decision = Engine::from_json(RULES)?.execute(vec![
         Fact::new("tenant", "tenant-a", json!({})),
         Fact::new(
             "user",
@@ -59,7 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
     ])?;
 
-    let bindings = output
+    let bindings = decision
         .matched
         .iter()
         .map(|matched| {

@@ -1,7 +1,7 @@
 pub(super) const SUPPORTED: &str = r#"
     {
       "schemaVersion": "1.0",
-      "id": "alpha_network_rules",
+      "id": "alpha_rules",
       "rules": [
         {
           "id": "large_order",
@@ -46,7 +46,7 @@ pub(super) const SUPPORTED: &str = r#"
 pub(super) const PRIORITY: &str = r#"
     {
       "schemaVersion": "1.0",
-      "id": "priority_alpha_network_rules",
+      "id": "priority_alpha_rules",
       "hitPolicy": "priority",
       "rules": [
         {
@@ -80,7 +80,7 @@ pub(super) const PRIORITY: &str = r#"
 pub(super) const STRICT_ORDER: &str = r#"
     {
       "schemaVersion": "1.0",
-      "id": "strict_alpha_network_rules",
+      "id": "strict_alpha_rules",
       "rules": [
         {
           "id": "first_rule",

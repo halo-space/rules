@@ -23,7 +23,7 @@ const RULE_JSON: &str = r#"
 "#;
 
 #[test]
-fn engine_from_json_execute_returns_output() {
+fn engine_from_json_execute_returns_decision() {
     let engine = Engine::from_json(RULE_JSON).expect("valid rule json");
     let facts = vec![Fact::new(
         "order",
@@ -33,29 +33,29 @@ fn engine_from_json_execute_returns_output() {
         }),
     )];
 
-    let output = engine.execute(facts.clone()).expect("execute should work");
+    let decision = engine.execute(facts.clone()).expect("execute should work");
 
-    assert_eq!(output.id, "order_risk_rules");
-    assert_eq!(output.version.as_deref(), Some("2026-07-09"));
-    assert_eq!(output.facts, facts);
-    assert_eq!(output.matched.len(), 1);
-    assert_eq!(output.matched[0].rule_id, "high_risk_order");
-    assert!(output.events.is_empty());
-    assert!(output.updated_facts.is_empty());
-    assert!(output.invocations.is_empty());
+    assert_eq!(decision.id, "order_risk_rules");
+    assert_eq!(decision.version.as_deref(), Some("2026-07-09"));
+    assert_eq!(decision.facts, facts);
+    assert_eq!(decision.matched.len(), 1);
+    assert_eq!(decision.matched[0].rule_id, "high_risk_order");
+    assert!(decision.events.is_empty());
+    assert!(decision.updated_facts.is_empty());
+    assert!(decision.invocations.is_empty());
 }
 
 #[test]
 fn evaluate_is_a_shortcut() {
-    let output = evaluate(
+    let decision = evaluate(
         RULE_JSON,
         Fact::new("order", "order-1", json!({ "amount": 10000 })),
     )
     .expect("evaluate should work");
 
-    assert_eq!(output.id, "order_risk_rules");
-    assert_eq!(output.facts.len(), 1);
-    assert_eq!(output.matched.len(), 1);
+    assert_eq!(decision.id, "order_risk_rules");
+    assert_eq!(decision.facts.len(), 1);
+    assert_eq!(decision.matched.len(), 1);
 }
 
 #[test]
@@ -69,9 +69,9 @@ fn engine_execute_does_not_match_when_where_is_false() {
         }),
     )];
 
-    let output = engine.execute(facts).expect("execute should work");
+    let decision = engine.execute(facts).expect("execute should work");
 
-    assert!(output.matched.is_empty());
+    assert!(decision.matched.is_empty());
 }
 
 #[test]
@@ -85,9 +85,9 @@ fn engine_execute_does_not_match_missing_fact_type() {
         }),
     )];
 
-    let output = engine.execute(facts).expect("execute should work");
+    let decision = engine.execute(facts).expect("execute should work");
 
-    assert!(output.matched.is_empty());
+    assert!(decision.matched.is_empty());
 }
 
 #[test]
@@ -209,12 +209,12 @@ fn policy_sorts_by_salience_desc_then_sequence_asc() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
 
-    let matched: Vec<_> = output
+    let matched: Vec<_> = decision
         .matched
         .iter()
         .map(|matched| matched.rule_id.as_str())
@@ -247,13 +247,13 @@ fn hit_policy_first_keeps_first_hit() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
 
-    assert_eq!(output.matched.len(), 1);
-    assert_eq!(output.matched[0].rule_id, "high");
+    assert_eq!(decision.matched.len(), 1);
+    assert_eq!(decision.matched[0].rule_id, "high");
 }
 
 #[test]
@@ -286,12 +286,12 @@ fn hit_policy_priority_keeps_highest_salience_hits() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
 
-    let matched: Vec<_> = output
+    let matched: Vec<_> = decision
         .matched
         .iter()
         .map(|matched| matched.rule_id.as_str())

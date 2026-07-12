@@ -1,12 +1,12 @@
 pub(crate) mod compiled;
 mod fact;
-mod output;
 mod plan;
 pub(crate) mod raw;
+mod result;
 pub(crate) mod typed;
 
 pub use fact::Fact;
-pub use output::{Event, FactRef, Invocation, Matched, Output, UpdatedFact};
+pub use result::{Decision, Event, FactRef, Invocation, Matched, UpdatedFact};
 
 pub(crate) use compiled::Compiled;
 pub(crate) use plan::Plan;

@@ -7,7 +7,7 @@ use super::Fact;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Output {
+pub struct Decision {
     pub id: String,
     pub version: Option<String>,
     pub matched: Vec<Matched>,
@@ -17,7 +17,7 @@ pub struct Output {
     pub facts: Vec<Fact>,
 }
 
-impl Output {
+impl Decision {
     pub(crate) fn from_parts(
         id: String,
         version: Option<String>,

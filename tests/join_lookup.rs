@@ -24,7 +24,7 @@ fn equality_join_preserves_binding_and_candidate_order() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({})),
@@ -52,7 +52,7 @@ fn equality_join_preserves_binding_and_candidate_order() {
         ])
         .expect("rule should execute");
 
-    let bindings = output
+    let bindings = decision
         .matched
         .iter()
         .map(|matched| {
@@ -100,7 +100,7 @@ fn numeric_join_uses_lookup_and_preserves_representation_and_order() {
         ..Limits::default()
     };
 
-    let output = Engine::from_json_with_limits(input, limits)
+    let decision = Engine::from_json_with_limits(input, limits)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({ "key": 1.0 })),
@@ -132,7 +132,7 @@ fn numeric_join_uses_lookup_and_preserves_representation_and_order() {
         ])
         .expect("numeric lookup should stay within the candidate budget");
 
-    let bindings = output
+    let bindings = decision
         .matched
         .iter()
         .map(|matched| {
@@ -177,7 +177,7 @@ fn numeric_lookup_preserves_large_integer_precision_boundaries() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new(
@@ -205,7 +205,7 @@ fn numeric_lookup_preserves_large_integer_precision_boundaries() {
         ])
         .expect("numeric boundary join should execute");
 
-    let bindings = output
+    let bindings = decision
         .matched
         .iter()
         .map(|matched| {
@@ -248,7 +248,7 @@ fn false_join_short_circuits_invalid_later_alpha_predicate() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({})),
@@ -265,8 +265,8 @@ fn false_join_short_circuits_invalid_later_alpha_predicate() {
         ])
         .expect("false Join should skip the invalid later predicate");
 
-    assert_eq!(output.matched.len(), 1);
-    assert_eq!(output.matched[0].bindings["order"].id, "order-matched");
+    assert_eq!(decision.matched.len(), 1);
+    assert_eq!(decision.matched[0].bindings["order"].id, "order-matched");
 }
 
 #[test]

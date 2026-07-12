@@ -25,11 +25,11 @@ const RULES: &str = r#"
 
 fn main() -> Result<(), Box<dyn Error>> {
     let engine = Engine::from_json(RULES)?;
-    let output = engine.execute(Fact::new("order", "order-1", json!({ "amount": 12_000 })))?;
+    let decision = engine.execute(Fact::new("order", "order-1", json!({ "amount": 12_000 })))?;
 
-    assert_eq!(output.matched.len(), 1);
-    assert_eq!(output.matched[0].rule_id, "high_risk_order");
-    println!("{}", serde_json::to_string_pretty(&output)?);
+    assert_eq!(decision.matched.len(), 1);
+    assert_eq!(decision.matched[0].rule_id, "high_risk_order");
+    println!("{}", serde_json::to_string_pretty(&decision)?);
 
     Ok(())
 }

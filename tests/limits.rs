@@ -362,14 +362,14 @@ fn candidate_visit_limits_do_not_split_cache_entries() {
 
 #[test]
 fn one_shot_evaluation_accepts_explicit_limits() {
-    let output = evaluate_with_limits(
+    let decision = evaluate_with_limits(
         pattern_rules(None),
         Fact::new("value", "value-0", json!({ "group": "same" })),
         Limits::default(),
     )
     .expect("one-shot evaluation should work");
 
-    assert_eq!(output.matched.len(), 1);
+    assert_eq!(decision.matched.len(), 1);
 }
 
 fn facts(count: usize) -> Vec<Fact> {

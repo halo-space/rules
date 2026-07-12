@@ -22,7 +22,7 @@ struct Config {
     rules: Value,
 }
 
-struct Decision {
+struct Evaluator {
     engine: Engine,
     routes: Vec<Route>,
 }
@@ -47,14 +47,14 @@ impl ComponentFactory for Factory {
                 format!("cannot compile decision rules: {error}"),
             )
         })?;
-        Ok(Arc::new(Decision {
+        Ok(Arc::new(Evaluator {
             engine,
             routes: vec![Route::new(MATCHED)?, Route::new(UNMATCHED)?],
         }))
     }
 }
 
-impl Component for Decision {
+impl Component for Evaluator {
     fn routes(&self) -> &[Route] {
         &self.routes
     }
@@ -68,21 +68,21 @@ impl Component for Decision {
                     format!("decision payload must be a Fact array: {error}"),
                 )
             })?;
-            let output = self.engine.execute(facts).map_err(|error| {
+            let decision = self.engine.execute(facts).map_err(|error| {
                 Error::new(
                     ErrorCode::ComponentExecution,
                     format!("decision execution failed: {error}"),
                 )
             })?;
-            let selected = if output.matched.is_empty() {
+            let selected = if decision.matched.is_empty() {
                 UNMATCHED
             } else {
                 MATCHED
             };
-            let payload = serde_json::to_value(output).map_err(|error| {
+            let payload = serde_json::to_value(decision).map_err(|error| {
                 Error::new(
                     ErrorCode::ComponentExecution,
-                    format!("cannot serialize decision output: {error}"),
+                    format!("cannot serialize decision: {error}"),
                 )
             })?;
             Ok(Outcome::Emit(vec![Emission::new(

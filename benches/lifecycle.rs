@@ -6,7 +6,7 @@ mod fixture;
 use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use rules::benchmark::Topology;
+use rules::benchmark::Lifecycle;
 use rules::{Engine, Fact, Limits};
 use serde_json::json;
 
@@ -15,30 +15,34 @@ use fixture::{
     facts_with_unrelated_paths, rules_with_unrelated_paths,
 };
 
-fn lifecycle(c: &mut Criterion) {
+fn run(c: &mut Criterion) {
     let limits = Limits::default();
     let engine =
         Engine::from_json_with_limits(JOIN, limits).expect("benchmark rule should compile");
-    let topology = Topology::from_json(JOIN, limits).expect("benchmark topology should compile");
-    cold(c, &engine, &topology);
-    mutation(c, &engine, &topology);
-    unrelated_facts(c, &topology);
+    let lifecycle = Lifecycle::from_json(JOIN, limits).expect("benchmark lifecycle should compile");
+    cold(c, &engine, &lifecycle);
+    mutation(c, &engine, &lifecycle);
+    unrelated_facts(c, &lifecycle);
     unrelated_paths(c, limits);
     checkpoint::run(c, limits);
 }
 
-fn unrelated_facts(c: &mut Criterion, topology: &Topology) {
+fn unrelated_facts(c: &mut Criterion, lifecycle: &Lifecycle) {
     let mut unrelated = c.benchmark_group("lifecycle/unrelated");
     configure(&mut unrelated);
     for size in SIZES {
         let facts = facts_with_noise(size);
         unrelated.throughput(Throughput::Elements(1));
         unrelated.bench_with_input(
-            BenchmarkId::new("network_update", size),
+            BenchmarkId::new("incremental_update", size),
             &facts,
             |b, facts| {
                 b.iter_batched(
-                    || topology.load(facts.clone()).expect("network should load"),
+                    || {
+                        lifecycle
+                            .load(facts.clone())
+                            .expect("incremental matcher should load")
+                    },
                     |mut runtime| {
                         runtime
                             .update(Fact::new(
@@ -47,7 +51,11 @@ fn unrelated_facts(c: &mut Criterion, topology: &Topology) {
                                 json!({ "userId":"user-1", "active":true }),
                             ))
                             .expect("update should succeed");
-                        black_box(runtime.matched().expect("network should settle"))
+                        black_box(
+                            runtime
+                                .matched()
+                                .expect("incremental matcher should settle"),
+                        )
                     },
                     BatchSize::SmallInput,
                 );
@@ -62,16 +70,20 @@ fn unrelated_paths(c: &mut Criterion, limits: Limits) {
     configure(&mut unrelated);
     for count in UNRELATED_PATH_COUNTS {
         let source = rules_with_unrelated_paths(count);
-        let topology = Topology::from_json(&source, limits)
-            .expect("benchmark topology with unrelated paths should compile");
+        let lifecycle = Lifecycle::from_json(&source, limits)
+            .expect("benchmark lifecycle with unrelated paths should compile");
         let facts = facts_with_unrelated_paths(count);
         unrelated.throughput(Throughput::Elements(1));
         unrelated.bench_with_input(
-            BenchmarkId::new("network_update", count),
+            BenchmarkId::new("incremental_update", count),
             &facts,
             |b, facts| {
                 b.iter_batched(
-                    || topology.load(facts.clone()).expect("network should load"),
+                    || {
+                        lifecycle
+                            .load(facts.clone())
+                            .expect("incremental matcher should load")
+                    },
                     |mut runtime| {
                         runtime
                             .update(Fact::new(
@@ -80,7 +92,11 @@ fn unrelated_paths(c: &mut Criterion, limits: Limits) {
                                 json!({ "userId":"user-1", "active":true }),
                             ))
                             .expect("update should succeed");
-                        black_box(runtime.matched().expect("network should settle"))
+                        black_box(
+                            runtime
+                                .matched()
+                                .expect("incremental matcher should settle"),
+                        )
                     },
                     BatchSize::SmallInput,
                 );
@@ -90,7 +106,7 @@ fn unrelated_paths(c: &mut Criterion, limits: Limits) {
     unrelated.finish();
 }
 
-fn cold(c: &mut Criterion, engine: &Engine, topology: &Topology) {
+fn cold(c: &mut Criterion, engine: &Engine, lifecycle: &Lifecycle) {
     let mut cold = c.benchmark_group("lifecycle/cold");
     configure(&mut cold);
 
@@ -106,12 +122,18 @@ fn cold(c: &mut Criterion, engine: &Engine, topology: &Topology) {
                 BatchSize::SmallInput,
             );
         });
-        cold.bench_with_input(BenchmarkId::new("network", size), &facts, |b, facts| {
+        cold.bench_with_input(BenchmarkId::new("incremental", size), &facts, |b, facts| {
             b.iter_batched(
                 || facts.clone(),
                 |facts| {
-                    let runtime = topology.load(facts).expect("network should load");
-                    black_box(runtime.matched().expect("network should settle"))
+                    let runtime = lifecycle
+                        .load(facts)
+                        .expect("incremental matcher should load");
+                    black_box(
+                        runtime
+                            .matched()
+                            .expect("incremental matcher should settle"),
+                    )
                 },
                 BatchSize::SmallInput,
             );
@@ -120,18 +142,22 @@ fn cold(c: &mut Criterion, engine: &Engine, topology: &Topology) {
     cold.finish();
 }
 
-fn mutation(c: &mut Criterion, engine: &Engine, topology: &Topology) {
+fn mutation(c: &mut Criterion, engine: &Engine, lifecycle: &Lifecycle) {
     let mut mutation = c.benchmark_group("lifecycle/mutation");
     configure(&mut mutation);
     for size in SIZES {
         let facts = facts(size);
         mutation.throughput(Throughput::Elements(1));
         mutation.bench_with_input(
-            BenchmarkId::new("network_update", size),
+            BenchmarkId::new("incremental_update", size),
             &facts,
             |b, facts| {
                 b.iter_batched(
-                    || topology.load(facts.clone()).expect("network should load"),
+                    || {
+                        lifecycle
+                            .load(facts.clone())
+                            .expect("incremental matcher should load")
+                    },
                     |mut runtime| {
                         runtime
                             .update(Fact::new(
@@ -140,7 +166,11 @@ fn mutation(c: &mut Criterion, engine: &Engine, topology: &Topology) {
                                 json!({ "userId": "user-1", "active": true }),
                             ))
                             .expect("update should succeed");
-                        black_box(runtime.matched().expect("network should settle"))
+                        black_box(
+                            runtime
+                                .matched()
+                                .expect("incremental matcher should settle"),
+                        )
                     },
                     BatchSize::SmallInput,
                 );
@@ -162,16 +192,24 @@ fn mutation(c: &mut Criterion, engine: &Engine, topology: &Topology) {
             );
         });
         mutation.bench_with_input(
-            BenchmarkId::new("network_retract", size),
+            BenchmarkId::new("incremental_retract", size),
             &facts,
             |b, facts| {
                 b.iter_batched(
-                    || topology.load(facts.clone()).expect("network should load"),
+                    || {
+                        lifecycle
+                            .load(facts.clone())
+                            .expect("incremental matcher should load")
+                    },
                     |mut runtime| {
                         runtime
                             .retract("order", "order-0")
                             .expect("retract should succeed");
-                        black_box(runtime.matched().expect("network should settle"))
+                        black_box(
+                            runtime
+                                .matched()
+                                .expect("incremental matcher should settle"),
+                        )
                     },
                     BatchSize::SmallInput,
                 );
@@ -198,5 +236,5 @@ fn mutation(c: &mut Criterion, engine: &Engine, topology: &Topology) {
     mutation.finish();
 }
 
-criterion_group!(benches, lifecycle);
+criterion_group!(benches, run);
 criterion_main!(benches);

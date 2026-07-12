@@ -6,10 +6,10 @@ use crate::model::Cardinality;
 use super::super::memory::FactHandle;
 use super::budget::Visits;
 use super::cardinality::{Frontier, Quantifier, Transition, is_alpha_only};
-use super::evaluation::evaluate_condition;
 use super::keys::{Evaluation as CandidateKey, Frontier as FrontierKey};
-use super::state::State;
-use super::topology::{Entry, PathId};
+use super::layout::{Entry, PathId};
+use super::predicate::evaluate_condition;
+use super::store::State;
 
 impl State<'_> {
     pub(super) fn rebuild_paths(&mut self, paths: &BTreeSet<PathId>) -> Result<(), Error> {
@@ -20,14 +20,14 @@ impl State<'_> {
                 self.rebuilds[path_id.0] += 1;
             }
             self.seed_path(*path_id, 0, &[])?;
-            let pattern_count = self.network.paths[path_id.0].patterns.len();
+            let pattern_count = self.index.paths[path_id.0].patterns.len();
             for pattern_index in 0..pattern_count {
-                let fact_type = self.network.paths[path_id.0].patterns[pattern_index]
+                let fact_type = self.index.paths[path_id.0].patterns[pattern_index]
                     .fact_type
                     .clone();
                 let candidates = self.memory.candidate_handles(&fact_type).to_vec();
                 for candidate in candidates {
-                    self.propagate(
+                    self.visit_entry(
                         Entry {
                             path: *path_id,
                             pattern_index,
@@ -47,7 +47,7 @@ impl State<'_> {
         pattern_index: usize,
         prefix: &[FactHandle],
     ) -> Result<(), Error> {
-        let Some(stage) = self.network.paths[path_id.0].patterns.get(pattern_index) else {
+        let Some(stage) = self.index.paths[path_id.0].patterns.get(pattern_index) else {
             return Ok(());
         };
         let quantifier = match stage.cardinality {
@@ -55,7 +55,7 @@ impl State<'_> {
             Cardinality::Exists => Quantifier::Exists,
             Cardinality::Not => Quantifier::Not,
         };
-        let key = FrontierKey::new(&self.network.paths[path_id.0], pattern_index, prefix);
+        let key = FrontierKey::new(&self.index.paths[path_id.0], pattern_index, prefix);
         self.store_frontier(path_id, key, Frontier::Open { next_candidate: 0 })?;
         if quantifier == Quantifier::Not {
             self.seed_path(path_id, pattern_index + 1, prefix)?;
@@ -63,13 +63,13 @@ impl State<'_> {
         Ok(())
     }
 
-    fn propagate(
+    fn visit_entry(
         &mut self,
         entry: Entry,
         inserted: FactHandle,
         visits: &mut Visits,
     ) -> Result<(), Error> {
-        let mut prefix = Vec::with_capacity(self.network.paths[entry.path.0].patterns.len());
+        let mut prefix = Vec::with_capacity(self.index.paths[entry.path.0].patterns.len());
         self.walk(entry, inserted, 0, &mut prefix, visits)
     }
 
@@ -81,7 +81,7 @@ impl State<'_> {
         prefix: &mut Vec<FactHandle>,
         visits: &mut Visits,
     ) -> Result<(), Error> {
-        let Some(stage) = self.network.paths[entry.path.0].patterns.get(pattern_index) else {
+        let Some(stage) = self.index.paths[entry.path.0].patterns.get(pattern_index) else {
             return Ok(());
         };
         match stage.cardinality {
@@ -113,7 +113,7 @@ impl State<'_> {
         prefix: &mut Vec<FactHandle>,
         visits: &mut Visits,
     ) -> Result<(), Error> {
-        let path = &self.network.paths[entry.path.0];
+        let path = &self.index.paths[entry.path.0];
         let candidates = if pattern_index == entry.pattern_index {
             vec![inserted]
         } else {
@@ -156,7 +156,7 @@ impl State<'_> {
         let continue_path = if pattern_index == entry.pattern_index {
             transition.activated()
         } else {
-            transition.output()
+            transition.active()
         };
         if continue_path {
             self.walk(entry, inserted, pattern_index + 1, prefix, visits)?;
@@ -172,7 +172,7 @@ impl State<'_> {
         quantifier: Quantifier,
         visits: &mut Visits,
     ) -> Result<Transition, Error> {
-        let path = &self.network.paths[path_id.0];
+        let path = &self.index.paths[path_id.0];
         let key = FrontierKey::new(path, pattern_index, prefix);
         let mut frontier = self.derived[path_id.0]
             .frontiers
@@ -182,7 +182,7 @@ impl State<'_> {
         if let Some(handle) = frontier.stopped_at() {
             debug_assert!(self.memory.fact(handle).is_some());
         }
-        let before = frontier.output(quantifier);
+        let before = frontier.active(quantifier);
 
         if let Frontier::Open { next_candidate } = frontier {
             let candidates = self
@@ -214,7 +214,7 @@ impl State<'_> {
             }
         }
 
-        let after = frontier.output(quantifier);
+        let after = frontier.active(quantifier);
         self.store_frontier(path_id, key, frontier)?;
         Ok(Transition::between(before, after))
     }
@@ -226,7 +226,7 @@ impl State<'_> {
         prefix: &[FactHandle],
         candidate: FactHandle,
     ) -> Result<bool, Error> {
-        let stage = &self.network.paths[path_id.0].patterns[pattern_index];
+        let stage = &self.index.paths[path_id.0].patterns[pattern_index];
         let Some(condition) = stage.condition.as_ref() else {
             return Ok(true);
         };
@@ -237,7 +237,7 @@ impl State<'_> {
                 return result.clone();
             }
             let result = evaluate_condition(
-                &self.network.paths[path_id.0],
+                &self.index.paths[path_id.0],
                 pattern_index,
                 prefix,
                 candidate,
@@ -250,7 +250,7 @@ impl State<'_> {
         }
 
         evaluate_condition(
-            &self.network.paths[path_id.0],
+            &self.index.paths[path_id.0],
             pattern_index,
             prefix,
             candidate,

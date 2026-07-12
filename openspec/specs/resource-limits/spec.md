@@ -3,7 +3,7 @@
 ## Purpose
 
 Define configurable compilation and execution boundaries that fail explicitly
-without truncating successful rule output or changing Plan semantics.
+without truncating successful rule decision or changing Plan semantics.
 ## Requirements
 ### Requirement: engine construction has finite default limits
 
@@ -65,7 +65,7 @@ Pattern would exceed `max_bindings`.
 - GIVEN two unconstrained Patterns whose candidates form a Cartesian product
 - WHEN the product exceeds `max_bindings`
 - THEN execution fails with `ResourceLimitExceeded`
-- AND no partial Output is returned
+- AND no partial Decision is returned
 
 #### Scenario: checked Cartesian growth
 
@@ -131,7 +131,7 @@ provides more Facts than `max_facts`.
 - AND an input containing one Fact beyond that limit
 - WHEN `Engine::execute` is called
 - THEN execution fails with `ResourceLimitExceeded`
-- AND no Memory index or partial Output is built
+- AND no Memory index or partial Decision is built
 
 ### Requirement: aggregate matcher candidate visits are bounded
 
@@ -172,7 +172,7 @@ max_candidate_visits, max_bindings, and max_hits in canonical settling order.
 
 ### Requirement: production integration waits for propagation-time bounds
 
-The candidate Network SHALL remain test-only until actual predicate propagation
+The incremental matcher SHALL remain test-only until actual predicate propagation
 work is bounded when it occurs rather than only during later settling.
 
 #### Scenario: candidate visit limit is small
@@ -204,7 +204,7 @@ candidate-visit and aggregate-hit boundary as ScanOracle.
 - GIVEN a multi-Pattern Join requires more candidate visits than allowed
 - WHEN both models settle
 - THEN both return ResourceLimitExceeded
-- AND neither truncates successful output
+- AND neither truncates successful decision
 
 ### Requirement: quantified candidate accounting short-circuits
 
@@ -219,7 +219,7 @@ or strict error and SHALL NOT charge suppressed later candidates.
 - THEN only work through the witness consumes candidate visits
 - AND the later candidate neither consumes budget nor reports its error
 
-### Requirement: quantified output uses existing binding limits
+### Requirement: quantified paths use existing binding limits
 
 Exists and not SHALL retain or remove incoming prefixes without multiplying
 them, and every retained prefix SHALL remain subject to max_bindings.

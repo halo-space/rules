@@ -94,12 +94,12 @@ fn omitted_fields_and_nullable_reserved_groups_remain_valid() {
     input["rules"][0]["agendaGroup"] = Value::Null;
     input["rules"][0]["activationGroup"] = Value::Null;
 
-    let output = Engine::from_json(input.to_string())
+    let decision = Engine::from_json(input.to_string())
         .expect("omitted defaults and nullable groups should compile")
         .execute(Fact::new("value", "value-1", json!({})))
         .expect("default one cardinality should execute");
 
-    assert_eq!(output.matched.len(), 1);
+    assert_eq!(decision.matched.len(), 1);
 }
 
 fn minimal_rule_ir() -> Value {
@@ -175,13 +175,13 @@ fn disabled_rule_does_not_match_or_execute_actions() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(Fact::new("order", "order-1", json!({ "status": "new" })))
         .expect("execution should succeed");
 
-    assert!(output.matched.is_empty());
-    assert_eq!(output.facts[0].data["status"], json!("new"));
+    assert!(decision.matched.is_empty());
+    assert_eq!(decision.facts[0].data["status"], json!("new"));
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn previous_pattern_can_be_used_for_multi_fact_join() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("join should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({ "level": "vip" })),
@@ -322,10 +322,10 @@ fn previous_pattern_can_be_used_for_multi_fact_join() {
         ])
         .expect("join should execute");
 
-    assert_eq!(output.matched.len(), 1);
-    assert_eq!(output.matched[0].rule_id, "vip_order");
-    assert_eq!(output.matched[0].bindings["user"].id, "user-1");
-    assert_eq!(output.matched[0].bindings["order"].id, "order-1");
+    assert_eq!(decision.matched.len(), 1);
+    assert_eq!(decision.matched[0].rule_id, "vip_order");
+    assert_eq!(decision.matched[0].bindings["user"].id, "user-1");
+    assert_eq!(decision.matched[0].bindings["order"].id, "order-1");
 }
 
 #[test]

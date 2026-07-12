@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use rules::{Engine, ErrorCode, Fact, Output};
+use rules::{Decision, Engine, ErrorCode, Fact};
 use serde_json::json;
 
 fn rules(policy: &str) -> String {
@@ -26,12 +26,12 @@ fn rules(policy: &str) -> String {
     .to_string()
 }
 
-fn execute(policy: &str) -> Result<Output, rules::Error> {
+fn execute(policy: &str) -> Result<Decision, rules::Error> {
     Engine::from_json(rules(policy))?.execute(Fact::new("order", "order-1", json!({})))
 }
 
-fn rule_ids(output: &Output) -> Vec<&str> {
-    output
+fn rule_ids(decision: &Decision) -> Vec<&str> {
+    decision
         .matched
         .iter()
         .map(|matched| matched.rule_id.as_str())

@@ -5,13 +5,13 @@ use super::*;
 fn update_replaces_join_derivations_without_changing_order() {
     let limits = Limits::default();
     let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
     let initial = vec![
         Fact::new("user", "user-1", json!({})),
         Fact::new("user", "user-2", json!({})),
         Fact::new("order", "order-1", json!({ "userId": "user-1" })),
     ];
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let mut oracle = ScanOracle::new(Vec::new()).expect("oracle should initialize");
     for fact in initial {
         apply_change(
@@ -41,14 +41,14 @@ fn update_replaces_join_derivations_without_changing_order() {
 fn retract_removes_only_dependent_join() {
     let limits = Limits::default();
     let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
     let facts = vec![
         Fact::new("user", "user-1", json!({})),
         Fact::new("user", "user-2", json!({})),
         Fact::new("order", "order-1", json!({ "userId": "user-1" })),
         Fact::new("order", "order-2", json!({ "userId": "user-2" })),
     ];
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let mut oracle = ScanOracle::new(Vec::new()).expect("oracle should initialize");
     for fact in facts {
         apply_change(
@@ -80,8 +80,8 @@ fn retract_removes_only_dependent_join() {
 fn exists_witness_rewinds_after_retract_and_update() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let mut oracle = ScanOracle::new(Vec::new()).expect("oracle should initialize");
 
     for id in ["order-1", "order-2"] {
@@ -123,8 +123,8 @@ fn exists_witness_rewinds_after_retract_and_update() {
 fn not_frontier_reactivates_after_witness_retract() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_NOT, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let mut oracle = ScanOracle::new(Vec::new()).expect("oracle should initialize");
 
     apply_change(
@@ -159,11 +159,11 @@ fn not_frontier_reactivates_after_witness_retract() {
 }
 
 #[test]
-fn missing_lifecycle_target_preserves_state() {
+fn missing_target_preserves_state() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     state
         .insert(Fact::new("order", "order-1", json!({ "active": true })))
         .expect("insert should succeed");
@@ -187,8 +187,8 @@ fn missing_lifecycle_target_preserves_state() {
 fn update_recomputes_strict_errors_in_candidate_order() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let mut oracle = ScanOracle::new(Vec::new()).expect("oracle should initialize");
 
     apply_change(
@@ -224,11 +224,11 @@ fn update_recomputes_strict_errors_in_candidate_order() {
 }
 
 #[test]
-fn seeded_lifecycle_sequence_matches_scan_after_every_change() {
+fn seeded_sequence_matches_scan_after_every_change() {
     let limits = Limits::default();
     let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let mut oracle = ScanOracle::new(Vec::new()).expect("oracle should initialize");
 
     for id in ["user-1", "user-2"] {

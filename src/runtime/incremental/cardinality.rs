@@ -16,7 +16,7 @@ pub(super) enum Frontier {
 }
 
 impl Frontier {
-    pub(super) const fn output(self, quantifier: Quantifier) -> bool {
+    pub(super) const fn active(self, quantifier: Quantifier) -> bool {
         matches!(
             (quantifier, self),
             (Quantifier::Exists, Self::Witness { .. }) | (Quantifier::Not, Self::Open { .. })
@@ -33,7 +33,7 @@ impl Frontier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Transition {
-    Stable { output: bool },
+    Stable { active: bool },
     Activated,
     Deactivated,
 }
@@ -43,13 +43,13 @@ impl Transition {
         match (before, after) {
             (false, true) => Self::Activated,
             (true, false) => Self::Deactivated,
-            (false, false) | (true, true) => Self::Stable { output: after },
+            (false, false) | (true, true) => Self::Stable { active: after },
         }
     }
 
-    pub(super) const fn output(self) -> bool {
+    pub(super) const fn active(self) -> bool {
         match self {
-            Self::Stable { output } => output,
+            Self::Stable { active } => active,
             Self::Activated => true,
             Self::Deactivated => false,
         }
@@ -77,7 +77,7 @@ pub(super) const fn quantifier(cardinality: Cardinality) -> Option<Quantifier> {
     }
 }
 
-pub(super) const fn quantified_output(quantifier: Quantifier, found: bool) -> bool {
+pub(super) const fn quantifier_active(quantifier: Quantifier, found: bool) -> bool {
     match quantifier {
         Quantifier::Exists => found,
         Quantifier::Not => !found,

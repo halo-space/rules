@@ -4,13 +4,13 @@ use crate::limits::Limits;
 
 use super::super::memory::{FactHandle, Memory};
 use super::derived::{Records, Usage};
-use super::topology::Network;
+use super::layout::Index;
 #[cfg(test)]
-use super::topology::PathId;
+use super::layout::PathId;
 
 #[derive(Debug)]
 pub(crate) struct State<'a> {
-    pub(super) network: &'a Network,
+    pub(super) index: &'a Index,
     pub(super) memory: Memory,
     pub(super) identities: HashMap<(String, String), FactHandle>,
     pub(super) derived: Vec<Records>,
@@ -21,18 +21,16 @@ pub(crate) struct State<'a> {
 }
 
 impl<'a> State<'a> {
-    pub(super) fn empty(network: &'a Network, limits: Limits) -> Self {
+    pub(super) fn empty(index: &'a Index, limits: Limits) -> Self {
         Self {
-            network,
+            index,
             memory: Memory::empty(),
             identities: HashMap::new(),
-            derived: (0..network.paths.len())
-                .map(|_| Records::default())
-                .collect(),
+            derived: (0..index.paths.len()).map(|_| Records::default()).collect(),
             usage: Usage::default(),
             limits,
             #[cfg(test)]
-            rebuilds: vec![0; network.paths.len()],
+            rebuilds: vec![0; index.paths.len()],
         }
     }
 

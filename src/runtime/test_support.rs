@@ -2,9 +2,9 @@ use crate::error::{Error, ErrorCode};
 use crate::limits::{Limits, resource_limit_error};
 use crate::model::{Fact, Plan};
 
+use super::incremental::Matches;
 use super::input::validate_facts;
 use super::memory::Memory;
-use super::network::MatchSnapshot;
 use super::{apply_policy, match_rules};
 
 #[derive(Debug, Clone)]
@@ -62,7 +62,7 @@ impl ScanOracle {
         Ok(())
     }
 
-    pub(crate) fn snapshot(&self, plan: &Plan, limits: &Limits) -> Result<MatchSnapshot, Error> {
+    pub(crate) fn snapshot(&self, plan: &Plan, limits: &Limits) -> Result<Matches, Error> {
         if self.facts.len() > limits.max_facts {
             return Err(resource_limit_error(
                 "facts",
@@ -74,7 +74,7 @@ impl ScanOracle {
         let memory = Memory::new(self.facts.clone());
         let hits = match_rules(plan.rules(), &memory, limits)?;
         let hits = apply_policy(hits, plan.hit_policy())?;
-        Ok(MatchSnapshot::from_hits(&hits, &memory))
+        Ok(Matches::from_hits(&hits, &memory))
     }
 }
 

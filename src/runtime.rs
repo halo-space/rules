@@ -11,7 +11,7 @@ mod policy;
 mod template;
 
 #[cfg(any(test, feature = "internal-bench"))]
-pub(crate) mod network;
+pub(crate) mod incremental;
 #[cfg(test)]
 mod test_support;
 

@@ -1,5 +1,5 @@
 use super::super::memory::FactHandle;
-use super::topology::Path;
+use super::layout::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct Evaluation {

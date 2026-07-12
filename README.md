@@ -53,8 +53,8 @@ let rule_json = r#"
 "#;
 
 let engine = Engine::from_json(rule_json)?;
-let output = engine.execute(vec![Fact::new("order", "order-1", json!({ "amount": 10000 }))])?;
-assert_eq!(output.matched[0].rule_id, "high_risk_order");
+let decision = engine.execute(vec![Fact::new("order", "order-1", json!({ "amount": 10000 }))])?;
+assert_eq!(decision.matched[0].rule_id, "high_risk_order");
 ```
 
 ## Examples
@@ -81,11 +81,11 @@ use rules::Cache;
 
 let cache = Cache::new(128)?;
 let engine = Engine::from_json_cached(rule_json, &cache)?;
-let output = engine.execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))?;
+let decision = engine.execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))?;
 ```
 
 `Engine::from_json` remains uncached. The cache stores immutable Plans only;
-facts and execution output are isolated per `execute` call.
+facts and execution decision are isolated per `execute` call.
 
 Compilation and execution use finite defaults. Applications can override them
 without adding operational fields to Rule IR:
@@ -107,13 +107,13 @@ let engine = Engine::from_json_with_limits(rule_json, limits)?;
 Expression source, tokens, parser/AST depth, and AST nodes are checked during
 construction. Fact count, matcher candidate visits, partial bindings, and
 aggregate hits are checked during execution; an excess returns
-`ResourceLimitExceeded` and never a truncated `Output`.
+`ResourceLimitExceeded` and never a truncated `Decision`.
 
 Compilation limits apply independently to each expression. The current engine
 does not impose aggregate Rule JSON, rule-count, or total-AST limits because
 rule definitions are treated as controlled configuration.
 
-`invoke` renders a directed command into `Output.invocations`; the host or a
+`invoke` renders a directed command into `Decision.invocations`; the host or a
 future Flow Runtime is responsible for external side effects:
 
 ```json

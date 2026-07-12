@@ -15,29 +15,29 @@ policy.
 
 - GIVEN a matching order rule with `assign` target `order.riskLevel`
 - WHEN `Engine::execute` is called with a matching order fact
-- THEN output facts contain `riskLevel`
-- AND output updated facts contains the changed path
+- THEN decision facts contain `riskLevel`
+- AND decision updated facts contains the changed path
 
 ### Requirement: event action appends events
 
-The runtime SHALL execute `event` actions and append events to output.
+The runtime SHALL execute `event` actions and append events to decision.
 
 #### Scenario: event risk event
 
 - GIVEN a matching order rule with an `event` action
 - WHEN `Engine::execute` is called with a matching order fact
-- THEN output events contains the produced event
+- THEN decision events contains the produced event
 
 ### Requirement: invoke action appends a command
 
-The runtime SHALL render `invoke` args and append a command to output without
+The runtime SHALL render `invoke` args and append a command to decision without
 calling host code.
 
 #### Scenario: invoke command
 
 - GIVEN a matching rule with an `invoke` action
 - WHEN `Engine::execute` is called
-- THEN output invocations contains the rendered command
+- THEN decision invocations contains the rendered command
 
 ### Requirement: stateless matching uses one input snapshot
 
@@ -72,7 +72,7 @@ without calling host code.
 
 - GIVEN a matching rule with an `invoke` action named `risk.notify`
 - WHEN `Engine::execute` is called
-- THEN output invocations contains `risk.notify`
+- THEN decision invocations contains `risk.notify`
 - AND the command contains rendered args, source rule ID, and matched bindings
 
 ### Requirement: invoke has no external side effects

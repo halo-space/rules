@@ -16,7 +16,7 @@ SHALL exclude rule compilation and fact fixture cloning from timed iterations.
 - GIVEN a precompiled Engine and prebuilt facts
 - WHEN Criterion prepares and times one iteration
 - THEN fact cloning occurs in batch setup
-- AND the timed routine executes the Engine and consumes its Output
+- AND the timed routine executes the Engine and consumes its Decision
 
 ### Requirement: benchmarks cover stable candidate scales
 
@@ -94,7 +94,7 @@ ordering forces all candidates to be inspected.
 
 ### Requirement: performance instrumentation does not change runtime contracts
 
-Benchmark support SHALL NOT add performance counters to Output, Fact, Engine,
+Benchmark support SHALL NOT add performance counters to Decision, Fact, Engine,
 Memory, or the public API.
 
 #### Scenario: normal library consumer

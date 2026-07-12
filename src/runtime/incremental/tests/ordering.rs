@@ -4,13 +4,13 @@ use super::*;
 fn settling_reports_errors_in_rule_order() {
     let limits = Limits::default();
     let plan = compiler::from_json(STRICT_ORDER, &limits).expect("strict rules should compile");
-    let network = Network::compile(&plan).expect("strict rules should build a network");
+    let index = Index::compile(&plan).expect("strict rules should build an index");
     let facts = vec![
         Fact::new("order", "order-1", json!({ "first": false, "second": 1 })),
         Fact::new("order", "order-2", json!({ "first": 1, "second": false })),
     ];
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     for fact in facts {
         state
             .insert(fact)

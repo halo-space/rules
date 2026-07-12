@@ -27,8 +27,8 @@ validated.
 - `Raw`, `Typed`, `Compiled`, and `Plan` are implementation details.
 - `Engine` is the reusable runtime object.
 - Plan caching is explicit and caller-owned; the runtime has no global cache.
-- `Output` is the business-facing execution result.
-- Observability uses `fast/fastrace`; rule output does not carry full traces.
+- `Decision` is the business-facing execution result.
+- Observability uses `fast/fastrace`; rule decision does not carry full traces.
 - Runtime follows the classic rules-engine split: working memory, matcher,
   hit policy, executor. This maps to the conflict-resolution part of Agenda
   semantics in engines such as Drools.
@@ -37,8 +37,8 @@ validated.
   equality lookup for string, boolean, canonical numeric, and ordered composite
   keys. Broader indexes and Rete-like networks remain future work.
 - Matcher optimizations require deterministic Criterion baselines before their
-  supported key or network scope is expanded.
-- A test-only ordered network currently validates multi-Pattern one/exists/not,
+  supported key or incremental scope is expanded.
+- A test-only incremental matcher currently validates multi-Pattern one/exists/not,
   Join propagation, ordered witnesses, and negative invalidation against the
   scan oracle; Engine execution remains on the scan matcher until lifecycle
   parity, live-state limits, and propagation-time limits pass.
@@ -54,7 +54,7 @@ validated.
 - Drools: reference for Working Memory, Pattern Matching, Agenda, salience,
   hit policy, and future Rete/Phreak-style optimization.
 - Microsoft RulesEngine: reference for JSON rules, expression-first rules, and
-  business-facing execution output.
+  business-facing execution decision.
 - gengine: reference for future DSL-to-AST loading and salience-oriented rule
   execution.
 - RuleGo: reference for future JSON flow/node orchestration and relation-based
@@ -67,5 +67,5 @@ validated.
 - Visual editor integration
 - Flow runtime
 - Stateful working memory
-- Production Rete / Alpha-Beta network
+- Production shared-node Rete / Alpha-Beta implementation
 - Action execution side effects

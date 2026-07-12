@@ -3,24 +3,24 @@ use std::collections::BTreeMap;
 use crate::error::{Error, ErrorCode};
 use crate::model::{Cardinality, FactRef, Matched};
 
-use super::super::hit::Hit;
+use super::super::hit::{Bindings, Hit};
 use super::super::memory::FactHandle;
 use super::super::policy::apply_policy;
 use super::budget::{
     clone_prefixes, expanded_count, push_bounded, reserve_bounded, visit_candidate,
 };
-use super::cardinality::{is_alpha_only, quantified_output, quantifier};
-use super::evaluation::{build_bindings, evaluate_condition, missing_handle_error};
+use super::cardinality::{is_alpha_only, quantifier, quantifier_active};
 use super::keys::Evaluation as CandidateKey;
-use super::state::State;
-use super::topology::Path;
+use super::layout::Path;
+use super::predicate::{evaluate_condition, missing_handle_error};
+use super::store::State;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MatchSnapshot {
+pub(crate) struct Matches {
     pub(crate) matched: Vec<Matched>,
 }
 
-impl MatchSnapshot {
+impl Matches {
     pub(crate) fn from_hits(hits: &[Hit], memory: &super::super::memory::Memory) -> Self {
         let matched = hits
             .iter()
@@ -48,12 +48,36 @@ impl MatchSnapshot {
     }
 }
 
+fn build_bindings(
+    path: &Path,
+    handles: &[FactHandle],
+    memory: &super::super::memory::Memory,
+) -> Result<Bindings, Error> {
+    let mut bindings = Bindings::new();
+    let mut handles = handles.iter();
+    for stage in &path.patterns {
+        if stage.cardinality == Cardinality::One {
+            let handle = handles.next().ok_or_else(|| {
+                missing_handle_error("Hit is missing a cardinality-one FactHandle")
+            })?;
+            if memory.fact(*handle).is_none() {
+                return Err(missing_handle_error("Hit FactHandle does not resolve"));
+            }
+            bindings.insert(stage.binding.clone(), *handle);
+        }
+    }
+    if handles.next().is_some() {
+        return Err(missing_handle_error("Hit has an unexpected FactHandle"));
+    }
+    Ok(bindings)
+}
+
 impl State<'_> {
-    pub(crate) fn snapshot(&self) -> Result<MatchSnapshot, Error> {
+    pub(crate) fn snapshot(&self) -> Result<Matches, Error> {
         let mut hits = Vec::new();
         let mut candidate_visits = 0usize;
 
-        for (path_index, path) in self.network.paths.iter().enumerate() {
+        for (path_index, path) in self.index.paths.iter().enumerate() {
             let mut prefixes = vec![Vec::new()];
             for pattern_index in 0..path.patterns.len() {
                 if prefixes.is_empty() {
@@ -108,8 +132,8 @@ impl State<'_> {
             }
         }
 
-        let hits = apply_policy(hits, self.network.hit_policy)?;
-        Ok(MatchSnapshot::from_hits(&hits, &self.memory))
+        let hits = apply_policy(hits, self.index.hit_policy)?;
+        Ok(Matches::from_hits(&hits, &self.memory))
     }
 
     fn settle_alpha_one(
@@ -240,7 +264,7 @@ impl State<'_> {
             }
         }
 
-        if quantified_output(quantifier, found) {
+        if quantifier_active(quantifier, found) {
             clone_prefixes(prefixes, self.limits.max_bindings)
                 .map_err(|error| error.with_rule_id(path.terminal.rule_id.clone()))
         } else {
@@ -291,7 +315,7 @@ impl State<'_> {
                     }
                 }
             }
-            if quantified_output(quantifier, found) {
+            if quantifier_active(quantifier, found) {
                 push_bounded(
                     &mut next,
                     prefix.clone(),
@@ -333,7 +357,7 @@ impl State<'_> {
                 Error::new(
                     ErrorCode::InvalidFact,
                     format!(
-                        "missing network evaluation for rule `{}` Pattern {}",
+                        "missing index evaluation for rule `{}` Pattern {}",
                         path.terminal.rule_id, key.pattern_index
                     ),
                 )

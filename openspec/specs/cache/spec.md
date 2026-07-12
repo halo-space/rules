@@ -44,13 +44,13 @@ configured positive capacity.
 ### Requirement: execution state is isolated
 
 The cache SHALL store immutable Plans only and SHALL NOT store execution state
-or output.
+or decision.
 
 #### Scenario: engines share a Plan
 
 - GIVEN two engines loaded from one cached definition
 - WHEN they execute with different facts
-- THEN each execution produces output only from its own facts
+- THEN each execution produces decision only from its own facts
 
 ### Requirement: failures are not cached
 

@@ -24,7 +24,7 @@ const SOURCE: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let output = evaluate(
+    let decision = evaluate(
         SOURCE,
         Fact::new(
             "calculation",
@@ -41,8 +41,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
     )?;
 
-    assert_eq!(output.matched.len(), 1);
-    println!("matched rule: {}", output.matched[0].rule_id);
+    assert_eq!(decision.matched.len(), 1);
+    println!("matched rule: {}", decision.matched[0].rule_id);
 
     Ok(())
 }

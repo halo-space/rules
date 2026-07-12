@@ -24,7 +24,7 @@ fn alpha_filter_preserves_candidate_and_binding_order() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("account", "account-1", json!({})),
@@ -35,7 +35,7 @@ fn alpha_filter_preserves_candidate_and_binding_order() {
         ])
         .expect("rule should execute");
 
-    let bindings = output
+    let bindings = decision
         .matched
         .iter()
         .map(|matched| {
@@ -80,7 +80,7 @@ fn mixed_condition_retains_join_context() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("account", "account-1", json!({})),
@@ -98,7 +98,7 @@ fn mixed_condition_retains_join_context() {
         ])
         .expect("rule should execute");
 
-    let bindings = output
+    let bindings = decision
         .matched
         .iter()
         .map(|matched| {
@@ -139,7 +139,7 @@ fn alpha_exists_reuses_result_and_preserves_short_circuit() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("account", "account-1", json!({})),
@@ -149,10 +149,10 @@ fn alpha_exists_reuses_result_and_preserves_short_circuit() {
         ])
         .expect("exists should stop after the first matching candidate");
 
-    assert_eq!(output.matched.len(), 2);
-    assert_eq!(output.matched[0].bindings["account"].id, "account-1");
-    assert_eq!(output.matched[1].bindings["account"].id, "account-2");
-    assert!(!output.matched[0].bindings.contains_key("signal"));
+    assert_eq!(decision.matched.len(), 2);
+    assert_eq!(decision.matched[0].bindings["account"].id, "account-1");
+    assert_eq!(decision.matched[1].bindings["account"].id, "account-2");
+    assert!(!decision.matched[0].bindings.contains_key("signal"));
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn alpha_not_preserves_each_incoming_binding_when_no_candidate_matches() {
     "#;
 
     let engine = Engine::from_json(input).expect("rule should compile");
-    let output = engine
+    let decision = engine
         .execute(vec![
             Fact::new("account", "account-1", json!({})),
             Fact::new("signal", "signal-1", json!({ "blocked": false })),
@@ -188,10 +188,10 @@ fn alpha_not_preserves_each_incoming_binding_when_no_candidate_matches() {
         ])
         .expect("not should preserve incoming bindings");
 
-    assert_eq!(output.matched.len(), 2);
-    assert_eq!(output.matched[0].bindings["account"].id, "account-1");
-    assert_eq!(output.matched[1].bindings["account"].id, "account-2");
-    assert!(!output.matched[0].bindings.contains_key("signal"));
+    assert_eq!(decision.matched.len(), 2);
+    assert_eq!(decision.matched[0].bindings["account"].id, "account-1");
+    assert_eq!(decision.matched[1].bindings["account"].id, "account-2");
+    assert!(!decision.matched[0].bindings.contains_key("signal"));
 
     let blocked = engine
         .execute(vec![

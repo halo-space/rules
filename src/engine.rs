@@ -4,7 +4,7 @@ use crate::cache::Cache;
 use crate::compiler;
 use crate::error::Error;
 use crate::limits::{Limits, resource_limit_error};
-use crate::model::{Fact, Output, Plan};
+use crate::model::{Decision, Fact, Plan};
 use crate::runtime;
 
 #[derive(Debug, Clone)]
@@ -72,7 +72,7 @@ impl Engine {
     ///
     /// Returns an error when facts cannot be converted into the runtime fact
     /// representation or runtime execution fails.
-    pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error> {
+    pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error> {
         let facts = facts.into_facts()?;
         if facts.len() > self.limits.max_facts {
             return Err(resource_limit_error(
@@ -87,7 +87,7 @@ impl Engine {
         let hits = runtime::apply_policy(hits, self.plan.hit_policy())?;
         let ctx = runtime::execute_hits(self.plan.rules(), &hits, ctx)?;
 
-        Ok(ctx.into_output(
+        Ok(ctx.into_decision(
             self.plan.id().to_owned(),
             self.plan.version().map(ToOwned::to_owned),
         ))
@@ -103,7 +103,7 @@ impl Engine {
 /// # Errors
 ///
 /// Returns an error when engine construction or execution fails.
-pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Output, Error> {
+pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Decision, Error> {
     Engine::from_json(input)?.execute(facts)
 }
 
@@ -117,7 +117,7 @@ pub fn evaluate_with_limits(
     input: impl AsRef<str>,
     facts: impl IntoFacts,
     limits: Limits,
-) -> Result<Output, Error> {
+) -> Result<Decision, Error> {
     Engine::from_json_with_limits(input, limits)?.execute(facts)
 }
 

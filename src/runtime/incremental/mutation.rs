@@ -7,8 +7,8 @@ use crate::model::Fact;
 use super::super::input::validate_fact;
 use super::super::memory::{FactHandle, ReplaceError, Stored};
 use super::derived::Checkpoint;
-use super::state::State;
-use super::topology::PathId;
+use super::layout::PathId;
+use super::store::State;
 
 enum Undo {
     #[cfg(test)]
@@ -30,14 +30,14 @@ enum Undo {
 impl<'a> State<'a> {
     #[cfg(test)]
     pub(crate) fn new(
-        network: &'a super::topology::Network,
+        index: &'a super::layout::Index,
         limits: crate::Limits,
     ) -> Result<Self, Error> {
-        Self::load(network, limits, Vec::new())
+        Self::load(index, limits, Vec::new())
     }
 
     pub(crate) fn load(
-        network: &'a super::topology::Network,
+        index: &'a super::layout::Index,
         limits: crate::Limits,
         facts: Vec<Fact>,
     ) -> Result<Self, Error> {
@@ -45,7 +45,7 @@ impl<'a> State<'a> {
             return Err(resource_limit_error("facts", limits.max_facts, facts.len()));
         }
 
-        let mut state = Self::empty(network, limits);
+        let mut state = Self::empty(index, limits);
         for fact in facts {
             validate_fact(&fact)?;
             let identity = (fact.fact_type.clone(), fact.id.clone());
@@ -58,7 +58,7 @@ impl<'a> State<'a> {
             let handle = state.memory.insert(fact);
             state.identities.insert(identity, handle);
         }
-        state.rebuild_paths(&network.all_paths())?;
+        state.rebuild_paths(&index.all_paths())?;
         Ok(state)
     }
 
@@ -85,7 +85,7 @@ impl<'a> State<'a> {
             ));
         }
 
-        let paths = self.network.affected_paths(&fact.fact_type);
+        let paths = self.index.affected_paths(&fact.fact_type);
         let previous = self.take_records(&paths)?;
         let handle = self.memory.insert(fact);
         self.identities.insert(identity.clone(), handle);
@@ -101,7 +101,7 @@ impl<'a> State<'a> {
                 format!("update target not found: {}:{}", identity.0, identity.1),
             )
         })?;
-        let paths = self.network.affected_paths(&fact.fact_type);
+        let paths = self.index.affected_paths(&fact.fact_type);
         let previous_records = self.take_records(&paths)?;
         let previous = match self.memory.replace(handle, fact) {
             Ok(previous) => previous,
@@ -125,7 +125,7 @@ impl<'a> State<'a> {
                 format!("retract target not found: {fact_type}:{id}"),
             )
         })?;
-        let paths = self.network.affected_paths(fact_type);
+        let paths = self.index.affected_paths(fact_type);
         let previous_records = self.take_records(&paths)?;
         let Some(previous) = self.memory.remove(handle) else {
             self.identities.insert(identity, handle);
@@ -178,7 +178,7 @@ impl<'a> State<'a> {
             }
         };
         if !restored {
-            return Err(invariant("network transaction rollback failed"));
+            return Err(invariant("incremental transaction rollback failed"));
         }
         Ok(())
     }

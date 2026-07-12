@@ -93,7 +93,7 @@ mod tests {
     use super::super::keys::Evaluation;
 
     #[test]
-    fn link_count_overflow_does_not_mutate_the_index() {
+    fn count_overflow_does_not_mutate_the_index() {
         let mut memory = Memory::empty();
         let handle = memory.insert(Fact::new("order", "order-1", json!({})));
         let key = Evaluation {

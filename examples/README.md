@@ -1,12 +1,12 @@
 # Examples
 
 Start with `complete_workflow`. It separates Rule JSON, Facts, and Rust host code
-and demonstrates the complete compile-to-output lifecycle. The smaller examples
+and demonstrates the complete compile-to-decision lifecycle. The smaller examples
 are focused references for individual public capabilities.
 
 | Example | Covers |
 |---|---|
-| `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Output consumption |
+| `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Decision consumption |
 | `basic` | `Engine::from_json`, `Fact`, and `Engine::execute` |
 | `expression` | Arithmetic, membership, and built-in pure functions |
 | `operators` | Every unary and binary expression operator |

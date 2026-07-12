@@ -9,7 +9,7 @@ mod support;
 
 use serde_json::json;
 
-use super::{Network, State};
+use super::{Index, State};
 use crate::compiler;
 use crate::limits::Limits;
 use crate::model::Fact;

@@ -8,7 +8,7 @@ fn join_candidate_visit_limit_matches_scan_boundary() {
         ..Limits::default()
     };
     let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("rules should build a network");
+    let index = Index::compile(&plan).expect("rules should build an index");
     let facts = vec![
         Fact::new("user", "user-1", json!({})),
         Fact::new("user", "user-2", json!({})),
@@ -17,7 +17,7 @@ fn join_candidate_visit_limit_matches_scan_boundary() {
         Fact::new("order", "order-3", json!({ "userId": "user-3" })),
     ];
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::load(&network, Limits::default(), facts)
+    let mut state = State::load(&index, Limits::default(), facts)
         .expect("state should initialize before snapshot budget is lowered");
     state.limits = limits;
 
@@ -36,7 +36,7 @@ fn cartesian_prefix_limit_matches_scan_boundary() {
     let input = r#"
         {
           "schemaVersion": "1.0",
-          "id": "cartesian_network_rules",
+          "id": "cartesian_rules",
           "rules": [{
             "id": "cartesian_rule",
             "when": [
@@ -52,14 +52,14 @@ fn cartesian_prefix_limit_matches_scan_boundary() {
         ..Limits::default()
     };
     let plan = compiler::from_json(input, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("rules should build a network");
+    let index = Index::compile(&plan).expect("rules should build an index");
     let facts = vec![
         Fact::new("value", "value-1", json!({})),
         Fact::new("value", "value-2", json!({})),
         Fact::new("value", "value-3", json!({})),
     ];
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     for fact in facts {
         state.insert(fact).expect("insert should succeed");
     }
@@ -106,9 +106,9 @@ fn alpha_quantified_candidates_are_accounted_once_across_prefixes() {
         Fact::new("user", "user-2", json!({})),
     ];
     let plan = compiler::from_json(input, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("rules should build a network");
+    let index = Index::compile(&plan).expect("rules should build an index");
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::load(&network, Limits::default(), facts)
+    let mut state = State::load(&index, Limits::default(), facts)
         .expect("state should load before snapshot budget is lowered");
     state.limits = limits;
     assert_eq!(state.snapshot(), oracle.snapshot(&plan, &limits));
@@ -137,13 +137,13 @@ fn binding_limit_error_matches_scan() {
         ..Limits::default()
     };
     let plan = compiler::from_json(LIMIT, &limits).expect("limit rules should compile");
-    let network = Network::compile(&plan).expect("limit rules should build a network");
+    let index = Index::compile(&plan).expect("limit rules should build an index");
     let facts = vec![
         Fact::new("order", "order-1", json!({})),
         Fact::new("order", "order-2", json!({})),
     ];
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     for fact in facts {
         state.insert(fact).expect("insert should succeed");
     }
@@ -159,26 +159,26 @@ fn binding_limit_error_matches_scan() {
 #[test]
 fn frontier_limit_is_enforced_during_state_construction() {
     let limits = Limits {
-        max_network_frontiers: 0,
+        max_frontiers: 0,
         ..Limits::default()
     };
     let plan = compiler::from_json(ALPHA_NOT, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
+    let index = Index::compile(&plan).expect("index should compile");
 
-    let error = State::new(&network, limits).expect_err("frontier limit should fail");
+    let error = State::new(&index, limits).expect_err("frontier limit should fail");
     assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
-    assert!(error.message().contains("network frontiers"));
+    assert!(error.message().contains("frontiers"));
 }
 
 #[test]
 fn evaluation_limit_failure_rolls_back_insert() {
     let limits = Limits {
-        max_network_evaluations: 0,
+        max_evaluations: 0,
         ..Limits::default()
     };
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     let before = state.snapshot().expect("initial snapshot should settle");
 
     let error = state
@@ -186,7 +186,7 @@ fn evaluation_limit_failure_rolls_back_insert() {
         .expect_err("evaluation limit should fail");
 
     assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
-    assert!(error.message().contains("network evaluations"));
+    assert!(error.message().contains("evaluations"));
     assert_eq!(state.snapshot().expect("snapshot should settle"), before);
     assert_eq!(state.revision("order", "order-1"), None);
 }
@@ -194,23 +194,23 @@ fn evaluation_limit_failure_rolls_back_insert() {
 #[test]
 fn dependency_limit_accepts_boundary_and_rejects_one_past() {
     let exact = Limits {
-        max_network_dependencies: 2,
+        max_dependencies: 2,
         ..Limits::default()
     };
     let plan = compiler::from_json(ALPHA_EXISTS, &exact).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, exact).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, exact).expect("state should initialize");
     state
         .insert(Fact::new("order", "order-1", json!({ "active": true })))
         .expect("exact dependency boundary should succeed");
 
     let strict = Limits {
-        max_network_dependencies: 1,
+        max_dependencies: 1,
         ..Limits::default()
     };
     let strict_plan = compiler::from_json(ALPHA_EXISTS, &strict).expect("rules should compile");
-    let strict_network = Network::compile(&strict_plan).expect("network should compile");
-    let mut strict_state = State::new(&strict_network, strict).expect("state should initialize");
+    let strict_index = Index::compile(&strict_plan).expect("index should compile");
+    let mut strict_state = State::new(&strict_index, strict).expect("state should initialize");
     let before = strict_state
         .snapshot()
         .expect("initial snapshot should settle");
@@ -219,7 +219,7 @@ fn dependency_limit_accepts_boundary_and_rejects_one_past() {
         .expect_err("one-past dependency boundary should fail");
 
     assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
-    assert!(error.message().contains("network dependencies"));
+    assert!(error.message().contains("dependencies"));
     assert_eq!(
         strict_state.snapshot().expect("snapshot should settle"),
         before
@@ -230,14 +230,14 @@ fn dependency_limit_accepts_boundary_and_rejects_one_past() {
 fn failed_update_and_retract_restore_fact_and_revision() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
-    let network = Network::compile(&plan).expect("network should compile");
-    let mut state = State::new(&network, limits).expect("state should initialize");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
     state
         .insert(Fact::new("order", "order-1", json!({ "active": true })))
         .expect("insert should succeed");
     let before = state.snapshot().expect("snapshot should settle");
 
-    state.limits.max_network_evaluations = 0;
+    state.limits.max_evaluations = 0;
     let update = state
         .update(Fact::new("order", "order-1", json!({ "active": false })))
         .expect_err("update should exceed evaluation limit");
@@ -245,8 +245,8 @@ fn failed_update_and_retract_restore_fact_and_revision() {
     assert_eq!(state.revision("order", "order-1"), Some(0));
     assert_eq!(state.snapshot().expect("snapshot should settle"), before);
 
-    state.limits.max_network_evaluations = Limits::default().max_network_evaluations;
-    state.limits.max_network_frontiers = 0;
+    state.limits.max_evaluations = Limits::default().max_evaluations;
+    state.limits.max_frontiers = 0;
     let retract = state
         .retract("order", "order-1")
         .expect_err("retract should exceed frontier limit");

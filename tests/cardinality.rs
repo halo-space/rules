@@ -25,7 +25,7 @@ fn exists_produces_one_hit_even_when_multiple_facts_match() {
     }
     "#;
 
-    let output = Engine::from_json(input)
+    let decision = Engine::from_json(input)
         .expect("exists rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({})),
@@ -42,7 +42,7 @@ fn exists_produces_one_hit_even_when_multiple_facts_match() {
         ])
         .expect("exists rule should execute");
 
-    assert_eq!(output.matched.len(), 1);
+    assert_eq!(decision.matched.len(), 1);
 }
 
 #[test]

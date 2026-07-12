@@ -1,4 +1,4 @@
-use crate::model::{Event, Fact, Invocation, Matched, Output, UpdatedFact};
+use crate::model::{Decision, Event, Fact, Invocation, Matched, UpdatedFact};
 
 use super::memory::{FactHandle, Memory};
 
@@ -46,8 +46,8 @@ impl Context {
         self.invocations.push(invocation);
     }
 
-    pub(crate) fn into_output(self, id: String, version: Option<String>) -> Output {
-        Output::from_parts(
+    pub(crate) fn into_decision(self, id: String, version: Option<String>) -> Decision {
+        Decision::from_parts(
             id,
             version,
             self.matched,

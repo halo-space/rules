@@ -3,9 +3,8 @@ use crate::expression::Scope;
 use crate::model::{Cardinality, compiled};
 
 use super::super::condition;
-use super::super::hit::Bindings;
 use super::super::memory::{FactHandle, Memory};
-use super::topology::Path;
+use super::layout::Path;
 
 pub(super) fn evaluate_condition(
     path: &Path,
@@ -78,30 +77,6 @@ fn build_scope<'a>(
         .ok_or_else(|| missing_handle_error("current pattern FactHandle does not resolve"))?;
     scope.insert_fact(current.binding.clone(), fact);
     Ok(scope)
-}
-
-pub(super) fn build_bindings(
-    path: &Path,
-    handles: &[FactHandle],
-    memory: &Memory,
-) -> Result<Bindings, Error> {
-    let mut bindings = Bindings::new();
-    let mut handles = handles.iter();
-    for stage in &path.patterns {
-        if stage.cardinality == Cardinality::One {
-            let handle = handles.next().ok_or_else(|| {
-                missing_handle_error("Hit is missing a cardinality-one FactHandle")
-            })?;
-            if memory.fact(*handle).is_none() {
-                return Err(missing_handle_error("Hit FactHandle does not resolve"));
-            }
-            bindings.insert(stage.binding.clone(), *handle);
-        }
-    }
-    if handles.next().is_some() {
-        return Err(missing_handle_error("Hit has an unexpected FactHandle"));
-    }
-    Ok(bindings)
 }
 
 pub(super) fn missing_handle_error(message: &str) -> Error {

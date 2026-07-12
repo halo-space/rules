@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use crate::model::{HitPolicy, Plan, compiled};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Unsupported {
+pub(crate) enum CompileError {
     PatternCount { rule_id: String, count: usize },
 }
 
@@ -17,7 +17,7 @@ pub(super) struct Entry {
 }
 
 #[derive(Debug)]
-pub(crate) struct Network {
+pub(crate) struct Index {
     pub(super) entries: HashMap<String, Vec<Entry>>,
     pub(super) paths: Vec<Path>,
     pub(super) hit_policy: HitPolicy,
@@ -45,14 +45,14 @@ pub(super) struct Terminal {
     pub(super) sequence: usize,
 }
 
-impl Network {
-    pub(crate) fn compile(plan: &Plan) -> Result<Self, Unsupported> {
+impl Index {
+    pub(crate) fn compile(plan: &Plan) -> Result<Self, CompileError> {
         let mut entries: HashMap<String, Vec<Entry>> = HashMap::new();
         let mut paths = Vec::with_capacity(plan.rules().len());
 
         for (rule_index, rule) in plan.rules().iter().enumerate() {
             if rule.when.is_empty() {
-                return Err(Unsupported::PatternCount {
+                return Err(CompileError::PatternCount {
                     rule_id: rule.id.clone(),
                     count: rule.when.len(),
                 });

@@ -5,10 +5,10 @@ use crate::limits::resource_limit_error;
 
 use super::super::memory::FactHandle;
 use super::cardinality::Frontier;
-use super::dependencies::Dependencies;
 use super::keys::{Evaluation as CandidateKey, Frontier as FrontierKey};
-use super::state::State;
-use super::topology::PathId;
+use super::layout::PathId;
+use super::links::Dependencies;
+use super::store::State;
 
 #[derive(Debug, Default)]
 pub(super) struct Records {
@@ -53,7 +53,7 @@ impl Usage {
     }
 
     fn with_evaluation(self, maximum: usize) -> Result<Self, Error> {
-        let evaluations = checked_increment(self.evaluations, maximum, "network evaluations")?;
+        let evaluations = checked_increment(self.evaluations, maximum, "evaluations")?;
         Ok(Self {
             evaluations,
             ..self
@@ -61,7 +61,7 @@ impl Usage {
     }
 
     fn with_frontier(self, maximum: usize) -> Result<Self, Error> {
-        let frontiers = checked_increment(self.frontiers, maximum, "network frontiers")?;
+        let frontiers = checked_increment(self.frontiers, maximum, "frontiers")?;
         Ok(Self { frontiers, ..self })
     }
 
@@ -69,13 +69,9 @@ impl Usage {
         let dependencies = self
             .dependencies
             .checked_add(additional)
-            .ok_or_else(|| resource_limit_error("network dependencies", maximum, usize::MAX))?;
+            .ok_or_else(|| resource_limit_error("dependencies", maximum, usize::MAX))?;
         if dependencies > maximum {
-            return Err(resource_limit_error(
-                "network dependencies",
-                maximum,
-                dependencies,
-            ));
+            return Err(resource_limit_error("dependencies", maximum, dependencies));
         }
         Ok(Self {
             dependencies,
@@ -160,9 +156,9 @@ impl State<'_> {
         let additional = records.dependencies.additional_evaluation(&key);
         let mut next = self
             .usage
-            .with_dependencies(additional, self.limits.max_network_dependencies)?;
+            .with_dependencies(additional, self.limits.max_dependencies)?;
         if is_new {
-            next = next.with_evaluation(self.limits.max_network_evaluations)?;
+            next = next.with_evaluation(self.limits.max_evaluations)?;
         }
 
         let records = &mut self.derived[path.0];
@@ -196,9 +192,9 @@ impl State<'_> {
             .additional_frontier(&key, frontier.stopped_at());
         let mut next = self
             .usage
-            .with_dependencies(additional, self.limits.max_network_dependencies)?;
+            .with_dependencies(additional, self.limits.max_dependencies)?;
         if is_new {
-            next = next.with_frontier(self.limits.max_network_frontiers)?;
+            next = next.with_frontier(self.limits.max_frontiers)?;
         }
 
         let records = &mut self.derived[path.0];

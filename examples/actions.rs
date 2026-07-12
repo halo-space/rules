@@ -46,16 +46,16 @@ const RULES: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let output = Engine::from_json(RULES)?.execute(Fact::new(
+    let decision = Engine::from_json(RULES)?.execute(Fact::new(
         "order",
         "order-1",
         json!({ "amount": 12_000 }),
     ))?;
 
-    assert_eq!(output.facts[0].data["riskLevel"], json!("high"));
-    assert_eq!(output.events[0].name, "RiskDetected");
-    assert_eq!(output.invocations[0].name, "risk.notify");
-    println!("{}", serde_json::to_string_pretty(&output)?);
+    assert_eq!(decision.facts[0].data["riskLevel"], json!("high"));
+    assert_eq!(decision.events[0].name, "RiskDetected");
+    assert_eq!(decision.invocations[0].name, "risk.notify");
+    println!("{}", serde_json::to_string_pretty(&decision)?);
 
     Ok(())
 }

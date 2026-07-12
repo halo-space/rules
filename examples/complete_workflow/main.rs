@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use rules::{Cache, Engine, Fact, Limits, Output};
+use rules::{Cache, Decision, Engine, Fact, Limits};
 use serde_json::json;
 
 const RULES: &str = include_str!("rules.json");
@@ -21,54 +21,54 @@ fn main() -> Result<(), Box<dyn Error>> {
     let reused = Engine::from_json_cached_with_limits(RULES, &cache, limits)?;
     assert_eq!(cache.len(), 1);
 
-    let output = engine.execute(facts)?;
-    verify_output(&output);
-    consume_output(&output);
+    let decision = engine.execute(facts)?;
+    verify_decision(&decision);
+    consume_decision(&decision);
 
     let repeated = reused.execute(serde_json::from_str::<Vec<Fact>>(FACTS)?)?;
-    assert_eq!(repeated.matched, output.matched);
-    assert_eq!(repeated.facts, output.facts);
+    assert_eq!(repeated.matched, decision.matched);
+    assert_eq!(repeated.facts, decision.facts);
 
     println!(
-        "\nFinal Output:\n{}",
-        serde_json::to_string_pretty(&output)?
+        "\nFinal Decision:\n{}",
+        serde_json::to_string_pretty(&decision)?
     );
 
     Ok(())
 }
 
-fn verify_output(output: &Output) {
-    let matched = output
+fn verify_decision(decision: &Decision) {
+    let matched = decision
         .matched
         .iter()
         .map(|matched| matched.rule_id.as_str())
         .collect::<Vec<_>>();
     assert_eq!(matched, vec!["evaluate_order_risk", "record_user_signal"]);
-    assert_eq!(output.updated_facts.len(), 1);
-    assert_eq!(output.events.len(), 2);
-    assert_eq!(output.invocations.len(), 1);
+    assert_eq!(decision.updated_facts.len(), 1);
+    assert_eq!(decision.events.len(), 2);
+    assert_eq!(decision.invocations.len(), 1);
 
-    let order = output
+    let order = decision
         .facts
         .iter()
         .find(|fact| fact.fact_type == "order" && fact.id == "order-1")
-        .expect("updated order should remain in Output.facts");
+        .expect("updated order should remain in Decision.facts");
     assert_eq!(order.data["riskLevel"], json!("high"));
 }
 
-fn consume_output(output: &Output) {
+fn consume_decision(decision: &Decision) {
     println!("matched rules:");
-    for matched in &output.matched {
+    for matched in &decision.matched {
         println!("  {} -> {:?}", matched.rule_id, matched.bindings);
     }
 
     println!("events for the host event bus:");
-    for event in &output.events {
+    for event in &decision.events {
         println!("  {} {}", event.name, event.payload);
     }
 
     println!("invocations for the host command dispatcher:");
-    for invocation in &output.invocations {
+    for invocation in &decision.invocations {
         println!("  {} {}", invocation.name, invocation.args);
     }
 }

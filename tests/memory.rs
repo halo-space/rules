@@ -25,7 +25,7 @@ fn indexed_candidates_preserve_multi_fact_binding_order() {
     "#;
     let engine = Engine::from_json(input).expect("rule should compile");
 
-    let output = engine
+    let decision = engine
         .execute(vec![
             Fact::new("user", "user-1", json!({})),
             Fact::new("order", "order-2", json!({ "userId": "user-2" })),
@@ -34,11 +34,11 @@ fn indexed_candidates_preserve_multi_fact_binding_order() {
         ])
         .expect("rule should execute");
 
-    assert_eq!(output.matched.len(), 2);
-    assert_eq!(output.matched[0].bindings["user"].id, "user-1");
-    assert_eq!(output.matched[0].bindings["order"].id, "order-1");
-    assert_eq!(output.matched[1].bindings["user"].id, "user-2");
-    assert_eq!(output.matched[1].bindings["order"].id, "order-2");
+    assert_eq!(decision.matched.len(), 2);
+    assert_eq!(decision.matched[0].bindings["user"].id, "user-1");
+    assert_eq!(decision.matched[0].bindings["order"].id, "order-1");
+    assert_eq!(decision.matched[1].bindings["user"].id, "user-2");
+    assert_eq!(decision.matched[1].bindings["order"].id, "order-2");
 }
 
 #[test]

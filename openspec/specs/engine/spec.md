@@ -33,9 +33,9 @@ execution entry.
 - GIVEN a valid `Engine`
 - AND a list of facts
 - WHEN `execute` is called
-- THEN it returns an `Output`
-- AND the output contains the rule set id
-- AND the output preserves the input facts
+- THEN it returns a `Decision`
+- AND the decision contains the rule set id
+- AND the decision preserves the input facts
 
 ### Requirement: duplicate rule ids are rejected
 

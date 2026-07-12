@@ -15,14 +15,14 @@ The engine SHALL return matched rule IDs when facts satisfy rule patterns.
   `order.amount >= 10000`
 - AND an input order fact with amount `10000`
 - WHEN `Engine::execute` is called
-- THEN output contains matched rule `high_risk_order`
+- THEN decision contains matched rule `high_risk_order`
 
 #### Scenario: one non-matching fact
 
 - GIVEN the same rule
 - AND an input order fact with amount `50`
 - WHEN `Engine::execute` is called
-- THEN output has no matches
+- THEN decision has no matches
 
 ### Requirement: missing fact type does not match
 
@@ -33,7 +33,7 @@ The engine SHALL not match a pattern when no input fact has the required type.
 - GIVEN a rule with pattern type `order`
 - AND only a `user` fact is provided
 - WHEN `Engine::execute` is called
-- THEN output has no matches
+- THEN decision has no matches
 
 ### Requirement: duplicate pattern bindings are rejected
 
@@ -522,7 +522,7 @@ inserted Fact type and SHALL retain path, Pattern, and Fact insertion order.
 
 #### Scenario: unrelated Fact is inserted
 
-- GIVEN a Network contains only order Pattern entries
+- GIVEN an incremental Index contains only order Pattern entries
 - WHEN a user Fact is inserted
 - THEN no order Pattern predicate is evaluated
 - AND the current order snapshot is unchanged
@@ -636,7 +636,7 @@ prefix.
 - THEN it is not evaluated
 - AND the existing outgoing prefix remains active
 
-### Requirement: not invalidates output on the first witness
+### Requirement: not deactivates its downstream prefix on the first witness
 
 Each reachable not frontier SHALL emit one outgoing prefix only while all
 evaluated candidates are false, and its first true witness SHALL make that

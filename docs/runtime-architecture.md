@@ -21,7 +21,7 @@ Plan
   ↓ wrap
 Engine
   ↓ execute with facts
-Output
+Decision
 ```
 
 其中：
@@ -35,14 +35,14 @@ Output
 对外主 API：
 
 ```rust
-let output = Engine::from_json(rule_json)?.execute(facts)?;
+let decision = Engine::from_json(rule_json)?.execute(facts)?;
 ```
 
 重复加载同一规则定义时显式使用缓存：
 
 ```rust
 let cache = Cache::new(128)?;
-let output = Engine::from_json_cached(rule_json, &cache)?.execute(facts)?;
+let decision = Engine::from_json_cached(rule_json, &cache)?.execute(facts)?;
 ```
 
 ## 2. 分层
@@ -75,8 +75,8 @@ let output = Engine::from_json_cached(rule_json, &cache)?.execute(facts)?;
                     │
                     ▼
 ┌──────────────────────────────────────────┐
-│ Output Layer                              │
-│ - Output                                  │
+│ Decision Layer                            │
+│ - Decision                                │
 │ - Events                                  │
 │ - Updated Facts                           │
 └──────────────────────────────────────────┘
@@ -84,7 +84,7 @@ let output = Engine::from_json_cached(rule_json, &cache)?.execute(facts)?;
 
 ## 3. 关键结构
 
-命名约定：如果项目、crate 或模块已经叫 `rules`，公共运行时类型避免重复携带 `Rule` 前缀。业务侧主要使用 `Engine`、`Fact`、`Output`、`Error`，重复加载规则时可选用 `Cache`，需要调整资源边界时使用 `Limits`。`Raw`、`Typed`、`Compiled`、`Plan` 是内部阶段名，实体对象仍然可以叫 `Rule`、`Pattern`、`Action`。
+命名约定：如果项目、crate 或模块已经叫 `rules`，公共运行时类型避免重复携带 `Rule` 前缀。业务侧主要使用 `Engine`、`Fact`、`Decision`、`Error`，重复加载规则时可选用 `Cache`，需要调整资源边界时使用 `Limits`。`Raw`、`Typed`、`Compiled`、`Plan` 是内部阶段名，实体对象仍然可以叫 `Rule`、`Pattern`、`Action`。
 
 ### 3.1 Engine
 
@@ -115,7 +115,7 @@ impl Engine {
         limits: Limits,
     ) -> Result<Self, Error>;
 
-    pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
+    pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error>;
 }
 ```
 
@@ -125,7 +125,7 @@ Engine 的职责：
 - 持有只读 Plan；表达式只调用内置纯函数，invoke 只产生命令。
 - 每次执行创建独立的 `Context` 和 `Memory`。
 - 编译表达式和执行 Matcher 时应用有限资源预算；默认入口使用 `Limits::default()`。
-- 返回业务可读的 `Output`。
+- 返回业务可读的 `Decision`。
 
 `Limits` 属于宿主运行配置，不属于 Canonical JSON Rule IR，也不写入 Plan：
 
@@ -148,7 +148,7 @@ pub struct Limits {
 `max_facts` 在构建 Memory 前限制一次输入的 Fact 数量；`max_candidate_visits` 跨本次执行的
 全部规则累计 matcher 检查 candidate 和构建 Join lookup 的次数。`max_bindings` 限制单条
 规则每个 Pattern 后的中间 binding 集合，`max_hits` 限制 Policy 之前所有规则的聚合 Hit。
-超限返回 `ResourceLimitExceeded`，不截断 Output。
+超限返回 `ResourceLimitExceeded`，不截断 Decision。
 
 当前默认执行值为 `max_facts = 1_000_000`、`max_candidate_visits = 10_000_000`、
 `max_bindings = 100_000`、`max_hits = 100_000`；宿主可以按部署资源显式覆盖。
@@ -403,7 +403,7 @@ pattern.cardinality = one
 4. 生成 Hits。
 5. 根据 hitPolicy 和 policy 排序选择 Hits。
 6. 执行 Actions。
-7. 返回 Output。
+7. 返回 Decision。
 ```
 
 Matcher 基于执行开始时的 facts 一次性生成 hits，不因 `assign` 重新匹配。Action
@@ -464,10 +464,10 @@ matchRule(rule, memory):
 - candidate 检查和 Join lookup 建 bucket 跨全部规则累计检查 `max_candidate_visits`。
 - binding 展开使用 checked arithmetic，并在分配和成功追加前检查 `max_bindings`。
 
-### M9.4 test-only ordered network
+### M9.4 test-only incremental matcher
 
-`runtime/network.rs` 只在 crate unit tests 中编译，当前支持一个或多个
-`one / exists / not` Pattern，以及按源码顺序执行的 Alpha/Join predicate。Network 只保存
+`runtime/incremental.rs` 只在 crate unit tests 和内部 benchmark 中编译，当前支持一个或多个
+`one / exists / not` Pattern，以及按源码顺序执行的 Alpha/Join predicate。Index 只保存
 不可变的 rule-local path；State 保存 execution-owned Memory、FactHandle、candidate evaluation
 和 quantified frontier。
 
@@ -485,7 +485,7 @@ snapshot 按扫描器的规则顺序和 Pattern 展开顺序结算 `max_candidat
 `max_bindings`、`max_hits`，然后复用现有 hit policy。ScanOracle 覆盖初始插入、后续插入、
 迟到的前后 Pattern、量词激活/失效、重复类型、错误顺序和资源边界。
 
-M9.4.6 在该 test-only Network 上增加稳定 handle revision、update/retract、反向依赖失效和
+M9.4.6 在该 test-only 增量匹配器上增加稳定 handle revision、update/retract、反向依赖失效和
 frontier rewind。当前 mutation 在修改 Memory 前移除旧 revision 依赖，再按稳定 handle 顺序
 重放 live Facts，以确定性全量 settling 验证生命周期正确性。它仍不做节点共享、aggregate
 live-state limits 或生产传播预算，也不回退到 scan。`Engine::execute` 继续使用现有 matcher；
@@ -493,12 +493,12 @@ live-state limits 或生产传播预算，也不回退到 scan。`Engine::execut
 
 M9.4.7 已为 evaluations、frontiers 和 reverse-dependency links 增加独立 aggregate 上限，
 并以 checkpoint/rollback 保证构造及 lifecycle mutation 失败时不暴露部分状态。Criterion
-baseline 显示当前全量重放 Network 在 1,000 个 order 时 cold load 约 3.02 秒、单次 mutation
-约 85 毫秒，而 scan recompute 约 1.1 毫秒。因此 Network 继续保持 test-only，下一阶段必须
+baseline 显示当前全量重放增量匹配器在 1,000 个 order 时 cold load 约 3.02 秒、单次 mutation
+约 85 毫秒，而 scan recompute 约 1.1 毫秒。因此该实现继续保持 test-only，下一阶段必须
 先实现 affected-path localized propagation，再重新评估生产切换。
 
 M9.4.8 已删除 whole-State clone 和全局 `rebuild()`：批量 cold load 每条 path 构建一次，
-insert/update/retract 通过 Fact-type topology 只替换受影响路径，并使用 Memory undo 和移动的
+insert/update/retract 通过 Fact-type index 只替换受影响路径，并使用 Memory undo 和移动的
 派生记录做精确回滚。1,000 Facts 的 cold load 降至约 82.5 毫秒，无关 Facts 扩大 10 倍时
 mutation 基本稳定；但相关 Join path mutation 仍约 91-95 毫秒，下一步需要 path-local Join
 lookup，生产仍使用 scan matcher。
@@ -560,9 +560,9 @@ Action Executor 负责执行 then actions。
 - action 失败默认使当前规则执行失败，是否继续执行后续规则后续通过 error policy 扩展。
 
 规则内核不执行 `invoke` 对应的外部副作用。宿主或后续 Flow Runtime 消费
-`Output.invocations`，并负责调用、超时、重试、幂等和失败策略。
+`Decision.invocations`，并负责调用、超时、重试、幂等和失败策略。
 
-## 9. Output
+## 9. Decision
 
 第一阶段结果结构重点放在业务输出，不自研详细 Trace。
 
@@ -597,7 +597,7 @@ Action Executor 负责执行 then actions。
 | `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
 
-失败通过 `Result<Output, Error>` 返回，Output 只表示成功执行后的业务结果。
+失败通过 `Result<Decision, Error>` 返回，Decision 只表示成功执行后的业务结果。
 
 ## 10. 链路追踪
 
@@ -634,7 +634,7 @@ rules.execute.finish
 
 说明：
 
-- Output 保留业务必要结果。
+- Decision 保留业务必要结果。
 - 调试、性能分析、链路定位交给 fastrace。
 - 不在规则结果中塞入完整表达式求值过程，避免结果过重。
 
@@ -661,7 +661,7 @@ Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 
 - 无效输入或编译错误。
 - Context / Memory。
-- Output。
+- Decision。
 
 ## 12. 并发模型
 
@@ -671,7 +671,7 @@ Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 - Plan 只读，可多线程共享。
 - Context 每次执行独立创建。
 - Memory 每次执行独立创建。
-- Output 不跨执行共享。
+- Decision 不跨执行共享。
 - invoke 不在规则内核执行副作用，因此不引入宿主 handler 的并发约束。
 
 ## 13. MVP 范围
@@ -688,7 +688,7 @@ Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 - 基于 type 候选集、有序 predicates 和受控 Beta equality lookup 的多事实匹配。
 - Hit policy 排序。
 - assign / event / invoke action executor。
-- Output。
+- Decision。
 - Plan 缓存。
 - 逐表达式编译以及 facts、candidate visits、中间 bindings 和 aggregate hits 的有限预算。
 

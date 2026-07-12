@@ -392,7 +392,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 当一条规则的 `when` 产生一组绑定时，生成一个 Hit。
 
-本节描述运行时内部 Hit；当前公共 `Output.matched` 只序列化 `ruleId` 和
+本节描述运行时内部 Hit；当前公共 `Decision.matched` 只序列化 `ruleId` 和
 `bindings`，不返回规则名称、salience 或 sequence。
 
 ```json
@@ -437,7 +437,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 6. 根据 hitPolicy 选择要执行的 Hits。
 7. 执行 then actions。
 8. 记录业务结果；fastrace 采集在后续观测里程碑接入。
-9. 返回 Output。
+9. 返回 Decision。
 ```
 
 ### 12.2 assign 后是否重新匹配
@@ -523,7 +523,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
 
-执行失败通过 `Result<Output, Error>` 返回，不在成功的 Output 中混入 `success/errors`。详细执行链路不放入 Output，后续统一通过 `fast/fastrace` 采集。
+执行失败通过 `Result<Decision, Error>` 返回，不在成功的 Decision 中混入 `success/errors`。详细执行链路不放入 Decision，后续统一通过 `fast/fastrace` 采集。
 
 ## 14. 当前 ErrorCode
 

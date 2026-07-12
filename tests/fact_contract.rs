@@ -1,4 +1,4 @@
-use rules::{Engine, ErrorCode, Fact};
+use rules::{Decision, Engine, ErrorCode, Fact};
 use serde_json::json;
 
 #[test]
@@ -62,11 +62,11 @@ fn fact_json_uses_canonical_type_field() {
 }
 
 #[test]
-fn output_json_matches_public_contract() {
+fn decision_json_matches_public_contract() {
     let input = r#"
     {
       "schemaVersion": "1.0",
-      "id": "output_rules",
+      "id": "decision_rules",
       "version": "1",
       "rules": [
         {
@@ -77,13 +77,13 @@ fn output_json_matches_public_contract() {
       ]
     }
     "#;
-    let output = Engine::from_json(input)
+    let decision: Decision = Engine::from_json(input)
         .expect("rule should compile")
         .execute(Fact::new("order", "order-1", json!({})))
         .expect("rule should execute");
-    let value = serde_json::to_value(output).expect("output should serialize");
+    let value = serde_json::to_value(decision).expect("decision should serialize");
 
-    assert_eq!(value["id"], json!("output_rules"));
+    assert_eq!(value["id"], json!("decision_rules"));
     assert_eq!(value["version"], json!("1"));
     assert!(value.get("matched").is_some());
     assert!(value.get("updatedFacts").is_some());

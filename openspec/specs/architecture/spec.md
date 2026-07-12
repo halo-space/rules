@@ -43,13 +43,13 @@ repeat `Error` inside `ErrorCode`.
 ### Requirement: execution behavior is unchanged
 
 Naming changes SHALL NOT alter JSON contracts, matching, policy, action, cache,
-or output semantics.
+or decision semantics.
 
 #### Scenario: existing rules execute
 
 - GIVEN an existing valid rule definition and facts
 - WHEN it is loaded and executed after the rename
-- THEN its Output is unchanged
+- THEN its Decision is unchanged
 
 ### Requirement: domain modes use explicit types
 
@@ -110,7 +110,7 @@ handle rather than a raw position in the Fact collection.
 - GIVEN a Memory contains interleaved Facts
 - WHEN a pattern creates a binding
 - THEN the binding stores a Fact handle
-- AND no public Output value exposes the handle representation
+- AND no public Decision value exposes the handle representation
 
 ### Requirement: Memory resolves handles
 
@@ -127,44 +127,44 @@ reads, and ordered candidate lookup.
 ### Requirement: public contracts remain handle-free
 
 FactHandle SHALL remain crate-internal and SHALL NOT change FactRef, Matched,
-Output, JSON Rule IR, or the primary Engine API.
+Decision, JSON Rule IR, or the primary Engine API.
 
 #### Scenario: existing caller executes rules
 
 - GIVEN a caller uses Engine::from_json(rule_json)?.execute(facts)?
 - WHEN the handle-based matcher runs
-- THEN the caller observes the same public Output shape
+- THEN the caller observes the same public Decision shape
 - AND no handle field is serialized
 
-### Requirement: candidate topology and state have separate owners
+### Requirement: candidate index and state have separate owners
 
-The test candidate Network SHALL own only immutable ordered rule-local Pattern
-topology, while State SHALL own Facts, handles, candidate evaluation results,
+The test-only incremental matcher Index SHALL own only immutable ordered
+rule-local Pattern paths, while State SHALL own Facts, handles, candidate evaluation results,
 quantified frontiers, and Hits.
 
-#### Scenario: two states use one network
+#### Scenario: two states use one index
 
-- GIVEN one compiled candidate Network
+- GIVEN one compiled incremental Index
 - WHEN two States insert different Facts
-- THEN they share only immutable topology
+- THEN they share only the immutable Index
 - AND their handles, evaluations, and snapshots remain isolated
 
 ### Requirement: unsupported shapes are rejected explicitly
 
-Candidate Network compilation SHALL reject malformed empty paths without
+Incremental Index compilation SHALL reject malformed empty paths without
 invoking the scan matcher as a fallback, while supporting one or more Patterns
 using cardinality one, exists, or not.
 
 #### Scenario: quantified path is compiled
 
 - GIVEN a Rule contains one, exists, and not Patterns
-- WHEN candidate Network compilation is attempted
+- WHEN incremental Index compilation is attempted
 - THEN it succeeds with cardinality retained in each ordered Pattern stage
 - AND no scan fallback is invoked
 
-### Requirement: candidate network remains non-production
+### Requirement: incremental matcher remains non-production
 
-M9.4.4 SHALL keep the candidate Network crate-internal and test-only and SHALL
+M9.4.4 SHALL keep the incremental matcher crate-internal and test-only and SHALL
 NOT change Engine::execute or add runtime backend selection.
 
 #### Scenario: existing Engine executes
@@ -172,43 +172,43 @@ NOT change Engine::execute or add runtime backend selection.
 - GIVEN an application calls Engine::execute
 - WHEN M9.4.4 is present
 - THEN the existing scan matcher remains the production path
-- AND no Network configuration is visible to the caller
+- AND no incremental configuration is visible to the caller
 
-### Requirement: ordered rule paths own Pattern topology
+### Requirement: ordered rule paths preserve Pattern order
 
-The candidate Network SHALL preserve Rule and Pattern source order in immutable
-rule-local topology.
+The incremental Index SHALL preserve Rule and Pattern source order in immutable
+rule-local paths.
 
 #### Scenario: three Patterns are compiled
 
 - GIVEN a Rule contains three cardinality-one Patterns
-- WHEN its topology is compiled
+- WHEN its Index is compiled
 - THEN propagation stages are ordered Pattern zero, one, and two
 - AND terminal metadata remains associated with the source Rule
 
 ### Requirement: prefix state is execution-owned
 
 State SHALL own candidate, bound-prefix, and quantified-frontier evaluation
-results and SHALL NOT store them in Network or Plan.
+results and SHALL NOT store them in Index or Plan.
 
-#### Scenario: two States share topology
+#### Scenario: two States share one index
 
-- GIVEN one Network is used by two States
+- GIVEN one Index is used by two States
 - WHEN different Fact sets are inserted
 - THEN prefix results and terminal matches remain isolated
-- AND the Network contains no FactHandle or Fact-derived result
+- AND the Index contains no FactHandle or Fact-derived result
 
 ### Requirement: quantified state is execution-owned
 
 Quantified frontier cursors, witnesses, failures, and candidate results SHALL
-belong to State and SHALL NOT be stored in Network, Plan, Engine, or Plan Cache.
+belong to State and SHALL NOT be stored in Index, Plan, Engine, or Plan Cache.
 
-#### Scenario: two States share quantified topology
+#### Scenario: two States share quantified paths
 
-- GIVEN one Network containing an exists Pattern
+- GIVEN one Index containing an exists Pattern
 - WHEN two States insert different candidate Facts
 - THEN each State has independent frontier and witness state
-- AND the immutable Network contains no FactHandle or Fact-derived result
+- AND the immutable Index contains no FactHandle or Fact-derived result
 
 ### Requirement: quantified candidates remain unbound
 

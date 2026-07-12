@@ -15,7 +15,7 @@ Compiled
   ↓ build execution plan
 Plan
   ↓ execute with facts
-Output
+Decision
 ```
 
 第一阶段只支持符合 Rule IR 规范的 JSON 输入，不实现 DSL、Decision Table、可视化编辑器。
@@ -33,7 +33,7 @@ Output
 - Hit policy 排序。
 - hitPolicy：`all`、`first`、`priority`、`unique`。
 - Action：`assign`、`event`、`invoke`。
-- Output。
+- Decision。
 - 调用方持有的有界 Plan 缓存。
 - `fast/fastrace` 埋点预留。
 
@@ -43,7 +43,7 @@ Output
 - Decision Table compiler。
 - 可视化编辑器。
 - Stateful Memory。
-- 生产 Rete/Alpha-Beta 增量网络。
+- 生产共享节点增量执行。
 - 自研详细 Trace。
 - 复杂 action error policy。
 
@@ -54,20 +54,20 @@ Output
 主入口：
 
 ```rust
-let output = Engine::from_json(rule_json)?.execute(facts)?;
+let decision = Engine::from_json(rule_json)?.execute(facts)?;
 ```
 
 等价的两步写法：
 
 ```rust
 let engine = Engine::from_json(rule_json)?;
-let output = engine.execute(facts)?;
+let decision = engine.execute(facts)?;
 ```
 
 一次性执行可以提供便捷函数：
 
 ```rust
-let output = rules::evaluate(rule_json, facts)?;
+let decision = rules::evaluate(rule_json, facts)?;
 ```
 
 推荐公共 API：
@@ -97,10 +97,10 @@ impl Engine {
         limits: Limits,
     ) -> Result<Self, Error>;
 
-    pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
+    pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error>;
 }
 
-pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Output, Error> {
+pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Decision, Error> {
     Engine::from_json(input)?.execute(facts)
 }
 ```
@@ -113,7 +113,7 @@ API 取向：
 - 默认入口使用有限的 `Limits::default()`；需要调整边界时使用显式 Limits 入口。
 - `Plan` 是 `Engine` 内部持有的可复用执行结构，不作为常规业务入口暴露。
 - `Raw`、`Typed`、`Compiled` 是编译管线内部结构，第一阶段最多 `pub(crate)`。
-- `Output` 是执行结果，业务代码可以读取命中规则、事件、修改后的 facts 和调用命令。
+- `Decision` 是执行结果，业务代码可以读取命中规则、事件、修改后的 facts 和调用命令。
 
 ## 4. 推荐模块结构
 
@@ -129,7 +129,7 @@ src/
     raw.rs
     typed.rs
     compiled.rs
-    output.rs
+    result.rs
     fact.rs
   expression.rs
   expression/
@@ -188,7 +188,7 @@ rules-observability
 | 规范化规则集 | `Typed` | `TypedRuleSet` / `TypedSet` |
 | 已编译规则集 | `Compiled` | `CompiledRuleSet` / `CompiledSet` |
 | 执行计划 | `Plan` | `ExecutableRuleSet` / `ExecutableSet` |
-| 执行结果 | `Output` | `RuleExecutionResult` / `ExecutionResult` / `Execution` |
+| 执行结果 | `Decision` | `RuleExecutionResult` / `ExecutionResult` / `Execution` |
 | 错误 | `Error` | `RuleError` |
 | 缓存存储 | `Cache` | `RuleSetCache` / `SetCache` |
 
@@ -209,7 +209,7 @@ Raw
 Typed
 Compiled
 Plan
-Output
+Decision
 ```
 
 当前根阶段类型由 `model.rs` 汇总，阶段内实体保留在 `model/raw.rs`、`model/typed.rs`
@@ -444,7 +444,7 @@ Engine { plan, limits }
 
 ```rust
 impl Engine {
-    pub fn execute(&self, facts: impl IntoFacts) -> Result<Output, Error>;
+    pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error>;
 }
 ```
 
@@ -457,7 +457,7 @@ impl Engine {
 4. hit policy 排序和筛选。
 5. 应用 hitPolicy。
 6. 执行 actions。
-7. 返回 Output。
+7. 返回 Decision。
 ```
 
 ## 9. 表达式实现顺序
@@ -596,7 +596,7 @@ hitPolicy：
 
 - name 是由宿主或 Flow Runtime 识别的命令名。
 - args 模板求值。
-- 规则引擎只把命令追加到 `Output.invocations`，不执行外部副作用。
+- 规则引擎只把命令追加到 `Decision.invocations`，不执行外部副作用。
 
 ## 13. Observability
 
@@ -633,7 +633,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 ```
 
 缓存只保存成功编译后的 `Arc<Plan>`，使用 LRU 淘汰。`Cache` 的 clone 共享同一存储；
-`Engine` 构造完成后不持有 Cache。无效规则、Context、Memory 和 Output
+`Engine` 构造完成后不持有 Cache。无效规则、Context、Memory 和 Decision
 不进入缓存。表达式编译限制进入 key，避免严格构建请求复用宽松配置下的 Plan；
 `max_facts`、`max_candidate_visits`、`max_bindings` 和 `max_hits` 不改变 Plan。当前只有
 一种存储实现，因此不引入没有实际替换需求的 Store trait。
@@ -739,14 +739,14 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 ### M5：Actions 和结果
 
 - assign / event / invoke。
-- Output。
+- Decision。
 - updatedFacts / events。
 
 ### M6：Invocation Command
 
 - `invoke` 只产生调用命令，不执行宿主函数。
 - `invoke.args` 模板求值。
-- `Output.invocations` 记录 name、args、ruleId、bindings。
+- `Decision.invocations` 记录 name、args、ruleId、bindings。
 - 外部副作用、重试、超时和幂等由宿主或 Flow Runtime 负责。
 
 ### M6.1：运行时加固
@@ -803,7 +803,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 
 - Criterion 只测 `Engine::execute`，排除 Rule IR 编译和 fixture clone。
 - Alpha、indexed/fallback Beta Join、exists/not 覆盖三档 candidate 规模。
-- benchmark 使用公开 API，不向 Engine、Memory 或 Output 增加计数器。
+- benchmark 使用公开 API，不向 Engine、Memory 或 Decision 增加计数器。
 - 复杂度模型和 baseline 流程记录在 `docs/benchmarks.md`。
 
 ### M9.3.2：编译与执行资源预算
@@ -835,25 +835,26 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 ### M9.4：增量网络（后续）
 
 - 已完成 M9.4.1：内部 FactHandle、handle-based scan binding 和 scan oracle 测试基础设施。
-- 已完成 M9.4.2：test-only 单 Pattern Alpha network、insert propagation、canonical settle
+- 已完成 M9.4.2：test-only 单 Pattern Alpha 增量匹配、insert propagation、canonical settle
   和 scan differential；不接入 Engine。
 - 已完成 M9.4.3：test-only 多 Pattern cardinality one、有序 Join propagation、prefix 去重、
   迟到 Fact 扩展和 ScanOracle differential；不接入 Engine。
 - 已完成 M9.4.4：test-only exists/not ordered frontier、首 witness 短路、空 not 输出、
   prefix-local Join 量词和 not 下游逻辑失效；不接入 Engine。
-- 已完成 M9.4.5：compiler、expression、matcher、Network、executor、测试和文档职责重构。
+- 已完成 M9.4.5：compiler、expression、matcher、incremental、executor、测试和文档职责重构。
 - 已完成 M9.4.6：内部 update/retract、revision、反向依赖失效、frontier rewind 和
   lifecycle differential；不接入 Engine。
 - 已完成 M9.4.7：aggregate live-state limits、transactional rollback、cold/mutation
-  Criterion baseline；测量结果阻止当前全量重放 Network 接入生产。
+  Criterion baseline；测量结果阻止当前全量重放增量匹配器接入生产。
 - 已完成 M9.4.8：bulk load、affected-path replacement、Memory undo、传播期预算和重新测量；
   cold load 与无关 Fact scaling 已改善，但相关 Join mutation 仍显著慢于 scan。
 - 已完成 M9.4.9：per-path derived ownership、O(selected paths) checkpoint、checked aggregate
   usage、revision overflow 原子性和真实无关 path scaling；跨 path 事务扫描已消除。
+- 已完成 M9.4.10：公共业务结果统一为 `Decision`，内部实验实现统一使用 incremental、Index、
+  State 和 Records 的上下文命名，移除容易误导的旧实验术语。
 - 下一步：path-local Join lookup 和重复 prefix propagation 消除，再重新测量。
 - 增量匹配。
-- 评估 Rete/Alpha-Beta 网络。
-- 参考 Drools Phreak，但不影响 `Engine::execute` 对外 API。
+- 根据业务负载评估 path-local index、增量失效和传播调度，不预设外部引擎架构。
 
 ### M10：外部表示和流程编排
 
