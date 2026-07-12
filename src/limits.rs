@@ -19,6 +19,12 @@ pub struct Limits {
     pub max_bindings: usize,
     /// Maximum aggregate hits materialized before hit policy runs.
     pub max_hits: usize,
+    /// Maximum live candidate evaluation records in an internal Network.
+    pub max_network_evaluations: usize,
+    /// Maximum live quantified frontier records in an internal Network.
+    pub max_network_frontiers: usize,
+    /// Maximum live reverse-dependency links in an internal Network.
+    pub max_network_dependencies: usize,
 }
 
 impl Default for Limits {
@@ -32,6 +38,9 @@ impl Default for Limits {
             max_candidate_visits: 10_000_000,
             max_bindings: 100_000,
             max_hits: 100_000,
+            max_network_evaluations: 1_000_000,
+            max_network_frontiers: 100_000,
+            max_network_dependencies: 4_000_000,
         }
     }
 }

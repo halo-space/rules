@@ -13,7 +13,7 @@ fn insert_snapshots_match_scan_before_and_after_later_facts() {
         Fact::new("user", "user-2", json!({ "level": "standard" })),
     ];
     let mut oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     for fact in facts {
         state.insert(fact).expect("insert should succeed");
     }
@@ -61,7 +61,7 @@ fn priority_policy_matches_scan() {
     let network = Network::compile(&plan).expect("priority rules should build a network");
     let fact = Fact::new("order", "order-1", json!({ "amount": 120, "active": true }));
     let oracle = ScanOracle::new(vec![fact.clone()]).expect("fixture should be valid");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     state.insert(fact).expect("insert should succeed");
 
     let candidate = state.snapshot().expect("candidate snapshot should succeed");
@@ -107,7 +107,7 @@ fn mixed_join_and_alpha_predicates_preserve_short_circuiting() {
     let limits = Limits::default();
     let plan = compiler::from_json(MIXED_JOIN, &limits).expect("rules should compile");
     let network = Network::compile(&plan).expect("rules should build a network");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     state
         .insert(Fact::new("user", "user-1", json!({})))
         .expect("user insert should succeed");
@@ -166,7 +166,7 @@ fn repeated_fact_types_deduplicate_prefixes_and_hits() {
         Fact::new("value", "value-a2", json!({ "group": "a" })),
     ];
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     for fact in facts {
         state.insert(fact).expect("insert should succeed");
     }
@@ -212,8 +212,8 @@ fn states_share_topology_but_not_prefix_results() {
     let limits = Limits::default();
     let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
     let network = Network::compile(&plan).expect("rules should build a network");
-    let mut first = State::new(&network, limits);
-    let mut second = State::new(&network, limits);
+    let mut first = State::new(&network, limits).expect("state should initialize");
+    let mut second = State::new(&network, limits).expect("state should initialize");
 
     first
         .insert(Fact::new("user", "user-1", json!({})))
@@ -256,7 +256,7 @@ fn errors_settle_by_rule_and_pattern_order() {
         Fact::new("user", "user-1", json!({ "kind": 1 })),
     ];
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     for fact in facts {
         state
             .insert(fact)

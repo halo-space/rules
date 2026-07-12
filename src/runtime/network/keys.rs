@@ -27,9 +27,9 @@ impl Evaluation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct Frontier {
-    rule_index: usize,
-    pattern_index: usize,
-    prefix: Vec<FactHandle>,
+    pub(super) rule_index: usize,
+    pub(super) pattern_index: usize,
+    pub(super) prefix: Vec<FactHandle>,
 }
 
 impl Frontier {

@@ -1,0 +1,261 @@
+use super::*;
+use crate::runtime::network::topology::PathId;
+
+const TWO_PATHS: &str = r#"
+{
+  "schemaVersion":"1.0",
+  "id":"localized",
+  "rules":[
+    {
+      "id":"active_order",
+      "when":[{"type":"order","as":"order","where":"order.active == true"}],
+      "then":[]
+    },
+    {
+      "id":"online_device",
+      "when":[{
+        "type":"device",
+        "as":"device",
+        "cardinality":"exists",
+        "where":"device.online == true"
+      }],
+      "then":[]
+    }
+  ]
+}
+"#;
+
+#[test]
+fn bulk_load_matches_scan_and_rejects_invalid_batches() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
+    let network = Network::compile(&plan).expect("network should compile");
+    let facts = vec![
+        Fact::new("user", "user-1", json!({})),
+        Fact::new("order", "order-1", json!({ "userId":"user-1" })),
+    ];
+    let state = State::load(&network, limits, facts.clone()).expect("batch should load");
+    let oracle = ScanOracle::new(facts).expect("oracle should load");
+    assert_eq!(state.snapshot(), oracle.snapshot(&plan, &limits));
+
+    let duplicate = State::load(
+        &network,
+        limits,
+        vec![
+            Fact::new("user", "user-1", json!({})),
+            Fact::new("user", "user-1", json!({})),
+        ],
+    )
+    .expect_err("duplicate batch should fail");
+    assert_eq!(duplicate.code(), &crate::ErrorCode::DuplicateFactId);
+
+    let bounded = Limits {
+        max_facts: 1,
+        ..limits
+    };
+    let error = State::load(
+        &network,
+        bounded,
+        vec![
+            Fact::new("user", "user-1", json!({})),
+            Fact::new("order", "order-1", json!({})),
+        ],
+    )
+    .expect_err("one-past batch should fail");
+    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+}
+
+#[test]
+fn mutation_rebuilds_only_paths_for_the_changed_type() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(TWO_PATHS, &limits).expect("rules should compile");
+    let network = Network::compile(&plan).expect("network should compile");
+    let mut state = State::load(
+        &network,
+        limits,
+        vec![
+            Fact::new("order", "order-1", json!({ "active":false })),
+            Fact::new("device", "device-1", json!({ "online":true })),
+        ],
+    )
+    .expect("state should load");
+    let order = PathId(0);
+    let device = PathId(1);
+    let before_order = state.rebuild_count(order);
+    let before_device = state.rebuild_count(device);
+    let before_device_records = state.record_counts(device);
+    let before_usage = state.usage_counts();
+    assert!(before_device_records.0 > 0);
+    assert!(before_device_records.1 > 0);
+    assert!(before_device_records.2 > 0);
+    assert!(before_device_records.3 > 0);
+
+    state
+        .update(Fact::new("order", "order-1", json!({ "active":true })))
+        .expect("order update should succeed");
+
+    assert_eq!(state.rebuild_count(order), before_order + 1);
+    assert_eq!(state.rebuild_count(device), before_device);
+    assert_eq!(state.record_counts(device), before_device_records);
+    assert_eq!(state.usage_counts(), before_usage);
+    assert_eq!(
+        state
+            .snapshot()
+            .expect("snapshot should settle")
+            .matched
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn unrelated_fact_lifecycle_does_not_rebuild_any_path() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(TWO_PATHS, &limits).expect("rules should compile");
+    let network = Network::compile(&plan).expect("network should compile");
+    let mut state = State::new(&network, limits).expect("state should initialize");
+    let before = [
+        state.rebuild_count(PathId(0)),
+        state.rebuild_count(PathId(1)),
+    ];
+    let before_records = [
+        state.record_counts(PathId(0)),
+        state.record_counts(PathId(1)),
+    ];
+    let before_usage = state.usage_counts();
+
+    state
+        .insert(Fact::new("noise", "noise-1", json!({ "value":1 })))
+        .expect("unrelated insert should succeed");
+    state
+        .update(Fact::new("noise", "noise-1", json!({ "value":2 })))
+        .expect("unrelated update should succeed");
+    state
+        .retract("noise", "noise-1")
+        .expect("unrelated retract should succeed");
+
+    assert_eq!(
+        [
+            state.rebuild_count(PathId(0)),
+            state.rebuild_count(PathId(1))
+        ],
+        before
+    );
+    assert_eq!(
+        [
+            state.record_counts(PathId(0)),
+            state.record_counts(PathId(1))
+        ],
+        before_records
+    );
+    assert_eq!(state.usage_counts(), before_usage);
+}
+
+#[test]
+fn earlier_quantified_candidate_regains_error_precedence() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
+    let network = Network::compile(&plan).expect("network should compile");
+    let facts = vec![
+        Fact::new("order", "order-1", json!({ "active":false })),
+        Fact::new("order", "order-2", json!({ "active":true })),
+    ];
+    let mut state = State::load(&network, limits, facts.clone()).expect("state should load");
+    let mut oracle = ScanOracle::new(facts).expect("oracle should load");
+
+    let change = FactChange::Update(Fact::new("order", "order-1", json!({ "active":1 })));
+    state
+        .update(match &change {
+            FactChange::Update(fact) => fact.clone(),
+            _ => unreachable!("fixture is an update"),
+        })
+        .expect("update should store strict evaluation result");
+    oracle.apply(change).expect("oracle update should succeed");
+
+    assert_eq!(
+        state.snapshot().expect_err("earlier candidate should fail"),
+        oracle
+            .snapshot(&plan, &limits)
+            .expect_err("scan should fail")
+    );
+}
+
+#[test]
+fn retracting_earlier_quantified_candidate_preserves_witness_order() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
+    let network = Network::compile(&plan).expect("network should compile");
+    let facts = vec![
+        Fact::new("order", "order-1", json!({ "active":false })),
+        Fact::new("order", "order-2", json!({ "active":true })),
+    ];
+    let mut state = State::load(&network, limits, facts.clone()).expect("state should load");
+    let mut oracle = ScanOracle::new(facts).expect("oracle should load");
+
+    let change = FactChange::Retract {
+        fact_type: "order".to_owned(),
+        id: "order-1".to_owned(),
+    };
+    state
+        .retract("order", "order-1")
+        .expect("earlier candidate retract should succeed");
+    oracle.apply(change).expect("oracle retract should succeed");
+
+    assert_eq!(state.snapshot(), oracle.snapshot(&plan, &limits));
+}
+
+#[test]
+fn revision_overflow_preserves_fact_and_path_records() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
+    let network = Network::compile(&plan).expect("network should compile");
+    let mut state = State::load(
+        &network,
+        limits,
+        vec![Fact::new("order", "order-1", json!({ "active":true }))],
+    )
+    .expect("state should load");
+    assert!(state.set_revision("order", "order-1", u64::MAX));
+    let before = state.snapshot().expect("snapshot should settle");
+    let before_records = state.record_counts(PathId(0));
+    let before_usage = state.usage_counts();
+
+    let error = state
+        .update(Fact::new("order", "order-1", json!({ "active":false })))
+        .expect_err("revision overflow should fail");
+
+    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(state.revision("order", "order-1"), Some(u64::MAX));
+    assert_eq!(state.record_counts(PathId(0)), before_records);
+    assert_eq!(state.usage_counts(), before_usage);
+    assert_eq!(
+        state.snapshot().expect("state should remain settled"),
+        before
+    );
+}
+
+#[test]
+fn propagation_limit_failure_restores_update_exactly() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
+    let network = Network::compile(&plan).expect("network should compile");
+    let mut state = State::load(
+        &network,
+        limits,
+        vec![Fact::new("order", "order-1", json!({ "active":true }))],
+    )
+    .expect("state should load");
+    let before = state.snapshot().expect("snapshot should settle");
+    let revision = state.revision("order", "order-1");
+    state.limits.max_candidate_visits = 0;
+
+    let error = state
+        .update(Fact::new("order", "order-1", json!({ "active":false })))
+        .expect_err("propagation should exceed candidate visits");
+    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.rule_id(), Some("has_active_order"));
+
+    state.limits = limits;
+    assert_eq!(state.revision("order", "order-1"), revision);
+    assert_eq!(state.snapshot().expect("rollback should settle"), before);
+}

@@ -124,3 +124,79 @@ Beta composite/single-component 的中位耗时比：
 结果符合复杂度预期：Alpha 和 quantified full scan 接近线性；固定 32 users 时，数值
 fallback 需要访问约 `32 * N` 个候选，而字符串和数值 lookup 都只选择对应 bucket。组合
 lookup 进一步缩小低选择性的 tenant bucket，并随 candidate 规模增长保持接近线性。
+
+## 7. M9.4.7 生命周期基线
+
+生命周期 benchmark 通过非默认 `internal-bench` feature 编译，默认库构建不暴露 Network：
+
+```bash
+CRITERION_HOME=target/criterion RUSTUP_TOOLCHAIN=stable \
+  cargo bench --features internal-bench --bench lifecycle -- --quick
+```
+
+计时边界如下：
+
+- cold scan：预编译 Engine 对完整 Facts 执行一次；
+- cold Network：预编译 topology 加载完整 Facts 并 snapshot；
+- Network mutation：setup 阶段建立 settled state，计时区间只包含一次 update/retract 和
+  snapshot；
+- scan mutation：setup 阶段生成 mutation 后的完整 Facts，计时区间执行全量 scan。
+
+2026-07-12 使用 Rust/Cargo 1.97.0、aarch64 macOS、Criterion 0.8.2 quick mode 得到：
+
+| Scenario | 100 | 1,000 | 10,000 diagnostic |
+|---|---:|---:|---:|
+| Cold scan | 121 us | 1.09 ms | 11.25 ms |
+| Cold Network | 23.9 ms | 3.02 s | 379 s |
+| Network update | 5.36 ms | 84.7 ms | 7.01 s |
+| Scan recompute after update | 118 us | 1.05 ms | 10.3 ms |
+| Network retract | 4.99 ms | 85.8 ms | 7.21 s |
+| Scan recompute after retract | 120 us | 1.06 ms | 11.6 ms |
+
+`10,000` 是一次性诊断数据，不在日常 lifecycle benchmark 规模中。结果明确阻止当前 Network
+进入生产路径：M9.4.6 mutation 会精确清除旧 revision 依赖，但随后仍按所有 live handles
+执行确定性全量重放。下一阶段必须实现真正的 affected-path localized propagation，并重新测量；
+在此之前不采用 lazy propagation、segment linking 或其他 Phreak 技术，也不替换 scan matcher。
+
+## 8. M9.4.8 affected-path 基线
+
+M9.4.8 删除 whole-State clone 和全局 `rebuild()`，冷加载改为批量建立 Memory 后每条 rule
+path 只构建一次；生命周期操作只替换引用变更 Fact type 的路径。2026-07-12 在相同机器和
+quick mode 下得到：
+
+| Scenario | 100 | 1,000 |
+|---|---:|---:|
+| Cold scan | 123 us | 1.09 ms |
+| Cold bulk Network | 5.07 ms | 82.5 ms |
+| Affected-path update | 5.75 ms | 94.6 ms |
+| Scan recompute after update | 125 us | 1.12 ms |
+| Affected-path retract | 5.77 ms | 91.4 ms |
+| Scan recompute after retract | 120 us | 1.11 ms |
+
+批量加载相对 M9.4.7 的 `23.9 ms / 3.02 s` 分别改善约 `4.7x / 36.6x`。固定 32 users
+和 100 orders，只增加无关 `noise` Facts 时，Network update 从 100 个 noise 的约
+`5.89 ms` 变化到 1,000 个 noise 的约 `6.18 ms`，证明 mutation 不再遍历所有 live handles。
+
+该结果也继续阻止 Network 进入生产：相关 Join path 仍按所有 prefix/candidate 组合传播，
+并维护 BTree evaluation 和 reverse-dependency 记录，而生产 scan matcher 已使用
+execution-local equality lookup。下一步只评估 path-local Join lookup 和减少重复 prefix
+传播；重新测量前不切换 matcher，也不引入 Phreak。
+
+## 9. M9.4.9 path-owned derived state
+
+M9.4.8 的复核发现，虽然 lifecycle mutation 不再重建无关 path，但 checkpoint 仍通过
+`extract_if` 遍历 State 级 evaluations、frontiers、Alpha results 和 dependency sets。
+M9.4.9 将这些记录改为每条 path 独立拥有，并使用 checked aggregate usage；事务只直接移动
+Fact-type topology 选中的 path 容器。
+
+2026-07-12 quick mode 固定 32 users、100 orders 和同一个 order update，同时增加实际编译的
+无关 exists paths、对应 Facts 及其 evaluation/frontier/Alpha/dependency records：
+
+| Unrelated paths | Network update |
+|---:|---:|
+| 10 | 5.45 ms |
+| 100 | 5.65 ms |
+
+无关派生 path 增加 10 倍时 mutation 只增加约 3.5%，说明 checkpoint 不再扫描全局派生记录。
+该结果只关闭跨 path 事务成本，相关 order Join path 仍需完整传播；下一步仍是复用现有 equality
+key 语义实现 path-local Join lookup，再重新与 scan matcher 比较。生产 matcher 不变。

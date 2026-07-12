@@ -551,52 +551,46 @@ Output 示例：
 
 ## 14. 流程/节点编排
 
-流程编排层不和规则决策层混在一起。流程层把 RuleSet 执行作为一个节点。
+流程编排层由独立的 `flows` crate 提供，不进入 `rules` 的 matcher。流程层把
+`rules::Engine` 执行作为 `decision` 节点，并通过 relation type 选择后续节点。
 
 示例：
 
 ```json
 {
   "id": "order_flow",
+  "entry": "risk_rules",
   "nodes": [
     {
-      "id": "load_context",
-      "type": "data/load",
-      "config": {
-        "sources": ["user", "order", "product"]
-      }
-    },
-    {
       "id": "risk_rules",
-      "type": "ruleset/execute",
+      "kind": "decision",
       "config": {
-        "rulesetId": "order_risk_rules",
-        "mode": "stateless"
+        "rules": {
+          "schemaVersion": "1.0",
+          "id": "order_risk_rules",
+          "rules": []
+        }
       }
     },
     {
       "id": "manual_review",
-      "type": "task/manual_review"
+      "kind": "review"
     },
     {
       "id": "auto_approve",
-      "type": "action/approve"
+      "kind": "approve"
     }
   ],
   "edges": [
     {
-      "from": "load_context",
-      "to": "risk_rules"
-    },
-    {
       "from": "risk_rules",
       "to": "manual_review",
-      "condition": "facts.order.riskLevel == 'high'"
+      "route": "matched"
     },
     {
       "from": "risk_rules",
       "to": "auto_approve",
-      "condition": "facts.order.riskLevel != 'high'"
+      "route": "unmatched"
     }
   ]
 }
@@ -609,6 +603,10 @@ Output 示例：
 流程引擎：步骤和动作。
 表达式引擎：条件和计算。
 ```
+
+M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`。组件显式返回
+`Outcome`，由 `Runner` 以 FIFO 顺序负责路由、fan-out、运行隔离和资源限制。
+当前不实现并发分支、隐式 Join、重试、持久化、插件、AOP 或热更新。
 
 ## 15. MVP 范围
 
@@ -672,7 +670,15 @@ Output 示例：
   并验证迟到 Fact、错误顺序和资源边界 parity。
 - 已完成 M9.4.4：test-only exists/not ordered frontier、首 witness 短路、空 not 输出和
   prefix-local Join 量词，并验证 not 下游逻辑失效与 ScanOracle parity。
-- 下一步 M9.4.5：update/retract、frontier rewind 和反向依赖失效清理。
+- 已完成 M9.4.5：内部模块、测试、benchmark 和文档职责重构。
+- 已完成 M9.4.6：内部 update/retract、revision、反向依赖失效、frontier rewind 和
+  lifecycle differential；仍保持 test-only。
+- 已完成 M9.4.7：aggregate live-state limits、transactional rollback 和 lifecycle
+  Criterion baseline；当前全量重放性能不满足生产切换条件。
+- 已完成 M9.4.8：bulk load、affected-path replacement、Memory undo 和 propagation budget；
+  cold load 不再逐 Fact clone State，无关 Facts 不触发 path rebuild，但相关 Join path 仍需 lookup。
+- 已完成 M9.4.9：每条 rule path 独立拥有派生记录，事务 checkpoint 不再扫描无关 path；
+  aggregate dependency/revision overflow 保持原子失败，并补齐真实无关 path 测量。
 - 后续：range lookup。
 - 增量匹配。
 - Rete/Alpha-Beta 网络优化。

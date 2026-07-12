@@ -10,7 +10,7 @@ fn settling_reports_errors_in_rule_order() {
         Fact::new("order", "order-2", json!({ "first": 1, "second": false })),
     ];
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     for fact in facts {
         state
             .insert(fact)

@@ -13,7 +13,7 @@ fn alpha_exists_activates_once_and_suppresses_later_candidates() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
     let network = Network::compile(&plan).expect("rules should build a network");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     state
         .insert(Fact::new(
             "order",
@@ -51,7 +51,7 @@ fn alpha_not_starts_active_and_invalidates_on_witness() {
     let limits = Limits::default();
     let plan = compiler::from_json(ALPHA_NOT, &limits).expect("rules should compile");
     let network = Network::compile(&plan).expect("rules should build a network");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     let initial = state.snapshot().expect("empty not frontier should match");
     assert_eq!(initial.matched.len(), 1);
     assert!(initial.matched[0].bindings.is_empty());
@@ -104,7 +104,7 @@ fn join_exists_frontiers_are_prefix_local_and_witnesses_stay_unbound() {
     let limits = Limits::default();
     let plan = compiler::from_json(JOIN_EXISTS, &limits).expect("rules should compile");
     let network = Network::compile(&plan).expect("rules should build a network");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     for fact in facts {
         state.insert(fact).expect("insert should succeed");
     }
@@ -198,7 +198,7 @@ fn multi_pattern_and_quantified_paths_are_supported() {
         Fact::new("user", "user-2", json!({})),
     ];
     let oracle = ScanOracle::new(facts.clone()).expect("fixture should be valid");
-    let mut state = State::new(&network, limits);
+    let mut state = State::new(&network, limits).expect("state should initialize");
     for fact in facts {
         state.insert(fact).expect("insert should succeed");
     }
@@ -210,7 +210,7 @@ fn multi_pattern_and_quantified_paths_are_supported() {
 
     let exists = compiler::from_json(EXISTS, &limits).expect("exists rules should compile");
     let exists_network = Network::compile(&exists).expect("exists path should compile");
-    let mut exists_state = State::new(&exists_network, limits);
+    let mut exists_state = State::new(&exists_network, limits).expect("state should initialize");
     let mut exists_oracle = ScanOracle::new(Vec::new()).expect("empty fixture should be valid");
     assert_eq!(
         exists_state.snapshot(),

@@ -2,9 +2,10 @@
 
 ## Purpose
 
-`rules` is a Rust rules engine focused on decision logic and lightweight rule
-orchestration. The project is still under active design; it keeps a small engine
-API while the Rule IR and runtime semantics are validated.
+This repository contains a Rust decision engine in `rules` and a separate
+lightweight DAG orchestration runtime in `flows`. The project is still under
+active design; it keeps small APIs while Rule IR and flow semantics are
+validated.
 
 ## Technical Baseline
 
@@ -45,8 +46,8 @@ API while the Rule IR and runtime semantics are validated.
   currently have aggregate document, rule-count, or total-AST budgets.
 - Each execution bounds Facts, candidate visits, partial bindings, and Hits
   through caller-configurable `Limits`.
-- Flow orchestration is a separate runtime and must not be mixed into rule
-  matching.
+- Flow orchestration is owned by the separate `flows` crate, depends on
+  `rules`, and must not be mixed into rule matching.
 
 ## Reference Alignment
 

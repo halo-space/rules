@@ -1,6 +1,7 @@
 # rules
 
-A Rust rules engine focused on decision logic and lightweight rule orchestration.
+A Rust workspace with a Fact-based decision engine and a separate lightweight
+DAG orchestration runtime.
 
 Current baseline:
 
@@ -22,6 +23,7 @@ Current baseline:
 - Conservative Beta equality lookup for string, boolean, numeric, and composite keys
 - Criterion matcher baselines for Alpha, scalar/composite Beta lookup, fallback, and cardinality
 - Finite per-expression, fact, candidate-visit, binding, and hit limits
+- Separate `flows` crate with compiled relation routing and a `decision` adapter
 
 Current public API:
 
@@ -69,6 +71,7 @@ RUSTUP_TOOLCHAIN=stable cargo run --example hit_policy
 RUSTUP_TOOLCHAIN=stable cargo run --example actions
 RUSTUP_TOOLCHAIN=stable cargo run --example cache
 RUSTUP_TOOLCHAIN=stable cargo run --example limits
+RUSTUP_TOOLCHAIN=stable cargo run -p flows --example decision
 ```
 
 Applications that repeatedly load definitions can explicitly share a cache:

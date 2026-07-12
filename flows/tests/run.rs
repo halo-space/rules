@@ -1,0 +1,246 @@
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use flows::{
+    BoxFuture, Completion, Component, Context, Emission, Error, ErrorCode, Factory, Limits,
+    Message, Outcome, Plan, Registry, Route, Runner,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+struct Build {
+    visits: Arc<Mutex<Vec<String>>>,
+}
+
+struct Step {
+    name: String,
+    routes: Vec<Route>,
+    behavior: Behavior,
+    visits: Arc<Mutex<Vec<String>>>,
+}
+
+enum Behavior {
+    Emit(Route),
+    Complete,
+    Empty,
+    Context(String),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Config {
+    Emit {
+        name: String,
+        declared: String,
+        actual: String,
+    },
+    Complete {
+        name: String,
+    },
+    Empty {
+        name: String,
+        declared: String,
+    },
+    Context {
+        name: String,
+        variable: String,
+    },
+}
+
+impl Factory for Build {
+    fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error> {
+        let config: Config = serde_json::from_value(config.clone())
+            .map_err(|error| Error::new(ErrorCode::InvalidConfiguration, error.to_string()))?;
+        let (name, routes, behavior) = match config {
+            Config::Emit {
+                name,
+                declared,
+                actual,
+            } => (
+                name,
+                vec![Route::new(declared)?],
+                Behavior::Emit(Route::new(actual)?),
+            ),
+            Config::Complete { name } => (name, Vec::new(), Behavior::Complete),
+            Config::Empty { name, declared } => {
+                (name, vec![Route::new(declared)?], Behavior::Empty)
+            }
+            Config::Context { name, variable } => (name, Vec::new(), Behavior::Context(variable)),
+        };
+        Ok(Arc::new(Step {
+            name,
+            routes,
+            behavior,
+            visits: Arc::clone(&self.visits),
+        }))
+    }
+}
+
+impl Component for Step {
+    fn routes(&self) -> &[Route] {
+        &self.routes
+    }
+
+    fn execute<'a>(&'a self, context: &'a Context, message: Message) -> BoxFuture<'a> {
+        Box::pin(async move {
+            self.visits
+                .lock()
+                .expect("visit log lock should not be poisoned")
+                .push(self.name.clone());
+            match &self.behavior {
+                Behavior::Emit(route) => {
+                    Ok(Outcome::Emit(vec![Emission::new(route.clone(), message)]))
+                }
+                Behavior::Complete => Ok(Outcome::Complete(message)),
+                Behavior::Empty => Ok(Outcome::Emit(Vec::new())),
+                Behavior::Context(variable) => {
+                    let payload = context.get(variable).cloned().unwrap_or(Value::Null);
+                    Ok(Outcome::Complete(Message::new(payload)))
+                }
+            }
+        })
+    }
+}
+
+fn registry(visits: Arc<Mutex<Vec<String>>>) -> Registry {
+    let mut registry = Registry::new();
+    registry
+        .register("test", Build { visits })
+        .expect("registration should succeed");
+    registry
+}
+
+const FAN_OUT: &str = r#"{
+    "id":"fan_out",
+    "entry":"a",
+    "nodes":[
+        {"id":"a","kind":"test","config":{"action":"emit","name":"a","declared":"next","actual":"next"}},
+        {"id":"b","kind":"test","config":{"action":"complete","name":"b"}},
+        {"id":"c","kind":"test","config":{"action":"complete","name":"c"}}
+    ],
+    "edges":[
+        {"from":"a","to":"b","route":"next"},
+        {"from":"a","to":"c","route":"next"}
+    ]
+}"#;
+
+#[test]
+fn fan_out_executes_in_edge_order() {
+    let visits = Arc::new(Mutex::new(Vec::new()));
+    let plan = Plan::from_json(FAN_OUT, &registry(Arc::clone(&visits)))
+        .expect("fan-out graph should compile");
+    let output = pollster::block_on(Runner::new(plan).run(Message::new(json!({"id": 1}))))
+        .expect("run should succeed");
+
+    assert_eq!(
+        *visits.lock().expect("visit log lock should be available"),
+        ["a", "b", "c"]
+    );
+    assert_eq!(output.steps(), 3);
+    assert_eq!(output.completions().len(), 2);
+    assert_eq!(output.completions()[0].node(), "b");
+    assert_eq!(output.completions()[1].node(), "c");
+}
+
+#[test]
+fn route_without_target_completes_the_branch() {
+    let plan = Plan::from_json(
+        r#"{"id":"terminal","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"emit","name":"a","declared":"next","actual":"next"}}]}"#,
+        &registry(Arc::new(Mutex::new(Vec::new()))),
+    )
+    .expect("terminal route graph should compile");
+    let output =
+        pollster::block_on(Runner::new(plan).run(Message::new(7))).expect("run should succeed");
+
+    assert!(matches!(
+        &output.completions()[0],
+        Completion::Unhandled { node, route, .. }
+            if node == "a" && route.as_str() == "next"
+    ));
+}
+
+#[test]
+fn empty_and_undeclared_emissions_fail() {
+    let cases = [
+        (
+            r#"{"id":"empty","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"empty","name":"a","declared":"next"}}]}"#,
+            ErrorCode::ComponentExecution,
+        ),
+        (
+            r#"{"id":"bad","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"emit","name":"a","declared":"next","actual":"other"}}]}"#,
+            ErrorCode::UnsupportedRoute,
+        ),
+    ];
+    for (input, expected) in cases {
+        let plan = Plan::from_json(input, &registry(Arc::new(Mutex::new(Vec::new()))))
+            .expect("graph should compile");
+        let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+            .expect_err("invalid outcome should fail");
+        assert_eq!(error.code(), expected);
+    }
+}
+
+#[test]
+fn runs_keep_context_values_isolated() {
+    let plan = Plan::from_json(
+        r#"{"id":"context","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"context","name":"a","variable":"tenant"}}]}"#,
+        &registry(Arc::new(Mutex::new(Vec::new()))),
+    )
+    .expect("context graph should compile");
+    let runner = Runner::new(plan);
+
+    let context =
+        |tenant| Context::from_variables(BTreeMap::from([("tenant".to_owned(), json!(tenant))]));
+    let first = pollster::block_on(runner.run_with(context("one"), Message::new(Value::Null)))
+        .expect("first run should succeed");
+    let second = pollster::block_on(runner.run_with(context("two"), Message::new(Value::Null)))
+        .expect("second run should succeed");
+
+    assert_eq!(first.completions()[0].message().payload(), "one");
+    assert_eq!(second.completions()[0].message().payload(), "two");
+}
+
+#[test]
+fn pending_and_step_limits_fail_without_output() {
+    let registry = registry(Arc::new(Mutex::new(Vec::new())));
+    let exact = Limits {
+        max_pending: 2,
+        max_completions: 2,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, exact)
+        .expect("exact execution limits should accept the graph");
+    let output = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        .expect("exact execution limits should accept the run");
+    assert_eq!(output.completions().len(), 2);
+
+    let pending = Limits {
+        max_pending: 1,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, pending)
+        .expect("plan limits should not reject the graph");
+    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        .expect_err("fan-out should exceed pending limit");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+
+    let steps = Limits {
+        max_steps: 2,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, steps)
+        .expect("plan limits should not reject the graph");
+    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        .expect_err("third step should exceed limit");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+
+    let completions = Limits {
+        max_completions: 1,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, completions)
+        .expect("completion limit should not reject the graph");
+    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        .expect_err("second completion should exceed limit");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+}

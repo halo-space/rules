@@ -2,6 +2,21 @@ use crate::error::{Error, ErrorCode};
 use crate::limits::resource_limit_error;
 use crate::runtime::memory::FactHandle;
 
+pub(super) struct Visits {
+    count: usize,
+    maximum: usize,
+}
+
+impl Visits {
+    pub(super) const fn new(maximum: usize) -> Self {
+        Self { count: 0, maximum }
+    }
+
+    pub(super) fn visit(&mut self, rule_id: &str) -> Result<(), Error> {
+        visit_candidate(&mut self.count, self.maximum, rule_id)
+    }
+}
+
 pub(super) fn expanded_count(
     bindings: usize,
     candidates: usize,

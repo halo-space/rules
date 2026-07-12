@@ -17,13 +17,13 @@
   `exists` and `not` witness
   propagation.
 - [x] Complete M9.4.4 test-only ordered `exists` and `not` frontier propagation.
-- [ ] Create an implementation OpenSpec for internal update and retract
+- [x] Create an implementation OpenSpec for internal update and retract
   propagation with stale-Hit invalidation.
-- [ ] Define aggregate live network-state limits before exposing persistent
+- [x] Define aggregate live network-state limits before exposing persistent
   state.
-- [ ] Add parity, randomized lifecycle, and deterministic-order tests.
-- [ ] Add cold stateless and localized mutation Criterion baselines.
-- [ ] Review measured Rete/Phreak optimizations before adopting lazy or segment
+- [x] Add parity, randomized lifecycle, and deterministic-order tests.
+- [x] Add cold stateless and localized mutation Criterion baselines.
+- [x] Review measured Rete/Phreak optimizations before adopting lazy or segment
   scheduling.
 - [ ] Replace and remove the scan matcher only after parity and benchmark
   acceptance; do not retain a production compatibility backend.

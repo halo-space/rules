@@ -1,47 +1,11 @@
-use std::collections::BTreeMap;
-
 use crate::error::{Error, ErrorCode};
 use crate::limits::{Limits, resource_limit_error};
-use crate::model::{Fact, FactRef, Matched, Plan};
+use crate::model::{Fact, Plan};
 
-use super::hit::Hit;
 use super::input::validate_facts;
 use super::memory::Memory;
+use super::network::MatchSnapshot;
 use super::{apply_policy, match_rules};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MatchSnapshot {
-    pub(crate) matched: Vec<Matched>,
-}
-
-impl MatchSnapshot {
-    pub(crate) fn from_hits(hits: &[Hit], memory: &Memory) -> Self {
-        let matched = hits
-            .iter()
-            .map(|hit| Matched {
-                rule_id: hit.rule_id.clone(),
-                bindings: hit
-                    .bindings
-                    .iter()
-                    .map(|(binding, handle)| {
-                        let fact = memory
-                            .fact(*handle)
-                            .expect("scan Hit handle must resolve through Memory");
-                        (
-                            binding.clone(),
-                            FactRef {
-                                fact_type: fact.fact_type.clone(),
-                                id: fact.id.clone(),
-                            },
-                        )
-                    })
-                    .collect::<BTreeMap<_, _>>(),
-            })
-            .collect();
-
-        Self { matched }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub(crate) enum FactChange {

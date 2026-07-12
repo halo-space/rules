@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::model::{HitPolicy, Plan, compiled};
 
@@ -7,7 +7,7 @@ pub(crate) enum Unsupported {
     PatternCount { rule_id: String, count: usize },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct PathId(pub(super) usize);
 
 #[derive(Debug, Clone, Copy)]
@@ -90,5 +90,18 @@ impl Network {
             paths,
             hit_policy: plan.hit_policy(),
         })
+    }
+
+    pub(super) fn affected_paths(&self, fact_type: &str) -> BTreeSet<PathId> {
+        self.entries
+            .get(fact_type)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.path)
+            .collect()
+    }
+
+    pub(super) fn all_paths(&self) -> BTreeSet<PathId> {
+        (0..self.paths.len()).map(PathId).collect()
     }
 }

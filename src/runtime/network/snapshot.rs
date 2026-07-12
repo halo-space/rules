@@ -1,24 +1,59 @@
+use std::collections::BTreeMap;
+
 use crate::error::{Error, ErrorCode};
-use crate::model::Cardinality;
+use crate::model::{Cardinality, FactRef, Matched};
 
 use super::super::hit::Hit;
 use super::super::memory::FactHandle;
 use super::super::policy::apply_policy;
-use super::super::test_support::MatchSnapshot;
-use super::budget::*;
-use super::cardinality::*;
+use super::budget::{
+    clone_prefixes, expanded_count, push_bounded, reserve_bounded, visit_candidate,
+};
+use super::cardinality::{is_alpha_only, quantified_output, quantifier};
 use super::evaluation::{build_bindings, evaluate_condition, missing_handle_error};
 use super::keys::Evaluation as CandidateKey;
-use super::state::*;
+use super::state::State;
 use super::topology::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MatchSnapshot {
+    pub(crate) matched: Vec<Matched>,
+}
+
+impl MatchSnapshot {
+    pub(crate) fn from_hits(hits: &[Hit], memory: &super::super::memory::Memory) -> Self {
+        let matched = hits
+            .iter()
+            .map(|hit| Matched {
+                rule_id: hit.rule_id.clone(),
+                bindings: hit
+                    .bindings
+                    .iter()
+                    .map(|(binding, handle)| {
+                        let fact = memory
+                            .fact(*handle)
+                            .expect("settled Hit handle must resolve through Memory");
+                        (
+                            binding.clone(),
+                            FactRef {
+                                fact_type: fact.fact_type.clone(),
+                                id: fact.id.clone(),
+                            },
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            })
+            .collect();
+        Self { matched }
+    }
+}
 
 impl State<'_> {
     pub(crate) fn snapshot(&self) -> Result<MatchSnapshot, Error> {
         let mut hits = Vec::new();
         let mut candidate_visits = 0usize;
 
-        for path in &self.network.paths {
-            let rule_index = path.terminal.rule_index;
+        for (path_index, path) in self.network.paths.iter().enumerate() {
             let mut prefixes = vec![Vec::new()];
             for pattern_index in 0..path.patterns.len() {
                 if prefixes.is_empty() {
@@ -27,14 +62,14 @@ impl State<'_> {
                 let stage = &path.patterns[pattern_index];
                 prefixes = match (stage.cardinality, is_alpha_only(stage.condition.as_ref())) {
                     (Cardinality::One, true) => self.settle_alpha_one(
-                        rule_index,
+                        path_index,
                         path,
                         pattern_index,
                         &prefixes,
                         &mut candidate_visits,
                     )?,
                     (Cardinality::One, false) => self.settle_one(
-                        rule_index,
+                        path_index,
                         path,
                         pattern_index,
                         &prefixes,
@@ -42,14 +77,14 @@ impl State<'_> {
                     )?,
                     (Cardinality::Exists | Cardinality::Not, true) => self
                         .settle_alpha_quantified(
-                            rule_index,
+                            path_index,
                             path,
                             pattern_index,
                             &prefixes,
                             &mut candidate_visits,
                         )?,
                     (Cardinality::Exists | Cardinality::Not, false) => self.settle_quantified(
-                        rule_index,
+                        path_index,
                         path,
                         pattern_index,
                         &prefixes,
@@ -79,7 +114,7 @@ impl State<'_> {
 
     fn settle_alpha_one(
         &self,
-        rule_index: usize,
+        path_index: usize,
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
@@ -94,7 +129,7 @@ impl State<'_> {
                 &path.terminal.rule_id,
             )?;
             if self
-                .alpha_result(rule_index, pattern_index, *handle, path)
+                .alpha_result(path_index, pattern_index, *handle, path)
                 .map_err(|error| error.with_rule_id(path.terminal.rule_id.clone()))?
             {
                 push_bounded(
@@ -129,7 +164,7 @@ impl State<'_> {
 
     fn settle_one(
         &self,
-        rule_index: usize,
+        path_index: usize,
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
@@ -146,13 +181,13 @@ impl State<'_> {
                     &path.terminal.rule_id,
                 )?;
                 let key = CandidateKey {
-                    rule_index,
+                    rule_index: path.terminal.rule_index,
                     pattern_index,
                     prefix: prefix.clone(),
                     candidate: *candidate,
                 };
                 let result = self
-                    .evaluation(&key, path)
+                    .evaluation(path_index, &key, path)
                     .map_err(|error| error.with_rule_id(path.terminal.rule_id.clone()))?;
                 match result {
                     Ok(true) => {
@@ -178,7 +213,7 @@ impl State<'_> {
 
     fn settle_alpha_quantified(
         &self,
-        rule_index: usize,
+        path_index: usize,
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
@@ -197,7 +232,7 @@ impl State<'_> {
                 &path.terminal.rule_id,
             )?;
             if self
-                .alpha_result(rule_index, pattern_index, *candidate, path)
+                .alpha_result(path_index, pattern_index, *candidate, path)
                 .map_err(|error| error.with_rule_id(path.terminal.rule_id.clone()))?
             {
                 found = true;
@@ -215,7 +250,7 @@ impl State<'_> {
 
     fn settle_quantified(
         &self,
-        rule_index: usize,
+        path_index: usize,
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
@@ -237,13 +272,13 @@ impl State<'_> {
                     &path.terminal.rule_id,
                 )?;
                 let key = CandidateKey {
-                    rule_index,
+                    rule_index: path.terminal.rule_index,
                     pattern_index,
                     prefix: prefix.clone(),
                     candidate: *candidate,
                 };
                 let result = self
-                    .evaluation(&key, path)
+                    .evaluation(path_index, &key, path)
                     .map_err(|error| error.with_rule_id(path.terminal.rule_id.clone()))?;
                 match result {
                     Ok(true) => {
@@ -271,27 +306,37 @@ impl State<'_> {
 
     fn alpha_result(
         &self,
-        rule_index: usize,
+        path_index: usize,
         pattern_index: usize,
         handle: FactHandle,
         path: &Path,
     ) -> Result<bool, Error> {
-        let key = (rule_index, pattern_index, handle);
-        self.alpha_results
+        let key = (pattern_index, handle);
+        self.derived[path_index]
+            .alpha_results
             .get(&key)
             .cloned()
             .unwrap_or_else(|| evaluate_condition(path, pattern_index, &[], handle, &self.memory))
     }
 
-    fn evaluation(&self, key: &CandidateKey, path: &Path) -> Result<Result<bool, Error>, Error> {
-        self.evaluations.get(key).cloned().ok_or_else(|| {
-            Error::new(
-                ErrorCode::InvalidFact,
-                format!(
-                    "missing network evaluation for rule `{}` Pattern {}",
-                    path.terminal.rule_id, key.pattern_index
-                ),
-            )
-        })
+    fn evaluation(
+        &self,
+        path_index: usize,
+        key: &CandidateKey,
+        path: &Path,
+    ) -> Result<Result<bool, Error>, Error> {
+        self.derived[path_index]
+            .evaluations
+            .get(key)
+            .cloned()
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorCode::InvalidFact,
+                    format!(
+                        "missing network evaluation for rule `{}` Pattern {}",
+                        path.terminal.rule_id, key.pattern_index
+                    ),
+                )
+            })
     }
 }

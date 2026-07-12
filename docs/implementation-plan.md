@@ -841,8 +841,16 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
   迟到 Fact 扩展和 ScanOracle differential；不接入 Engine。
 - 已完成 M9.4.4：test-only exists/not ordered frontier、首 witness 短路、空 not 输出、
   prefix-local Join 量词和 not 下游逻辑失效；不接入 Engine。
-- 下一步 M9.4.5：update/retract、frontier rewind 和反向依赖失效清理。
-- 后续：live-state limits、传播期预算、性能基线和生产切换评估。
+- 已完成 M9.4.5：compiler、expression、matcher、Network、executor、测试和文档职责重构。
+- 已完成 M9.4.6：内部 update/retract、revision、反向依赖失效、frontier rewind 和
+  lifecycle differential；不接入 Engine。
+- 已完成 M9.4.7：aggregate live-state limits、transactional rollback、cold/mutation
+  Criterion baseline；测量结果阻止当前全量重放 Network 接入生产。
+- 已完成 M9.4.8：bulk load、affected-path replacement、Memory undo、传播期预算和重新测量；
+  cold load 与无关 Fact scaling 已改善，但相关 Join mutation 仍显著慢于 scan。
+- 已完成 M9.4.9：per-path derived ownership、O(selected paths) checkpoint、checked aggregate
+  usage、revision overflow 原子性和真实无关 path scaling；跨 path 事务扫描已消除。
+- 下一步：path-local Join lookup 和重复 prefix propagation 消除，再重新测量。
 - 增量匹配。
 - 评估 Rete/Alpha-Beta 网络。
 - 参考 Drools Phreak，但不影响 `Engine::execute` 对外 API。
@@ -851,8 +859,11 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 
 - DSL parser，参考 gengine 的 DSL/AST 思路。
 - Decision Table compiler。
-- Flow runtime，参考 RuleGo 的节点、边、relation type 路由。
-- Flow runtime 调用规则引擎，不进入 `runtime/matcher.rs`。
+- 已完成 M10.1：独立 `flows` crate、JSON DAG 编译、typed component factory、
+  relation type 路由、FIFO fan-out、运行隔离、资源限制和 `decision` 适配器。
+- Flow runtime 调用 `rules::Engine`，不进入 `runtime/matcher.rs`。
+- 后续 Flow 能力：显式并发策略、显式分支聚合、重试和外部组件；各自需要独立
+  OpenSpec 和资源/取消语义。
 
 ## 17. 第一版验收标准
 

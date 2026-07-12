@@ -1,0 +1,42 @@
+use crate::error::{Error, limit};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub max_nodes: usize,
+    pub max_edges: usize,
+    pub max_pending: usize,
+    pub max_steps: usize,
+    pub max_completions: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_nodes: 1_024,
+            max_edges: 4_096,
+            max_pending: 10_000,
+            max_steps: 100_000,
+            max_completions: 10_000,
+        }
+    }
+}
+
+pub(crate) fn check(name: &str, max: usize, actual: usize) -> Result<(), Error> {
+    if actual > max {
+        return Err(limit(name, max, actual));
+    }
+    Ok(())
+}
+
+pub(crate) fn checked_add(
+    name: &str,
+    current: usize,
+    added: usize,
+    max: usize,
+) -> Result<usize, Error> {
+    let actual = current
+        .checked_add(added)
+        .ok_or_else(|| limit(name, max, usize::MAX))?;
+    check(name, max, actual)?;
+    Ok(actual)
+}

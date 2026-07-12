@@ -10,8 +10,8 @@ mod memory;
 mod policy;
 mod template;
 
-#[cfg(test)]
-mod network;
+#[cfg(any(test, feature = "internal-bench"))]
+pub(crate) mod network;
 #[cfg(test)]
 mod test_support;
 

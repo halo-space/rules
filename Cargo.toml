@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97.0"
 
+[workspace]
+members = ["flows"]
+default-members = [".", "flows"]
+resolver = "3"
+
 [dependencies]
 blake3 = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
@@ -13,9 +18,18 @@ serde_json = "1"
 [dev-dependencies]
 criterion = "0.8.2"
 
+[features]
+default = []
+internal-bench = []
+
 [[bench]]
 name = "matcher"
 harness = false
+
+[[bench]]
+name = "lifecycle"
+harness = false
+required-features = ["internal-bench"]
 
 [lints.rust]
 unsafe_code = "warn"
