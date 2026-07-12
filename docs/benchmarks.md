@@ -200,3 +200,16 @@ Fact-type topology 选中的 path 容器。
 无关派生 path 增加 10 倍时 mutation 只增加约 3.5%，说明 checkpoint 不再扫描全局派生记录。
 该结果只关闭跨 path 事务成本，相关 order Join path 仍需完整传播；下一步仍是复用现有 equality
 key 语义实现 path-local Join lookup，再重新与 scan matcher 比较。生产 matcher 不变。
+
+为避免 `matched()` snapshot 遍历所有 rule paths 干扰 checkpoint 结论，另设
+`lifecycle/checkpoint`，计时区间只包含一次 mutation，并在结束时把完整 runtime 交给
+`black_box`。相同 quick mode 结果为：
+
+| Unrelated derived paths | Update | Retract |
+|---:|---:|---:|
+| 10 | 5.06 ms | 5.09 ms |
+| 100 | 5.45 ms | 4.99 ms |
+| 1,000 | 5.05 ms | 5.00 ms |
+
+update/retract 都未随无关 path 数量单调增长。剩余约 5 毫秒来自固定的相关 order Join path
+完整传播；该 benchmark 后续用于单独观察 path-local Join lookup 是否降低相关 path 成本。

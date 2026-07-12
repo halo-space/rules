@@ -22,6 +22,7 @@
 - [x] 4.2 Add quantified earlier-candidate retract differential coverage.
 - [x] 4.3 Add dependency-count and revision-overflow focused tests.
 - [x] 4.4 Add Criterion scaling with actual unrelated rule paths and Facts.
+- [x] 4.5 Measure update and retract checkpoint cost without snapshot materialization.
 
 ## 5. Verification
 

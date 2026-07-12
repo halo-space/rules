@@ -8,6 +8,6 @@ derived records.
 
 #### Scenario: unrelated paths increase
 
-- **WHEN** the same order update runs with increasing unrelated rule paths
-- **THEN** Criterion reports the mutation series separately
+- **WHEN** the same order update and retract run with increasing unrelated rule paths
+- **THEN** Criterion reports checkpoint-only mutation series separately from snapshot materialization
 - **AND** transaction checkpoint cost does not require scanning those paths

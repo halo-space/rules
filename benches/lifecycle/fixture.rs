@@ -6,6 +6,7 @@ use serde_json::json;
 
 pub(super) const SIZES: [usize; 2] = [100, 1_000];
 pub(super) const UNRELATED_PATH_COUNTS: [usize; 2] = [10, 100];
+pub(super) const CHECKPOINT_PATH_COUNTS: [usize; 3] = [10, 100, 1_000];
 const USER_COUNT: usize = 32;
 
 pub(super) const JOIN: &str = r#"

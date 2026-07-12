@@ -1,3 +1,5 @@
+#[path = "lifecycle/checkpoint.rs"]
+mod checkpoint;
 #[path = "lifecycle/fixture.rs"]
 mod fixture;
 
@@ -22,6 +24,7 @@ fn lifecycle(c: &mut Criterion) {
     mutation(c, &engine, &topology);
     unrelated_facts(c, &topology);
     unrelated_paths(c, limits);
+    checkpoint::run(c, limits);
 }
 
 fn unrelated_facts(c: &mut Criterion, topology: &Topology) {
