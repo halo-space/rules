@@ -1,0 +1,6 @@
+- [x] Add checked reverse-link removal for evaluations and frontiers.
+- [x] Add State-owned derived record undo logging.
+- [x] Implement local insert, update, retract invalidation and propagation.
+- [x] Verify join, repeated-type, quantifier, strict-error, limit, and rollback parity.
+- [x] Add lifecycle benchmark cases and update architecture documentation.
+- [x] Run full Rust, benchmark, documentation, and strict OpenSpec validation.

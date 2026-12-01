@@ -514,6 +514,14 @@ M9.4.11 将 affected-path rebuild 的完整传播收敛到每条 path 的入口 
 事务回滚语义。2026-12-01 quick benchmark 中，100 / 1,000 Facts 的 cold incremental 为
 264 us / 2.46 ms，affected update 为 238 us / 2.29 ms，生产 matcher 仍保持 scan。
 
+M9.4.12 让 lifecycle mutation 复用受影响 path 中未依赖变更 `FactHandle` 的派生状态。反向
+依赖索引支持 evaluation 和 frontier 的精确移除，Alpha 结果按 candidate handle 单独失效。
+update 会把变更 handle 重新路由到对应 Pattern，retract 会从受影响前缀的候选位置恢复传播，
+insert 只扩展新 handle 相关的入口。对于同一 fact type 的其他前缀，只有 lookup 仍把变更
+handle 选为候选时才回退 frontier。所有记录变化由 State-owned undo log 记录一次，失败时按
+逆序恢复记录、依赖计数、usage、Memory 和 lookup bucket。测试覆盖 joined prefix、重复类型、
+exists/not、strict error、资源限制和失败回滚。当前实现仍为 test-only。
+
 ## 7. Hit Policy
 
 Policy 输入是 Hits。

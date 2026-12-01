@@ -11,6 +11,7 @@ pub(super) struct Dependencies {
 }
 
 impl Dependencies {
+    #[cfg(test)]
     pub(super) const fn len(&self) -> usize {
         self.count
     }
@@ -80,6 +81,73 @@ impl Dependencies {
         self.count = count;
         Some(additional)
     }
+
+    pub(super) fn remove_evaluation(&mut self, key: &Evaluation) -> Option<usize> {
+        let handles = unique_handles(key.prefix.iter().copied().chain([key.candidate]));
+        if handles.iter().any(|handle| {
+            !self
+                .evaluations
+                .get(handle)
+                .is_some_and(|keys| keys.contains(key))
+        }) {
+            return None;
+        }
+        for handle in &handles {
+            let empty = self.evaluations.get_mut(handle).is_some_and(|keys| {
+                keys.remove(key);
+                keys.is_empty()
+            });
+            if empty {
+                self.evaluations.remove(handle);
+            }
+        }
+
+        self.count = self.count.checked_sub(handles.len())?;
+        Some(handles.len())
+    }
+
+    pub(super) fn remove_frontier(
+        &mut self,
+        key: &Frontier,
+        stopped_at: Option<FactHandle>,
+    ) -> Option<usize> {
+        let handles = unique_handles(key.prefix.iter().copied().chain(stopped_at));
+        if handles.iter().any(|handle| {
+            !self
+                .frontiers
+                .get(handle)
+                .is_some_and(|keys| keys.contains(key))
+        }) {
+            return None;
+        }
+        for handle in &handles {
+            let empty = self.frontiers.get_mut(handle).is_some_and(|keys| {
+                keys.remove(key);
+                keys.is_empty()
+            });
+            if empty {
+                self.frontiers.remove(handle);
+            }
+        }
+        self.count = self.count.checked_sub(handles.len())?;
+        Some(handles.len())
+    }
+
+    pub(super) fn evaluation_keys(&self, handle: FactHandle) -> Option<Vec<Evaluation>> {
+        self.evaluations
+            .get(&handle)
+            .map(|keys| keys.iter().cloned().collect())
+    }
+
+    pub(super) fn frontier_keys(&self, handle: FactHandle) -> Option<Vec<Frontier>> {
+        self.frontiers
+            .get(&handle)
+            .map(|keys| keys.iter().cloned().collect())
+    }
+}
+
+fn unique_handles(handles: impl Iterator<Item = FactHandle>) -> Vec<FactHandle> {
+    handles.collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 #[cfg(test)]

@@ -686,6 +686,10 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - 已完成入口传播去重：affected-path rebuild 每条 path 只从 Pattern 位置 `0` 启动完整
   propagation，连续 leading `not` 在入口前沿 active 时从下一个位置继续一次空前缀传播，
   保持量词、错误顺序、资源限制和事务回滚语义。
+- 已完成局部派生状态复用：变更 FactHandle 只失效依赖它的 evaluation、frontier 和 Alpha
+  结果，其他前缀继续复用已有记录。update、retract 和 insert 分别执行局部重算、候选位置
+  回退和新入口传播，State-owned undo log 保证资源限制或传播错误时恢复记录、依赖、Memory
+  与 lookup。补充多前缀 joined rule、exists/not、strict error 和 rollback differential 测试。
 - 后续：range lookup。
 - 增量匹配。
 - 按实际负载设计 path-local index、增量失效和传播调度。

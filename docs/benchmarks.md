@@ -272,3 +272,33 @@ scan，后续仍需针对派生记录生命周期和真实负载评估是否切�
 相对优化前的本地基线，100 和 1,000 candidate 分别改善约 4.4% 和 5.9%；10,000 candidate
 的差异落在 Criterion 的无显著变化区间。scan oracle、候选顺序、strict error 和 mode
 测试全部保持通过，因此该优化可以进入生产 scan matcher；增量 matcher 仍不切换为生产后端。
+
+## 13. M9.4.12 局部派生状态复用
+
+本阶段让 lifecycle mutation 只移除包含变更 `FactHandle` 的 evaluation、frontier 和 Alpha
+结果。未受影响的前缀继续复用原记录。量词 frontier 只有在变更 handle 对当前前缀仍然可见时
+才回退到该候选位置。记录、反向依赖、Memory 和 lookup bucket 共用一个事务回滚边界。
+
+benchmark 仍然通过内部 `internal-bench` feature 运行：
+
+```bash
+CRITERION_HOME=target/criterion RUSTUP_TOOLCHAIN=stable \
+  cargo bench --features internal-bench --bench lifecycle -- --quick lifecycle/mutation
+```
+
+2026-12-01 在当前工作区运行 quick mode 得到以下中位估计。数值只用于观察趋势，不作为
+跨机器性能门禁：
+
+| Scenario | 100 | 1,000 |
+|---|---:|---:|
+| Incremental insert | 183 us | 1.33 ms |
+| Scan insert | 328 us | 1.25 ms |
+| Incremental update | 138 us | 1.37 ms |
+| Scan recompute after update | 392 us | 2.84 ms |
+| Incremental retract | 130 us | 1.40 ms |
+| Scan recompute after retract | 299 us | 3.03 ms |
+
+update 和 retract 的局部传播成本低于同规模 scan 重算。insert 需要维护已有 derived state，
+在该 fixture 下与 scan 接近。`lifecycle/unrelated` 和 `lifecycle/unrelated_paths` 继续
+用于观察无关 Facts 与无关 rule paths 的成本变化。实现仍保持 test-only，生产 matcher 继续
+使用 scan。

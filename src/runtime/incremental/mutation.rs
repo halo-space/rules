@@ -6,13 +6,14 @@ use crate::model::Fact;
 
 use super::super::input::{validate_fact, validate_fact_bytes};
 use super::super::memory::{FactHandle, ReplaceError, Stored};
-use super::derived::Checkpoint;
 use super::layout::PathId;
 use super::lookup::{LookupChange, LookupError, LookupIndex, LookupSlot};
 use super::store::State;
 
+type RestartStates = BTreeSet<(PathId, usize, Vec<FactHandle>)>;
+
 enum Undo {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "internal-bench"))]
     Insert {
         identity: (String, String),
         handle: FactHandle,
@@ -41,7 +42,7 @@ enum LookupUndo {
 
 #[derive(Clone, Copy)]
 enum LookupMutation<'a> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "internal-bench"))]
     Insert {
         handle: FactHandle,
         fact: &'a Fact,
@@ -94,7 +95,7 @@ impl<'a> State<'a> {
         Ok(state)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "internal-bench"))]
     pub(crate) fn insert(&mut self, fact: Fact) -> Result<(), Error> {
         let attempted = self
             .identities
@@ -120,11 +121,9 @@ impl<'a> State<'a> {
         }
 
         let paths = self.index.affected_paths(&fact.fact_type);
-        let previous = self.take_records(&paths)?;
         let handle = self.memory.insert(fact);
         self.identities.insert(identity.clone(), handle);
         let Some(current) = self.memory.fact(handle).cloned() else {
-            let _empty = self.swap_records(previous)?;
             self.rollback(Undo::Insert { identity, handle })?;
             return Err(invariant("inserted Fact handle is not live"));
         };
@@ -138,17 +137,20 @@ impl<'a> State<'a> {
         ) {
             Ok(changes) => changes,
             Err(error) => {
-                let _empty = self.swap_records(previous)?;
                 self.rollback(Undo::Insert { identity, handle })?;
                 return Err(error);
             }
         };
-        self.rebuild_or_rollback(
-            &paths,
-            previous,
-            Undo::Insert { identity, handle },
-            lookup_changes,
-        )
+        if let Err(error) = self.propagate_insert(&paths, &current.fact_type, handle) {
+            let record_result = self.rollback_record_txn();
+            let memory_result = self.rollback(Undo::Insert { identity, handle });
+            let lookup_result = self.rollback_lookups(lookup_changes);
+            record_result?;
+            memory_result?;
+            lookup_result?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(crate) fn update(&mut self, fact: Fact) -> Result<(), Error> {
@@ -162,20 +164,16 @@ impl<'a> State<'a> {
             )
         })?;
         let paths = self.index.affected_paths(&fact.fact_type);
-        let previous_records = self.take_records(&paths)?;
         let previous = match self.memory.replace(handle, fact) {
             Ok(previous) => previous,
             Err(ReplaceError::Missing) => {
-                let _empty = self.swap_records(previous_records)?;
                 return Err(invariant("update target handle is not live"));
             }
             Err(ReplaceError::RevisionOverflow) => {
-                let _empty = self.swap_records(previous_records)?;
                 return Err(revision_limit_error());
             }
         };
         let Some(current) = self.memory.fact(handle).cloned() else {
-            let _empty = self.swap_records(previous_records)?;
             if !self.memory.restore_replaced(handle, previous) {
                 return Err(invariant("update rollback failed"));
             }
@@ -192,19 +190,22 @@ impl<'a> State<'a> {
         ) {
             Ok(changes) => changes,
             Err(error) => {
-                let _empty = self.swap_records(previous_records)?;
                 if !self.memory.restore_replaced(handle, previous) {
                     return Err(invariant("update rollback failed"));
                 }
                 return Err(error);
             }
         };
-        self.rebuild_or_rollback(
-            &paths,
-            previous_records,
-            Undo::Update { handle, previous },
-            lookup_changes,
-        )
+        if let Err(error) = self.propagate_update(&paths, &identity.0, handle) {
+            let record_result = self.rollback_record_txn();
+            let memory_result = self.rollback(Undo::Update { handle, previous });
+            let lookup_result = self.rollback_lookups(lookup_changes);
+            record_result?;
+            memory_result?;
+            lookup_result?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(crate) fn retract(&mut self, fact_type: &str, id: &str) -> Result<(), Error> {
@@ -216,10 +217,8 @@ impl<'a> State<'a> {
             )
         })?;
         let paths = self.index.affected_paths(fact_type);
-        let previous_records = self.take_records(&paths)?;
         let Some(previous) = self.memory.remove(handle) else {
             self.identities.insert(identity, handle);
-            let _empty = self.swap_records(previous_records)?;
             return Err(invariant("retract target handle is not live"));
         };
         let lookup_changes = match self.update_lookups(
@@ -232,7 +231,6 @@ impl<'a> State<'a> {
         ) {
             Ok(changes) => changes,
             Err(error) => {
-                let _empty = self.swap_records(previous_records)?;
                 if !self.memory.restore(handle, previous) {
                     return Err(invariant("retract rollback failed"));
                 }
@@ -240,34 +238,208 @@ impl<'a> State<'a> {
                 return Err(error);
             }
         };
-        self.rebuild_or_rollback(
-            &paths,
-            previous_records,
-            Undo::Retract {
+        if let Err(error) = self.propagate_retract(&paths, fact_type, handle) {
+            let record_result = self.rollback_record_txn();
+            let memory_result = self.rollback(Undo::Retract {
                 identity,
                 handle,
                 previous,
-            },
-            lookup_changes,
-        )
-    }
-
-    fn rebuild_or_rollback(
-        &mut self,
-        paths: &BTreeSet<PathId>,
-        previous: Checkpoint,
-        undo: Undo,
-        lookup_changes: Vec<LookupUndo>,
-    ) -> Result<(), Error> {
-        if let Err(error) = self.rebuild_paths(paths) {
-            let _discarded = self.swap_records(previous)?;
-            let memory_result = self.rollback(undo);
+            });
             let lookup_result = self.rollback_lookups(lookup_changes);
+            record_result?;
             memory_result?;
             lookup_result?;
             return Err(error);
         }
         Ok(())
+    }
+
+    #[cfg(any(test, feature = "internal-bench"))]
+    fn propagate_insert(
+        &mut self,
+        paths: &BTreeSet<PathId>,
+        fact_type: &str,
+        handle: FactHandle,
+    ) -> Result<(), Error> {
+        self.begin_record_txn()?;
+        self.propagate_handle(paths, fact_type, handle)?;
+        self.commit_record_txn()
+    }
+
+    fn propagate_update(
+        &mut self,
+        paths: &BTreeSet<PathId>,
+        fact_type: &str,
+        handle: FactHandle,
+    ) -> Result<(), Error> {
+        self.begin_record_txn()?;
+        self.invalidate_paths(paths, fact_type, handle, false)?;
+        self.propagate_handle(paths, fact_type, handle)?;
+        self.commit_record_txn()
+    }
+
+    fn propagate_retract(
+        &mut self,
+        paths: &BTreeSet<PathId>,
+        fact_type: &str,
+        handle: FactHandle,
+    ) -> Result<(), Error> {
+        self.begin_record_txn()?;
+        let restarts = self.invalidate_paths(paths, fact_type, handle, true)?;
+        self.propagate_restarts(restarts)?;
+        self.commit_record_txn()
+    }
+
+    fn propagate_handle(
+        &mut self,
+        paths: &BTreeSet<PathId>,
+        fact_type: &str,
+        handle: FactHandle,
+    ) -> Result<(), Error> {
+        let mut visits = super::budget::Visits::new(self.limits.max_visits);
+        let mut propagated = BTreeSet::new();
+        for path_id in paths {
+            #[cfg(test)]
+            {
+                self.rebuilds[path_id.0] += 1;
+            }
+            let pattern_count = self.index.paths[path_id.0].patterns.len();
+            for pattern_index in 0..pattern_count {
+                if self.index.paths[path_id.0].patterns[pattern_index].fact_type != fact_type {
+                    continue;
+                }
+                self.visit_entry(
+                    super::layout::Entry {
+                        path: *path_id,
+                        pattern_index,
+                    },
+                    handle,
+                    &mut visits,
+                    &mut propagated,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn propagate_restarts(&mut self, restarts: RestartStates) -> Result<(), Error> {
+        let mut visits = super::budget::Visits::new(self.limits.max_visits);
+        let mut propagated = BTreeSet::new();
+        for (path, pattern_index, prefix) in restarts {
+            let mut prefix = prefix;
+            self.walk(
+                super::layout::Entry {
+                    path,
+                    pattern_index: 0,
+                },
+                None,
+                pattern_index,
+                &mut prefix,
+                &mut visits,
+                &mut propagated,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn invalidate_paths(
+        &mut self,
+        paths: &BTreeSet<PathId>,
+        fact_type: &str,
+        handle: FactHandle,
+        _retract: bool,
+    ) -> Result<RestartStates, Error> {
+        let mut restarts = RestartStates::new();
+        for path_id in paths {
+            let position = self.candidate_position(fact_type, handle);
+            let evaluation_keys = self.derived[path_id.0].evaluation_keys(handle);
+            for key in evaluation_keys {
+                let prefix_contains = key.prefix.contains(&handle);
+                if !prefix_contains && key.candidate == handle {
+                    restarts.insert((*path_id, key.pattern_index, key.prefix.clone()));
+                }
+                self.remove_evaluation(*path_id, &key)?;
+            }
+
+            let alpha_keys = self.derived[path_id.0].alpha_keys(handle);
+            for key in alpha_keys {
+                self.remove_alpha_result(*path_id, key);
+            }
+
+            let frontier_keys = self.derived[path_id.0].frontier_keys(handle);
+            for key in frontier_keys {
+                let prefix_contains = key.prefix.contains(&handle);
+                let Some(frontier) = self.derived[path_id.0].frontiers.get(&key).copied() else {
+                    return Err(invariant("frontier dependency key is missing"));
+                };
+                self.remove_frontier(*path_id, &key)?;
+                if !prefix_contains {
+                    self.store_frontier(
+                        *path_id,
+                        key.clone(),
+                        super::mode::Frontier::Open {
+                            next_candidate: position,
+                        },
+                    )?;
+                    restarts.insert((*path_id, key.pattern_index, key.prefix.clone()));
+                }
+                if prefix_contains && frontier.stopped_at() == Some(handle) {
+                    return Err(invariant("frontier dependency prefix is inconsistent"));
+                }
+            }
+
+            let frontier_keys = self.derived[path_id.0]
+                .frontiers
+                .keys()
+                .filter(|key| {
+                    self.index.paths[path_id.0].patterns[key.pattern_index].fact_type == fact_type
+                        && !key.prefix.contains(&handle)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            for key in frontier_keys {
+                let candidate_is_eligible = self
+                    .lookup_candidates_ref(*path_id, key.pattern_index, &key.prefix)
+                    .is_none_or(|candidates| candidates.contains(&handle));
+                if !candidate_is_eligible {
+                    continue;
+                }
+                let Some(frontier) = self.derived[path_id.0].frontiers.get(&key).copied() else {
+                    continue;
+                };
+                let rewind = match frontier {
+                    super::mode::Frontier::Open { next_candidate } => (next_candidate > position)
+                        .then_some(super::mode::Frontier::Open {
+                            next_candidate: position,
+                        }),
+                    super::mode::Frontier::Witness { handle: stopped }
+                    | super::mode::Frontier::Failed { handle: stopped } => {
+                        let stopped_position = self
+                            .memory
+                            .candidate_handles(fact_type)
+                            .binary_search(&stopped)
+                            .ok();
+                        stopped_position
+                            .filter(|stopped_position| *stopped_position > position)
+                            .map(|_| super::mode::Frontier::Open {
+                                next_candidate: position,
+                            })
+                    }
+                };
+                if let Some(rewound) = rewind {
+                    self.store_frontier(*path_id, key.clone(), rewound)?;
+                    restarts.insert((*path_id, key.pattern_index, key.prefix.clone()));
+                }
+            }
+        }
+        Ok(restarts)
+    }
+
+    fn candidate_position(&self, fact_type: &str, handle: FactHandle) -> usize {
+        self.memory
+            .candidate_handles(fact_type)
+            .binary_search(&handle)
+            .unwrap_or_else(|position| position)
     }
 
     fn update_lookups(
@@ -286,7 +458,7 @@ impl<'a> State<'a> {
                 let key = (*path_id, pattern_index);
                 let applied = match self.lookups.get_mut(&key) {
                     Some(LookupSlot::Ready(index)) => match mutation {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "internal-bench"))]
                         LookupMutation::Insert { handle, fact } => index.insert(handle, fact),
                         LookupMutation::Replace {
                             handle,
@@ -349,7 +521,7 @@ impl<'a> State<'a> {
 
     fn rollback(&mut self, undo: Undo) -> Result<(), Error> {
         let restored = match undo {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "internal-bench"))]
             Undo::Insert { identity, handle } => {
                 self.identities.remove(&identity);
                 self.memory.rollback_insert(handle)

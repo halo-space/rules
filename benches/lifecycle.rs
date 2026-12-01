@@ -5,7 +5,10 @@ mod fixture;
 
 use std::hint::black_box;
 
-use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use criterion::{
+    BatchSize, BenchmarkGroup, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main,
+    measurement::WallTime,
+};
 use rules::benchmark::Lifecycle;
 use rules::{Engine, Fact, Limits};
 use serde_json::json;
@@ -148,92 +151,185 @@ fn mutation(c: &mut Criterion, engine: &Engine, lifecycle: &Lifecycle) {
     for size in SIZES {
         let facts = facts(size);
         mutation.throughput(Throughput::Elements(1));
-        mutation.bench_with_input(
-            BenchmarkId::new("incremental_update", size),
-            &facts,
-            |b, facts| {
-                b.iter_batched(
-                    || {
-                        lifecycle
-                            .load(facts.clone())
-                            .expect("incremental matcher should load")
-                    },
-                    |mut runtime| {
-                        runtime
-                            .update(Fact::new(
-                                "order",
-                                "order-0",
-                                json!({ "userId": "user-1", "active": true }),
-                            ))
-                            .expect("update should succeed");
-                        black_box(
-                            runtime
-                                .matched()
-                                .expect("incremental matcher should settle"),
-                        )
-                    },
-                    BatchSize::SmallInput,
-                );
-            },
-        );
-        mutation.bench_with_input(BenchmarkId::new("scan_update", size), &facts, |b, facts| {
-            b.iter_batched(
-                || {
-                    let mut current = facts.clone();
-                    let order = current
-                        .iter_mut()
-                        .find(|fact| fact.fact_type == "order" && fact.id == "order-0")
-                        .expect("fixture order should exist");
-                    order.data = json!({ "userId": "user-1", "active": true });
-                    current
-                },
-                |facts| black_box(engine.execute(facts).expect("scan should execute")),
-                BatchSize::SmallInput,
-            );
-        });
-        mutation.bench_with_input(
-            BenchmarkId::new("incremental_retract", size),
-            &facts,
-            |b, facts| {
-                b.iter_batched(
-                    || {
-                        lifecycle
-                            .load(facts.clone())
-                            .expect("incremental matcher should load")
-                    },
-                    |mut runtime| {
-                        runtime
-                            .retract("order", "order-0")
-                            .expect("retract should succeed");
-                        black_box(
-                            runtime
-                                .matched()
-                                .expect("incremental matcher should settle"),
-                        )
-                    },
-                    BatchSize::SmallInput,
-                );
-            },
-        );
-        mutation.bench_with_input(
-            BenchmarkId::new("scan_retract", size),
-            &facts,
-            |b, facts| {
-                b.iter_batched(
-                    || {
-                        facts
-                            .iter()
-                            .filter(|fact| !(fact.fact_type == "order" && fact.id == "order-0"))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    },
-                    |facts| black_box(engine.execute(facts).expect("scan should execute")),
-                    BatchSize::SmallInput,
-                );
-            },
-        );
+        bench_incremental_insert(&mut mutation, size, &facts, lifecycle);
+        bench_incremental_update(&mut mutation, size, &facts, lifecycle);
+        bench_scan_insert(&mut mutation, size, &facts, engine);
+        bench_scan_update(&mut mutation, size, &facts, engine);
+        bench_incremental_retract(&mut mutation, size, &facts, lifecycle);
+        bench_scan_retract(&mut mutation, size, &facts, engine);
     }
     mutation.finish();
+}
+
+fn bench_incremental_insert(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    size: usize,
+    facts: &[Fact],
+    lifecycle: &Lifecycle,
+) {
+    group.bench_with_input(
+        BenchmarkId::new("incremental_insert", size),
+        facts,
+        |b, facts| {
+            b.iter_batched(
+                || {
+                    lifecycle
+                        .load(facts.to_vec())
+                        .expect("incremental matcher should load")
+                },
+                |mut runtime| {
+                    runtime
+                        .insert(Fact::new(
+                            "order",
+                            format!("order-{size}"),
+                            json!({ "userId": "user-1", "active": true }),
+                        ))
+                        .expect("insert should succeed");
+                    black_box(
+                        runtime
+                            .matched()
+                            .expect("incremental matcher should settle"),
+                    )
+                },
+                BatchSize::SmallInput,
+            );
+        },
+    );
+}
+
+fn bench_incremental_update(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    size: usize,
+    facts: &[Fact],
+    lifecycle: &Lifecycle,
+) {
+    group.bench_with_input(
+        BenchmarkId::new("incremental_update", size),
+        facts,
+        |b, facts| {
+            b.iter_batched(
+                || {
+                    lifecycle
+                        .load(facts.to_vec())
+                        .expect("incremental matcher should load")
+                },
+                |mut runtime| {
+                    runtime
+                        .update(Fact::new(
+                            "order",
+                            "order-0",
+                            json!({ "userId": "user-1", "active": true }),
+                        ))
+                        .expect("update should succeed");
+                    black_box(
+                        runtime
+                            .matched()
+                            .expect("incremental matcher should settle"),
+                    )
+                },
+                BatchSize::SmallInput,
+            );
+        },
+    );
+}
+
+fn bench_scan_insert(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    size: usize,
+    facts: &[Fact],
+    engine: &Engine,
+) {
+    group.bench_with_input(BenchmarkId::new("scan_insert", size), facts, |b, facts| {
+        b.iter_batched(
+            || {
+                let mut current = facts.to_vec();
+                current.push(Fact::new(
+                    "order",
+                    format!("order-{size}"),
+                    json!({ "userId": "user-1", "active": true }),
+                ));
+                current
+            },
+            |facts| black_box(engine.execute(facts).expect("scan should execute")),
+            BatchSize::SmallInput,
+        );
+    });
+}
+
+fn bench_scan_update(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    size: usize,
+    facts: &[Fact],
+    engine: &Engine,
+) {
+    group.bench_with_input(BenchmarkId::new("scan_update", size), facts, |b, facts| {
+        b.iter_batched(
+            || {
+                let mut current = facts.to_vec();
+                let order = current
+                    .iter_mut()
+                    .find(|fact| fact.fact_type == "order" && fact.id == "order-0")
+                    .expect("fixture order should exist");
+                order.data = json!({ "userId": "user-1", "active": true });
+                current
+            },
+            |facts| black_box(engine.execute(facts).expect("scan should execute")),
+            BatchSize::SmallInput,
+        );
+    });
+}
+
+fn bench_incremental_retract(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    size: usize,
+    facts: &[Fact],
+    lifecycle: &Lifecycle,
+) {
+    group.bench_with_input(
+        BenchmarkId::new("incremental_retract", size),
+        facts,
+        |b, facts| {
+            b.iter_batched(
+                || {
+                    lifecycle
+                        .load(facts.to_vec())
+                        .expect("incremental matcher should load")
+                },
+                |mut runtime| {
+                    runtime
+                        .retract("order", "order-0")
+                        .expect("retract should succeed");
+                    black_box(
+                        runtime
+                            .matched()
+                            .expect("incremental matcher should settle"),
+                    )
+                },
+                BatchSize::SmallInput,
+            );
+        },
+    );
+}
+
+fn bench_scan_retract(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    size: usize,
+    facts: &[Fact],
+    engine: &Engine,
+) {
+    group.bench_with_input(BenchmarkId::new("scan_retract", size), facts, |b, facts| {
+        b.iter_batched(
+            || {
+                facts
+                    .iter()
+                    .filter(|fact| !(fact.fact_type == "order" && fact.id == "order-0"))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            },
+            |facts| black_box(engine.execute(facts).expect("scan should execute")),
+            BatchSize::SmallInput,
+        );
+    });
 }
 
 criterion_group!(benches, run);

@@ -11,7 +11,7 @@ use super::mode::{Frontier, Quantifier, Transition, is_alpha_only};
 use super::predicate::evaluate_condition;
 use super::store::State;
 
-type PropagationStates = BTreeSet<(PathId, usize, Vec<FactHandle>)>;
+pub(super) type PropagationStates = BTreeSet<(PathId, usize, Vec<FactHandle>)>;
 
 impl State<'_> {
     pub(super) fn rebuild_paths(&mut self, paths: &BTreeSet<PathId>) -> Result<(), Error> {
@@ -67,7 +67,7 @@ impl State<'_> {
         Ok(())
     }
 
-    fn visit_entry(
+    pub(super) fn visit_entry(
         &mut self,
         entry: Entry,
         inserted: FactHandle,
@@ -78,7 +78,7 @@ impl State<'_> {
         self.walk(entry, Some(inserted), 0, &mut prefix, visits, propagated)
     }
 
-    fn walk(
+    pub(super) fn walk(
         &mut self,
         entry: Entry,
         inserted: Option<FactHandle>,
@@ -115,18 +115,17 @@ impl State<'_> {
         let fact_type = self.index.paths[entry.path.0].patterns[pattern_index]
             .fact_type
             .clone();
-        let candidates = if pattern_index == entry.pattern_index {
-            let Some(inserted) = inserted else {
-                return Ok(());
-            };
-            match self.lookup_candidates(entry.path, pattern_index, prefix) {
-                Some(candidates) if candidates.contains(&inserted) => vec![inserted],
-                Some(_) => Vec::new(),
-                None => vec![inserted],
+        let candidates = match (pattern_index == entry.pattern_index, inserted) {
+            (true, Some(inserted)) => {
+                match self.lookup_candidates(entry.path, pattern_index, prefix) {
+                    Some(candidates) if candidates.contains(&inserted) => vec![inserted],
+                    Some(_) => Vec::new(),
+                    None => vec![inserted],
+                }
             }
-        } else {
-            self.lookup_candidates(entry.path, pattern_index, prefix)
-                .unwrap_or_else(|| self.memory.candidate_handles(&fact_type).to_vec())
+            _ => self
+                .lookup_candidates(entry.path, pattern_index, prefix)
+                .unwrap_or_else(|| self.memory.candidate_handles(&fact_type).to_vec()),
         };
         let path = &self.index.paths[entry.path.0];
         let rule_id = path.terminal.rule_id.clone();
@@ -173,7 +172,7 @@ impl State<'_> {
         };
         let transition =
             self.advance_frontier(entry.path, pattern_index, prefix, quantifier, visits)?;
-        let continue_path = if pattern_index == entry.pattern_index {
+        let continue_path = if inserted.is_some() && pattern_index == entry.pattern_index {
             transition.activated()
         } else {
             transition.active()
@@ -271,6 +270,7 @@ impl State<'_> {
                 &self.memory,
                 &self.payloads,
             );
+            self.log_alpha_result(path_id, key);
             self.derived[path_id.0]
                 .alpha_results
                 .insert(key, result.clone());

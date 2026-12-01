@@ -35,6 +35,11 @@ pub struct Runtime<'a> {
 }
 
 impl Runtime<'_> {
+    /// Applies one internal insert.
+    pub fn insert(&mut self, fact: Fact) -> Result<(), Error> {
+        self.state.insert(fact)
+    }
+
     /// Applies one internal update.
     pub fn update(&mut self, fact: Fact) -> Result<(), Error> {
         self.state.update(fact)

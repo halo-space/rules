@@ -19,11 +19,111 @@ pub(super) struct Records {
 }
 
 impl Records {
-    fn usage(&self) -> Usage {
-        Usage {
-            evaluations: self.evaluations.len(),
-            frontiers: self.frontiers.len(),
-            dependencies: self.dependencies.len(),
+    fn remove_evaluation(&mut self, key: &CandidateKey) -> Option<(Result<bool, Error>, usize)> {
+        let result = self.evaluations.remove(key)?;
+        let Some(links) = self.dependencies.remove_evaluation(key) else {
+            self.evaluations.insert(key.clone(), result.clone());
+            return None;
+        };
+        Some((result, links))
+    }
+
+    fn remove_frontier(&mut self, key: &FrontierKey) -> Option<(Frontier, usize)> {
+        let frontier = self.frontiers.remove(key)?;
+        let Some(links) = self
+            .dependencies
+            .remove_frontier(key, frontier.stopped_at())
+        else {
+            self.frontiers.insert(key.clone(), frontier);
+            return None;
+        };
+        Some((frontier, links))
+    }
+
+    pub(super) fn evaluation_keys(&self, handle: FactHandle) -> Vec<CandidateKey> {
+        self.dependencies
+            .evaluation_keys(handle)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn frontier_keys(&self, handle: FactHandle) -> Vec<FrontierKey> {
+        self.dependencies.frontier_keys(handle).unwrap_or_default()
+    }
+
+    pub(super) fn alpha_keys(&self, handle: FactHandle) -> Vec<(usize, FactHandle)> {
+        self.alpha_results
+            .keys()
+            .filter(|(_, candidate)| *candidate == handle)
+            .copied()
+            .collect()
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct RecordLog {
+    changes: Vec<RecordChange>,
+    evaluations: BTreeSet<(PathId, CandidateKey)>,
+    frontiers: BTreeSet<(PathId, FrontierKey)>,
+    alpha_results: BTreeSet<(PathId, (usize, FactHandle))>,
+}
+
+#[derive(Debug)]
+enum RecordChange {
+    Evaluation {
+        path: PathId,
+        key: CandidateKey,
+        previous: Option<Result<bool, Error>>,
+    },
+    Frontier {
+        path: PathId,
+        key: FrontierKey,
+        previous: Option<Frontier>,
+    },
+    AlphaResult {
+        path: PathId,
+        key: (usize, FactHandle),
+        previous: Option<Result<bool, Error>>,
+    },
+}
+
+impl RecordLog {
+    fn evaluation(
+        &mut self,
+        path: PathId,
+        key: CandidateKey,
+        previous: Option<Result<bool, Error>>,
+    ) {
+        if self.evaluations.insert((path, key.clone())) {
+            self.changes.push(RecordChange::Evaluation {
+                path,
+                key,
+                previous,
+            });
+        }
+    }
+
+    fn frontier(&mut self, path: PathId, key: FrontierKey, previous: Option<Frontier>) {
+        if self.frontiers.insert((path, key.clone())) {
+            self.changes.push(RecordChange::Frontier {
+                path,
+                key,
+                previous,
+            });
+        }
+    }
+
+    fn alpha_result(
+        &mut self,
+        path: PathId,
+        key: (usize, FactHandle),
+        previous: Option<Result<bool, Error>>,
+    ) {
+        if self.alpha_results.insert((path, key)) {
+            self.changes.push(RecordChange::AlphaResult {
+                path,
+                key,
+                previous,
+            });
         }
     }
 }
@@ -36,14 +136,6 @@ pub(super) struct Usage {
 }
 
 impl Usage {
-    fn checked_add(self, other: Self) -> Option<Self> {
-        Some(Self {
-            evaluations: self.evaluations.checked_add(other.evaluations)?,
-            frontiers: self.frontiers.checked_add(other.frontiers)?,
-            dependencies: self.dependencies.checked_add(other.dependencies)?,
-        })
-    }
-
     fn checked_sub(self, other: Self) -> Option<Self> {
         Some(Self {
             evaluations: self.evaluations.checked_sub(other.evaluations)?,
@@ -80,66 +172,162 @@ impl Usage {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Checkpoint {
-    entries: Vec<(PathId, Records)>,
-    usage: Usage,
-}
-
 impl State<'_> {
-    pub(super) fn take_records(&mut self, paths: &BTreeSet<PathId>) -> Result<Checkpoint, Error> {
-        let usage = self.selected_usage(paths)?;
-        let remaining = self
-            .usage
-            .checked_sub(usage)
-            .ok_or_else(|| invariant("selected path usage exceeds live usage"))?;
-        let mut entries = Vec::new();
-        entries.try_reserve(paths.len()).map_err(|_| {
-            Error::new(
-                ErrorCode::ResourceLimitExceeded,
-                "unable to reserve selected path checkpoint",
-            )
-        })?;
-        for path in paths {
-            let records = self
-                .derived
-                .get_mut(path.0)
-                .ok_or_else(|| invariant("selected path does not exist"))?;
-            entries.push((*path, std::mem::take(records)));
+    pub(super) fn begin_record_txn(&mut self) -> Result<(), Error> {
+        if self.record_log.is_some() {
+            return Err(invariant("record transaction is already active"));
         }
-        self.usage = remaining;
-        Ok(Checkpoint { entries, usage })
+        self.record_log = Some(RecordLog::default());
+        Ok(())
     }
 
-    pub(super) fn swap_records(&mut self, mut checkpoint: Checkpoint) -> Result<Checkpoint, Error> {
-        let mut current = Usage::default();
-        for (path, _) in &checkpoint.entries {
-            let records = self
-                .derived
-                .get(path.0)
-                .ok_or_else(|| invariant("checkpoint path does not exist"))?;
-            current = current
-                .checked_add(records.usage())
-                .ok_or_else(|| invariant("checkpoint path usage overflows"))?;
+    pub(super) fn commit_record_txn(&mut self) -> Result<(), Error> {
+        if self.record_log.take().is_none() {
+            return Err(invariant("record transaction is not active"));
         }
-        let preserved = self
-            .usage
-            .checked_sub(current)
-            .ok_or_else(|| invariant("selected path usage exceeds live usage"))?;
-        let restored = preserved
-            .checked_add(checkpoint.usage)
-            .ok_or_else(|| invariant("restored path usage overflows"))?;
+        Ok(())
+    }
 
-        for (path, records) in &mut checkpoint.entries {
-            let current = self
-                .derived
-                .get_mut(path.0)
-                .ok_or_else(|| invariant("checkpoint path does not exist"))?;
-            std::mem::swap(current, records);
+    pub(super) fn rollback_record_txn(&mut self) -> Result<(), Error> {
+        let Some(log) = self.record_log.take() else {
+            return Err(invariant("record transaction is not active"));
+        };
+        for change in log.changes.into_iter().rev() {
+            match change {
+                RecordChange::Evaluation {
+                    path,
+                    key,
+                    previous,
+                } => self.restore_evaluation(path, key, previous)?,
+                RecordChange::Frontier {
+                    path,
+                    key,
+                    previous,
+                } => self.restore_frontier(path, key, previous)?,
+                RecordChange::AlphaResult {
+                    path,
+                    key,
+                    previous,
+                } => self.restore_alpha_result(path, key, previous),
+            }
         }
-        checkpoint.usage = current;
-        self.usage = restored;
-        Ok(checkpoint)
+        Ok(())
+    }
+
+    fn log_evaluation(&mut self, path: PathId, key: &CandidateKey) {
+        let Some(log) = self.record_log.as_mut() else {
+            return;
+        };
+        let previous = self.derived[path.0].evaluations.get(key).cloned();
+        log.evaluation(path, key.clone(), previous);
+    }
+
+    fn log_frontier(&mut self, path: PathId, key: &FrontierKey) {
+        let Some(log) = self.record_log.as_mut() else {
+            return;
+        };
+        let previous = self.derived[path.0].frontiers.get(key).copied();
+        log.frontier(path, key.clone(), previous);
+    }
+
+    pub(super) fn log_alpha_result(&mut self, path: PathId, key: (usize, FactHandle)) {
+        let Some(log) = self.record_log.as_mut() else {
+            return;
+        };
+        let previous = self.derived[path.0].alpha_results.get(&key).cloned();
+        log.alpha_result(path, key, previous);
+    }
+
+    fn restore_evaluation(
+        &mut self,
+        path: PathId,
+        key: CandidateKey,
+        previous: Option<Result<bool, Error>>,
+    ) -> Result<(), Error> {
+        if self.derived[path.0].evaluations.contains_key(&key) {
+            self.remove_evaluation(path, &key)?;
+        }
+        if let Some(result) = previous {
+            self.store_evaluation(path, key, result)?;
+        }
+        Ok(())
+    }
+
+    fn restore_frontier(
+        &mut self,
+        path: PathId,
+        key: FrontierKey,
+        previous: Option<Frontier>,
+    ) -> Result<(), Error> {
+        if self.derived[path.0].frontiers.contains_key(&key) {
+            self.remove_frontier(path, &key)?;
+        }
+        if let Some(frontier) = previous {
+            self.store_frontier(path, key, frontier)?;
+        }
+        Ok(())
+    }
+
+    fn restore_alpha_result(
+        &mut self,
+        path: PathId,
+        key: (usize, FactHandle),
+        previous: Option<Result<bool, Error>>,
+    ) {
+        let results = &mut self.derived[path.0].alpha_results;
+        results.remove(&key);
+        if let Some(result) = previous {
+            results.insert(key, result);
+        }
+    }
+
+    pub(super) fn remove_evaluation(
+        &mut self,
+        path: PathId,
+        key: &CandidateKey,
+    ) -> Result<Option<Result<bool, Error>>, Error> {
+        self.log_evaluation(path, key);
+        let Some((result, links)) = self.derived[path.0].remove_evaluation(key) else {
+            return Err(invariant("evaluation dependency is missing"));
+        };
+        self.usage = self
+            .usage
+            .checked_sub(Usage {
+                evaluations: 1,
+                dependencies: links,
+                ..Usage::default()
+            })
+            .ok_or_else(|| invariant("evaluation usage underflowed"))?;
+        Ok(Some(result))
+    }
+
+    pub(super) fn remove_frontier(
+        &mut self,
+        path: PathId,
+        key: &FrontierKey,
+    ) -> Result<Option<Frontier>, Error> {
+        self.log_frontier(path, key);
+        let Some((frontier, links)) = self.derived[path.0].remove_frontier(key) else {
+            return Err(invariant("frontier dependency is missing"));
+        };
+        self.usage = self
+            .usage
+            .checked_sub(Usage {
+                frontiers: 1,
+                dependencies: links,
+                ..Usage::default()
+            })
+            .ok_or_else(|| invariant("frontier usage underflowed"))?;
+        Ok(Some(frontier))
+    }
+
+    pub(super) fn remove_alpha_result(
+        &mut self,
+        path: PathId,
+        key: (usize, FactHandle),
+    ) -> Option<Result<bool, Error>> {
+        self.log_alpha_result(path, key);
+        self.derived[path.0].alpha_results.remove(&key)
     }
 
     pub(super) fn store_evaluation(
@@ -148,6 +336,7 @@ impl State<'_> {
         key: CandidateKey,
         result: Result<bool, Error>,
     ) -> Result<(), Error> {
+        self.log_evaluation(path, &key);
         let records = self
             .derived
             .get(path.0)
@@ -182,19 +371,56 @@ impl State<'_> {
         key: FrontierKey,
         frontier: Frontier,
     ) -> Result<(), Error> {
-        let records = self
+        self.log_frontier(path, &key);
+        let previous = self
             .derived
             .get(path.0)
-            .ok_or_else(|| invariant("frontier path does not exist"))?;
-        let is_new = !records.frontiers.contains_key(&key);
-        let additional = records
+            .ok_or_else(|| invariant("frontier path does not exist"))?
+            .frontiers
+            .get(&key)
+            .copied();
+        if previous == Some(frontier) {
+            return Ok(());
+        }
+
+        let before = self.usage;
+        if let Some(previous) = previous {
+            let records = &mut self.derived[path.0];
+            let removed = records
+                .dependencies
+                .remove_frontier(&key, previous.stopped_at())
+                .ok_or_else(|| invariant("frontier dependency is missing"))?;
+            self.usage = self
+                .usage
+                .checked_sub(Usage {
+                    dependencies: removed,
+                    ..Usage::default()
+                })
+                .ok_or_else(|| invariant("frontier dependency usage underflowed"))?;
+        }
+
+        let is_new = previous.is_none();
+        let additional = self.derived[path.0]
             .dependencies
             .additional_frontier(&key, frontier.stopped_at());
-        let mut next = self
+        let mut next = match self
             .usage
-            .with_dependencies(additional, self.limits.max_dependencies)?;
+            .with_dependencies(additional, self.limits.max_dependencies)
+        {
+            Ok(next) => next,
+            Err(error) => {
+                self.restore_frontier_state(path, key, previous, before)?;
+                return Err(error);
+            }
+        };
         if is_new {
-            next = next.with_frontier(self.limits.max_frontiers)?;
+            next = match next.with_frontier(self.limits.max_frontiers) {
+                Ok(next) => next,
+                Err(error) => {
+                    self.restore_frontier_state(path, key, previous, before)?;
+                    return Err(error);
+                }
+            };
         }
 
         let records = &mut self.derived[path.0];
@@ -203,6 +429,7 @@ impl State<'_> {
             .record_frontier(&key, frontier.stopped_at())
             .ok_or_else(|| invariant("path dependency count overflowed"))?;
         if recorded != additional {
+            self.restore_frontier_state(path, key, previous, before)?;
             return Err(invariant(
                 "path dependency count changed during frontier storage",
             ));
@@ -212,18 +439,29 @@ impl State<'_> {
         Ok(())
     }
 
-    fn selected_usage(&self, paths: &BTreeSet<PathId>) -> Result<Usage, Error> {
-        let mut usage = Usage::default();
-        for path in paths {
-            let records = self
-                .derived
-                .get(path.0)
-                .ok_or_else(|| invariant("selected path does not exist"))?;
-            usage = usage
-                .checked_add(records.usage())
-                .ok_or_else(|| invariant("selected path usage overflows"))?;
+    fn restore_frontier_state(
+        &mut self,
+        path: PathId,
+        key: FrontierKey,
+        previous: Option<Frontier>,
+        usage: Usage,
+    ) -> Result<(), Error> {
+        let records = &mut self.derived[path.0];
+        if let Some(frontier) = records.frontiers.remove(&key) {
+            records
+                .dependencies
+                .remove_frontier(&key, frontier.stopped_at())
+                .ok_or_else(|| invariant("frontier rollback dependency is missing"))?;
         }
-        Ok(usage)
+        if let Some(frontier) = previous {
+            records
+                .dependencies
+                .record_frontier(&key, frontier.stopped_at())
+                .ok_or_else(|| invariant("frontier rollback dependency overflowed"))?;
+            records.frontiers.insert(key, frontier);
+        }
+        self.usage = usage;
+        Ok(())
     }
 
     #[cfg(test)]

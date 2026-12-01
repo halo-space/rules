@@ -885,6 +885,10 @@ ruleset_id + schema::Version + BLAKE3(canonical_json) + compile_limits
   propagation，连续 leading `not` 在入口前沿 active 时从下一个位置继续一次空前缀传播，
   保持量词、错误顺序、资源限制和事务回滚语义；100 / 1,000 Facts 的 cold incremental
   quick benchmark 为 264 us / 2.46 ms，affected update 为 238 us / 2.29 ms。
+- 已完成局部派生状态复用：按 FactHandle 精确失效 evaluation、frontier 和 Alpha 结果，保留
+  未受影响的前缀记录，按候选位置回退量词 frontier，并通过 State-owned undo log 恢复派生
+  记录、反向依赖、usage、Memory 和 lookup bucket。补充 joined prefix、量词、strict error、
+  资源限制和事务回滚测试，并加入 incremental insert/update/retract 与 scan 对照 benchmark。
 - 下一步：继续针对派生记录生命周期和真实负载评估增量后端，生产 matcher 继续保持 scan 实现。
 - 增量匹配。
 - 根据业务负载评估 path-local index、增量失效和传播调度，不预设外部引擎架构。

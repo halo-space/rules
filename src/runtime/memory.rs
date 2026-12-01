@@ -153,7 +153,7 @@ impl Memory {
         true
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "internal-bench"))]
     pub(crate) fn rollback_insert(&mut self, handle: FactHandle) -> bool {
         if handle.0.checked_add(1) != Some(self.facts.len()) {
             return false;

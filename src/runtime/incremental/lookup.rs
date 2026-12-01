@@ -23,7 +23,7 @@ pub(super) enum LookupSlot {
 #[derive(Debug)]
 pub(super) enum LookupChange {
     None,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "internal-bench"))]
     Insert {
         key: Key,
         handle: FactHandle,
@@ -112,7 +112,7 @@ impl LookupIndex {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "internal-bench"))]
     pub(super) fn insert(
         &mut self,
         handle: FactHandle,
@@ -202,7 +202,7 @@ impl LookupIndex {
     pub(super) fn undo(&mut self, change: LookupChange) -> Result<(), LookupError> {
         match change {
             LookupChange::None => Ok(()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "internal-bench"))]
             LookupChange::Insert {
                 key,
                 handle,

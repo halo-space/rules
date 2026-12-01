@@ -1,5 +1,6 @@
 use super::support::assert_differential;
 use super::*;
+use crate::runtime::incremental::keys::Frontier as FrontierKey;
 use crate::runtime::incremental::layout::PathId;
 
 const TWO_PATHS: &str = r#"
@@ -344,6 +345,62 @@ fn unrelated_fact_does_not_rebuild_any_path() {
         before_records
     );
     assert_eq!(state.usage_counts(), before_usage);
+}
+
+#[test]
+fn unrelated_join_frontier_keeps_its_derived_state() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(JOIN_EXISTS, &limits).expect("rules should compile");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::load(
+        &index,
+        limits,
+        vec![
+            Fact::new("user", "user-1", json!({})),
+            Fact::new("user", "user-2", json!({})),
+            Fact::new(
+                "order",
+                "order-1",
+                json!({ "userId": "user-1", "active": true }),
+            ),
+            Fact::new(
+                "order",
+                "order-2",
+                json!({ "userId": "user-2", "active": true }),
+            ),
+            Fact::new("product", "product-1", json!({ "userId": "user-1" })),
+            Fact::new("product", "product-2", json!({ "userId": "user-2" })),
+        ],
+    )
+    .expect("state should load");
+    let user_2 = *state
+        .identities
+        .get(&("user".to_owned(), "user-2".to_owned()))
+        .expect("user-2 handle should exist");
+    let key = FrontierKey::new(&index.paths[0], 1, &[user_2]);
+    let before = state.derived[0]
+        .frontiers
+        .get(&key)
+        .copied()
+        .expect("user-2 frontier should exist");
+
+    state
+        .update(Fact::new(
+            "order",
+            "order-1",
+            json!({ "userId": "user-1", "active": false }),
+        ))
+        .expect("unrelated prefix update should succeed");
+
+    assert_eq!(state.derived[0].frontiers.get(&key).copied(), Some(before));
+    assert_eq!(
+        state
+            .snapshot()
+            .expect("snapshot should settle")
+            .matched
+            .len(),
+        1
+    );
 }
 
 #[test]
