@@ -28,8 +28,8 @@ impl Plan {
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid JSON, graph structure, component
-    /// configuration, or resource usage.
+    /// Returns an error for oversized or duplicate-key JSON, invalid graph
+    /// structure, component configuration, or resource usage.
     pub fn from_json(input: impl AsRef<str>, registry: &Registry) -> Result<Self, Error> {
         Self::from_json_with_limits(input, registry, Limits::default())
     }
@@ -38,8 +38,8 @@ impl Plan {
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid JSON, graph structure, component
-    /// configuration, or resource usage.
+    /// Returns an error for oversized or duplicate-key JSON, invalid graph
+    /// structure, component configuration, or resource usage.
     pub fn from_json_with_limits(
         input: impl AsRef<str>,
         registry: &Registry,

@@ -1,0 +1,5 @@
+- [x] Add a finite Flow definition byte limit and enforce it before parsing.
+- [x] Reject duplicate JSON object keys at every nesting level.
+- [x] Add exact-boundary, over-limit, duplicate-key, and factory-order tests.
+- [x] Update Flow and architecture documentation.
+- [x] Run workspace formatting, Clippy, tests, docs, and strict OpenSpec validation.

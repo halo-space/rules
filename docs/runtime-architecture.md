@@ -701,7 +701,8 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
 - 逐表达式编译以及 Rule JSON、facts、candidate visits、中间 bindings、aggregate hits 和
   action 输出的有限预算。
 - 独立 `flows` crate 提供不可变 Plan、注册式 Component、FIFO 路由、fan-out、运行隔离、
-  取消/截止时间控制和 decision 适配器。
+  取消/截止时间控制和 decision 适配器。Flow 定义在解析前受 `max_definition_bytes` 限制，
+  所有层级的重复 JSON key 都拒绝，避免组件配置依赖解析器的覆盖行为。
 
 暂不实现：
 

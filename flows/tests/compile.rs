@@ -160,6 +160,62 @@ fn node_limit_is_checked_before_factories_build() {
 }
 
 #[test]
+fn definition_byte_limit_is_checked_before_factories_build() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let registry = registry(Arc::clone(&count));
+    let input = r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test"}]}"#;
+    Plan::from_json_with_limits(
+        input,
+        &registry,
+        Limits {
+            max_definition_bytes: input.len(),
+            ..Limits::default()
+        },
+    )
+    .expect("exact definition byte limit should compile");
+    let error = Plan::from_json_with_limits(
+        input,
+        &registry,
+        Limits {
+            max_definition_bytes: input.len() - 1,
+            ..Limits::default()
+        },
+    )
+    .expect_err("one-past definition byte limit should fail");
+
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert!(error.message().contains("definition bytes"));
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn duplicate_json_keys_are_rejected_before_factories_build() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let registry = registry(Arc::clone(&count));
+    let inputs = [
+        (
+            r#"{"id":"x","entry":"a","id":"y","nodes":[{"id":"a","kind":"test"}]}"#,
+            "id",
+        ),
+        (
+            r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test","config":{"value":1,"value":2}}]}"#,
+            "value",
+        ),
+    ];
+
+    for (input, key) in inputs {
+        let error = Plan::from_json(input, &registry).expect_err("duplicate key should fail");
+        assert_eq!(error.code(), ErrorCode::InvalidJson);
+        assert!(
+            error
+                .message()
+                .contains(&format!("duplicate JSON object key `{key}`"))
+        );
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn edge_limit_accepts_exact_and_rejects_one_past() {
     let registry = registry(Arc::new(AtomicUsize::new(0)));
     let input = r#"{

@@ -7,12 +7,15 @@ use crate::plan::{Edge, Node, Plan};
 use crate::{Limits, Registry, Route};
 
 pub(crate) fn from_json(input: &str, registry: &Registry, limits: Limits) -> Result<Plan, Error> {
-    let definition: Definition = serde_json::from_str(input).map_err(|error| {
-        Error::new(
-            ErrorCode::InvalidJson,
-            format!("invalid flow JSON: {error}"),
-        )
-    })?;
+    check("definition bytes", limits.max_definition_bytes, input.len())?;
+    let definition: Definition = crate::json::parse(input)
+        .and_then(serde_json::from_value)
+        .map_err(|error| {
+            Error::new(
+                ErrorCode::InvalidJson,
+                format!("invalid flow JSON: {error}"),
+            )
+        })?;
     compile(definition, registry, limits)
 }
 

@@ -11,7 +11,8 @@ The M10.1 runtime is intentionally deterministic:
 - `Runner` awaits pending nodes in FIFO order;
 - fan-out follows edge definition order;
 - every run owns its `Context`, queue, counters, and completions;
-- graph and execution growth are bounded by `Limits`.
+- definition bytes, graph growth, and execution growth are bounded by `Limits`;
+- duplicate JSON object keys are rejected before component factories run.
 
 Runtime errors expose structured `node()` and one-based `step()` accessors
 when a component, route contract, dispatch, or execution limit fails during a
