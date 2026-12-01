@@ -1,0 +1,4 @@
+- [x] Add payloads and vars limits to Limits and cache identity.
+- [x] Enforce counts before expression compilation.
+- [x] Add limit regression coverage.
+- [x] Run workspace tests, clippy, and strict OpenSpec validation.

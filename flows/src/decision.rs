@@ -5,8 +5,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    BoxFuture, Component, Context, Emission, Error, ErrorCode, Factory as ComponentFactory,
-    Message, Outcome, Registry, Route,
+    BoxFuture, Component, Emission, Error, ErrorCode, ExecutionContext,
+    Factory as ComponentFactory, Message, Outcome, Registry, Route,
 };
 
 pub const KIND: &str = "decision";
@@ -59,7 +59,11 @@ impl Component for Evaluator {
         &self.routes
     }
 
-    fn execute<'a>(&'a self, _context: &'a Context, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(
+        &'a self,
+        _context: &'a ExecutionContext<'a>,
+        message: Message,
+    ) -> BoxFuture<'a> {
         Box::pin(async move {
             let (payload, metadata) = message.into_parts();
             let facts: Vec<Fact> = serde_json::from_value(payload).map_err(|error| {

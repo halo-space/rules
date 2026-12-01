@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     assert_eq!(cache.len(), 1);
     assert_eq!(matching.matched.len(), 1);
-    assert!(not_matching.matched.is_empty());
+    assert_eq!(not_matching.matched.len(), 0);
     println!("cache entries: {} / {}", cache.len(), cache.capacity());
 
     Ok(())

@@ -19,6 +19,34 @@ fn misspelled_when_is_rejected_instead_of_becoming_unconditional() {
 }
 
 #[test]
+fn old_scope_field_names_are_rejected() {
+    let inputs = [
+        json!({
+            "schemaVersion": "1.0",
+            "id": "old_payloads",
+            "globals": [{"name": "minimum", "value": 1}],
+            "rules": []
+        }),
+        json!({
+            "schemaVersion": "1.0",
+            "id": "old_vars",
+            "rules": [{
+                "id": "rule",
+                "localParams": [{"name": "minimum", "expression": "1"}],
+                "when": [{"type": "value", "as": "value"}],
+                "then": []
+            }]
+        }),
+    ];
+
+    for input in inputs {
+        let error = Engine::from_json(input.to_string())
+            .expect_err("old scope field names must fail schema validation");
+        assert_eq!(error.code(), &ErrorCode::InvalidSchema);
+    }
+}
+
+#[test]
 fn duplicate_json_object_keys_are_rejected_before_overwrite() {
     let inputs = [
         r#"
@@ -180,7 +208,7 @@ fn disabled_rule_does_not_match_or_execute_actions() {
         .execute(Fact::new("order", "order-1", json!({ "status": "new" })))
         .expect("execution should succeed");
 
-    assert!(decision.matched.is_empty());
+    assert_eq!(decision.matched.len(), 0);
     assert_eq!(decision.facts[0].data["status"], json!("new"));
 }
 

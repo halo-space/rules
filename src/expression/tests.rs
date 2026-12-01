@@ -257,6 +257,79 @@ fn borrowed_fact_scope_preserves_envelope_data_and_root_paths() {
 }
 
 #[test]
+fn distinguishes_explicit_null_from_missing_paths() {
+    let fact = crate::Fact::new(
+        "order",
+        "order-1",
+        json!({"status": null, "profile": {"email": "a@example.com"}}),
+    );
+    let mut scope = Scope::new();
+    scope.insert_fact("order".to_owned(), &fact);
+
+    for (source, expected) in [
+        ("exists(order.status)", true),
+        ("is_null(order.status)", true),
+        ("is_missing(order.status)", false),
+        ("exists(order.profile.email)", true),
+        ("is_missing(order.profile.phone)", true),
+        ("is_null(order.profile.phone)", false),
+    ] {
+        let expr = parse(source).expect("presence expression should parse");
+        assert_eq!(
+            evaluate(&expr, &scope).expect("presence expression should evaluate"),
+            json!(expected),
+            "expression: {source}"
+        );
+    }
+}
+
+#[test]
+fn evaluates_array_indexes_and_quoted_object_keys() {
+    let expr = parse("order.items[0].price == 12 && payload[\"risk-level\"] == 'high'")
+        .expect("indexed expression should parse");
+    let mut scope = Scope::new();
+    scope.insert(
+        "order".to_owned(),
+        json!({"items": [{"price": 12}, {"price": 20}]}),
+    );
+    scope.insert("payload".to_owned(), json!({"risk-level": "high"}));
+
+    assert_eq!(
+        evaluate(&expr, &scope).expect("index should evaluate"),
+        json!(true)
+    );
+
+    for (source, expected) in [
+        ("order.items[4]", json!(null)),
+        ("is_missing(order.items[4])", json!(true)),
+        ("is_null(order.items[0].missing)", json!(false)),
+    ] {
+        let expr = parse(source).expect("index expression should parse");
+        assert_eq!(
+            evaluate(&expr, &scope).expect("index should evaluate"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn optional_access_suppresses_shape_errors() {
+    let mut scope = Scope::new();
+    scope.insert("user".to_owned(), json!({"profile": "legacy"}));
+    scope.insert("order".to_owned(), json!({"items": null}));
+
+    let safe = parse("user.profile?.email == null && order.items?[0] == null")
+        .expect("optional path should parse");
+    assert_eq!(
+        evaluate(&safe, &scope).expect("safe path should evaluate"),
+        json!(true)
+    );
+
+    let plain = parse("user.profile.email").expect("plain path should parse");
+    assert!(evaluate(&plain, &scope).is_err());
+}
+
+#[test]
 fn evaluates_string_list_and_date_functions() {
     let source = r"
             string.contains(string.lower(user.name), 'risk')

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use serde_json::Value;
+
 use crate::error::Error;
 use crate::expression::{Expr, Scope};
 use crate::limits::Limits;
@@ -23,12 +25,20 @@ use super::memory::{FactHandle, Memory};
 
 type AlphaCache = HashMap<(usize, FactHandle), Result<bool, Error>>;
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct MatcherStats {
+    pub(crate) candidate_visits: usize,
+    pub(crate) bindings_produced: usize,
+}
+
 struct PatternContext<'a> {
     condition: Option<&'a Condition>,
     bindings: &'a [Bindings],
     candidate_handles: &'a [FactHandle],
     memory: &'a Memory,
     max_bindings: usize,
+    payloads: &'a HashMap<String, Value>,
+    vars: &'a [compiled::Var],
 }
 
 #[derive(Clone, Copy)]
@@ -37,18 +47,28 @@ enum Quantifier {
     Not,
 }
 
-pub(crate) fn match_rules(
+pub(crate) fn match_rules_with_payloads(
     rules: &[compiled::Rule],
     memory: &Memory,
     limits: &Limits,
-) -> Result<Vec<Hit>, Error> {
+    payloads: &HashMap<String, Value>,
+) -> Result<(Vec<Hit>, MatcherStats), Error> {
     let mut hits = Vec::new();
     let mut budget = MatchBudget::new(limits.max_candidate_visits);
 
+    let mut bindings_produced = 0usize;
     for (rule_index, rule) in rules.iter().enumerate() {
-        let bindings = match_patterns(&rule.when, memory, limits.max_bindings, &mut budget)
-            .map_err(|error| error.with_rule_id(rule.id.clone()))?;
+        let bindings = match_patterns(
+            &rule.when,
+            memory,
+            limits.max_bindings,
+            &mut budget,
+            payloads,
+            &rule.vars,
+        )
+        .map_err(|error| error.with_rule_id(rule.id.clone()))?;
 
+        bindings_produced = bindings_produced.saturating_add(bindings.len());
         reserve_bounded(&mut hits, bindings.len(), limits.max_hits, "hits")
             .map_err(|error| error.with_rule_id(rule.id.clone()))?;
 
@@ -64,7 +84,13 @@ pub(crate) fn match_rules(
         }
     }
 
-    Ok(hits)
+    Ok((
+        hits,
+        MatcherStats {
+            candidate_visits: budget.candidate_visits,
+            bindings_produced,
+        },
+    ))
 }
 
 fn match_patterns(
@@ -72,6 +98,8 @@ fn match_patterns(
     memory: &Memory,
     max_bindings: usize,
     budget: &mut MatchBudget,
+    payloads: &HashMap<String, Value>,
+    vars: &[compiled::Var],
 ) -> Result<Vec<Bindings>, Error> {
     let mut bindings = vec![Bindings::new()];
 
@@ -84,6 +112,8 @@ fn match_patterns(
             candidate_handles,
             memory,
             max_bindings,
+            payloads,
+            vars,
         };
         let next_bindings = match condition {
             Some(condition) if alpha_only(condition) => {
@@ -172,7 +202,14 @@ fn filter_alpha(
 ) -> Result<Vec<FactHandle>, Error> {
     let mut filtered = Vec::new();
     for handle in context.candidate_handles {
-        if matches_alpha_condition(pattern, condition, *handle, context.memory, budget)? {
+        if matches_alpha_condition(
+            pattern,
+            condition,
+            *handle,
+            context.memory,
+            context.payloads,
+            budget,
+        )? {
             push_bounded(
                 &mut filtered,
                 *handle,
@@ -193,7 +230,14 @@ fn match_alpha_quantified(
 ) -> Result<Vec<Bindings>, Error> {
     let mut found = false;
     for handle in context.candidate_handles {
-        if matches_alpha_condition(pattern, condition, *handle, context.memory, budget)? {
+        if matches_alpha_condition(
+            pattern,
+            condition,
+            *handle,
+            context.memory,
+            context.payloads,
+            budget,
+        )? {
             found = true;
             break;
         }
@@ -211,6 +255,7 @@ fn matches_alpha_condition(
     condition: &Condition,
     handle: FactHandle,
     memory: &Memory,
+    payloads: &HashMap<String, Value>,
     budget: &mut MatchBudget,
 ) -> Result<bool, Error> {
     budget.visit_candidate()?;
@@ -218,7 +263,7 @@ fn matches_alpha_condition(
         let Predicate::Alpha(expr) = predicate else {
             unreachable!("alpha-only condition contains a Join predicate");
         };
-        if !matches_alpha(pattern, expr, handle, memory)? {
+        if !matches_alpha(pattern, expr, handle, memory, payloads)? {
             return Ok(false);
         }
     }
@@ -251,21 +296,39 @@ fn match_one(
     budget: &mut MatchBudget,
 ) -> Result<Vec<Bindings>, Error> {
     let mut matched = Vec::new();
+    let required_vars = context
+        .condition
+        .map(|condition| super::bindings::condition_vars(condition, context.vars))
+        .unwrap_or_default();
     for binding_set in context.bindings {
+        let mut scope = context
+            .condition
+            .map(|_| build_scope(binding_set, context.memory, context.payloads));
         let candidate_handles = lookup
             .and_then(|lookup| lookup.candidates(binding_set, context.memory))
             .unwrap_or(context.candidate_handles);
 
         for handle in candidate_handles {
             let candidate = bind_candidate(pattern, binding_set, *handle);
+            if let Some(scope) = scope.as_mut()
+                && let Some(fact) = context.memory.fact(*handle)
+            {
+                scope.insert_fact(pattern.binding.clone(), fact);
+            }
+            let inserted_vars = if let Some(scope) = scope.as_mut() {
+                super::bindings::insert_vars_for(scope, context.vars, &required_vars)?
+            } else {
+                Vec::new()
+            };
             if matches_condition(
                 pattern,
                 context.condition,
-                &candidate,
                 *handle,
                 context.memory,
                 alpha_cache,
                 budget,
+                scope.as_ref(),
+                context.payloads,
             )? {
                 push_bounded(
                     &mut matched,
@@ -273,6 +336,12 @@ fn match_one(
                     context.max_bindings,
                     "partial bindings",
                 )?;
+            }
+            if let Some(scope) = scope.as_mut() {
+                scope.remove(&pattern.binding);
+                for var in &inserted_vars {
+                    scope.remove(var);
+                }
             }
         }
     }
@@ -287,21 +356,50 @@ fn match_quantified(
     budget: &mut MatchBudget,
 ) -> Result<Vec<Bindings>, Error> {
     let mut matched = Vec::new();
+    let required_vars = context
+        .condition
+        .map(|condition| super::bindings::condition_vars(condition, context.vars))
+        .unwrap_or_default();
     for binding_set in context.bindings {
+        let mut scope = context
+            .condition
+            .map(|_| build_scope(binding_set, context.memory, context.payloads));
         let mut found = false;
         for handle in context.candidate_handles {
-            let candidate = bind_candidate(pattern, binding_set, *handle);
+            if let Some(scope) = scope.as_mut()
+                && let Some(fact) = context.memory.fact(*handle)
+            {
+                scope.insert_fact(pattern.binding.clone(), fact);
+            }
+            let inserted_vars = if let Some(scope) = scope.as_mut() {
+                super::bindings::insert_vars_for(scope, context.vars, &required_vars)?
+            } else {
+                Vec::new()
+            };
             if matches_condition(
                 pattern,
                 context.condition,
-                &candidate,
                 *handle,
                 context.memory,
                 alpha_cache,
                 budget,
+                scope.as_ref(),
+                context.payloads,
             )? {
                 found = true;
+                if let Some(scope) = scope.as_mut() {
+                    scope.remove(&pattern.binding);
+                    for var in &inserted_vars {
+                        scope.remove(var);
+                    }
+                }
                 break;
+            }
+            if let Some(scope) = scope.as_mut() {
+                scope.remove(&pattern.binding);
+                for var in &inserted_vars {
+                    scope.remove(var);
+                }
             }
         }
         match quantifier {
@@ -344,21 +442,21 @@ fn bind_candidate(
     candidate
 }
 
+#[allow(clippy::too_many_arguments)]
 fn matches_condition(
     pattern: &compiled::Pattern,
     condition: Option<&Condition>,
-    binding_set: &Bindings,
     handle: FactHandle,
     memory: &Memory,
     alpha_cache: &mut AlphaCache,
     budget: &mut MatchBudget,
+    join_scope: Option<&Scope<'_>>,
+    payloads: &HashMap<String, Value>,
 ) -> Result<bool, Error> {
     budget.visit_candidate()?;
     let Some(condition) = condition else {
         return Ok(true);
     };
-    let mut scope = None;
-
     for (predicate_index, predicate) in condition.predicates.iter().enumerate() {
         let matched = match predicate {
             Predicate::Alpha(expr) => {
@@ -366,14 +464,19 @@ fn matches_condition(
                 let result = if let Some(result) = alpha_cache.get(&key) {
                     result.clone()
                 } else {
-                    let result = matches_alpha(pattern, expr, handle, memory);
+                    let result = matches_alpha(pattern, expr, handle, memory, payloads);
                     alpha_cache.insert(key, result.clone());
                     result
                 };
                 result?
             }
             Predicate::Join(expr) => {
-                let scope = scope.get_or_insert_with(|| build_scope(binding_set, memory));
+                let scope = join_scope.ok_or_else(|| {
+                    Error::new(
+                        crate::ErrorCode::InvalidFact,
+                        "Join predicate was evaluated without a binding scope",
+                    )
+                })?;
                 condition::evaluate(expr, scope)?
             }
         };
@@ -391,19 +494,31 @@ fn matches_alpha(
     expr: &Expr,
     handle: FactHandle,
     memory: &Memory,
+    payloads: &HashMap<String, Value>,
 ) -> Result<bool, Error> {
     let mut scope = Scope::new();
+    for (name, value) in payloads {
+        scope.insert_ref(name.clone(), value);
+    }
     if let Some(fact) = memory.fact(handle) {
         scope.insert_fact(pattern.binding.clone(), fact);
     }
     condition::evaluate(expr, &scope)
 }
 
-fn build_scope<'a>(binding_set: &Bindings, memory: &'a Memory) -> Scope<'a> {
+fn build_scope<'a>(
+    binding_set: &Bindings,
+    memory: &'a Memory,
+    payloads: &'a HashMap<String, Value>,
+) -> Scope<'a> {
+    let mut scope = Scope::new();
+    for (name, value) in payloads {
+        scope.insert_ref(name.clone(), value);
+    }
     binding_set
         .iter()
         .filter_map(|(binding, handle)| memory.fact(*handle).map(|fact| (binding.clone(), fact)))
-        .fold(Scope::new(), |mut scope, (binding, fact)| {
+        .fold(scope, |mut scope, (binding, fact)| {
             scope.insert_fact(binding, fact);
             scope
         })

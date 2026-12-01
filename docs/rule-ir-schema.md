@@ -53,7 +53,7 @@ JSON Rule ────────────────┘
   "mode": "stateless",
   "hitPolicy": "all",
   "imports": [],
-  "globals": [],
+  "payloads": [],
   "rules": [],
   "metadata": {}
 }
@@ -71,7 +71,7 @@ JSON Rule ────────────────┘
 | `mode` | enum | 否 | `stateless` | 执行模式，第一阶段只支持 `stateless` |
 | `hitPolicy` | enum | 否 | `all` | 规则集命中策略 |
 | `imports` | array | 否 | `[]` | 预留字段，当前必须为空 |
-| `globals` | array | 否 | `[]` | 预留字段，当前必须为空 |
+| `payloads` | array | 否 | `[]` | 规则集只读共享值 |
 | `rules` | array | 是 | 无 | 规则列表 |
 | `metadata` | object | 否 | `{}` | 扩展元数据 |
 
@@ -112,9 +112,10 @@ JSON Rule ────────────────┘
 |---|---|
 | `collect` | 只收集命中结果，不执行 action |
 
-## 5. GlobalParam
+## 5. Payload
 
-全局参数用于规则集内复用表达式或常量。该结构是目标规范，当前运行时尚未实现，非空 `globals` 会在加载阶段被拒绝。
+Payload 用于规则集内复用表达式或常量。运行时在执行开始按声明顺序计算 payloads；它们只读，
+可被 Pattern 和 Action 表达式引用。
 
 ```json
 {
@@ -128,7 +129,7 @@ JSON Rule ────────────────┘
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---:|---|
-| `name` | string | 是 | 参数名 |
+| `name` | string | 是 | payload 名称 |
 | `type` | string | 否 | 类型声明 |
 | `value` | any | 否 | 静态值 |
 | `expression` | string | 否 | 表达式值 |
@@ -136,8 +137,8 @@ JSON Rule ────────────────┘
 约束：
 
 - `value` 和 `expression` 至少提供一个。
-- 同名 global 不允许重复。
-- global 只读，规则 action 不允许修改 global。
+- 同名 payload 不允许重复。
+- payload 只读，规则 action 不允许修改 payload。
 
 ## 6. Rule
 
@@ -166,7 +167,7 @@ JSON Rule ────────────────┘
 | `agendaGroup` | string/null | 否 | `null` | 预留字段，当前必须为 `null` 或省略 |
 | `activationGroup` | string/null | 否 | `null` | 预留字段，当前必须为 `null` 或省略 |
 | `noLoop` | boolean | 否 | `false` | 预留字段，当前只能为 `false` 或省略 |
-| `localParams` | array | 否 | `[]` | 预留字段，当前必须为空 |
+| `vars` | array | 否 | `[]` | 当前规则内只读表达式参数 |
 | `when` | array | 是 | 无 | Pattern 列表 |
 | `then` | array | 是 | 无 | Action 列表 |
 | `metadata` | object | 否 | `{}` | 扩展元数据 |
@@ -178,9 +179,10 @@ JSON Rule ────────────────┘
 - `then` 可以为空，但空 action 规则必须显式标注用途，例如只做命中检测。
 - `salience` 相同时，按规则在 RuleSet 中出现顺序稳定排序。
 
-## 7. LocalParam
+## 7. Var
 
-LocalParam 用于拆分复杂表达式。该结构是目标规范，当前运行时尚未实现，非空 `localParams` 会在加载阶段被拒绝。
+Var 用于拆分复杂表达式。运行时按声明顺序计算，并可被当前规则的 Pattern 和 Action
+表达式引用。
 
 ```json
 {
@@ -193,14 +195,14 @@ LocalParam 用于拆分复杂表达式。该结构是目标规范，当前运行
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---:|---|
-| `name` | string | 是 | 参数名 |
+| `name` | string | 是 | var 名称 |
 | `expression` | string | 是 | 表达式 |
 
 约束：
 
-- LocalParam 只在当前规则内可见。
-- LocalParam 可以引用 globals 和已绑定的 facts。
-- LocalParam 不允许递归引用自身。
+- Var 只在当前规则内可见。
+- Var 可以引用 payloads 和已绑定的 facts。
+- Var 不允许递归引用自身。
 
 ## 8. Pattern
 
@@ -296,7 +298,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 - `order.riskLevel` 是 `order.data.riskLevel` 的简写。
 - `order.id` 和 `order.type` 是只读 envelope 字段；`order.data.id` 和
   `order.data.type` 明确指向业务 data，可以修改。
-- 不允许修改 globals。
+- 不允许修改 payloads。
 - 不允许修改未绑定变量。
 
 ### 9.2 event
@@ -436,7 +438,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 5. 按 hit policy 排序。
 6. 根据 hitPolicy 选择要执行的 Hits。
 7. 执行 then actions。
-8. 记录业务结果；fastrace 采集在后续观测里程碑接入。
+8. 记录业务结果；宿主可以通过 `Observer` 或 `TracingObserver` 接收执行事件。
 9. 返回 Decision。
 ```
 

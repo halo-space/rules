@@ -88,6 +88,41 @@ fn assign_cannot_update_fact_envelope_identity() {
 }
 
 #[test]
+fn assign_rejects_missing_intermediate_objects() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "strict_targets",
+      "rules": [{
+        "id": "assign_nested",
+        "when": [{"type": "order", "as": "order"}],
+        "then": [{"type": "assign", "target": "order.risk.level", "value": "'high'"}]
+      }]
+    }
+    "#;
+
+    let error = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new("order", "order-1", json!({})))
+        .expect_err("missing intermediate object must fail");
+    assert_eq!(error.code(), &rules::ErrorCode::ActionTargetNotFound);
+}
+
+#[test]
+fn assign_updates_existing_array_element() {
+    let input = r#"{"schemaVersion":"1.0","id":"indexed_assign","rules":[{"id":"set_price","when":[{"type":"order","as":"order"}],"then":[{"type":"assign","target":"order.items[0].price","value":"99"}]}]}"#;
+    let decision = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(Fact::new(
+            "order",
+            "order-1",
+            json!({"items":[{"price": 10}]}),
+        ))
+        .expect("indexed assignment should work");
+    assert_eq!(decision.facts[0].data["items"][0]["price"], json!(99));
+}
+
+#[test]
 fn event_action_appends_event_with_rendered_payload() {
     let input = r#"
     {

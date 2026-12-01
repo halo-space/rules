@@ -54,7 +54,7 @@ fn alpha_not_starts_active_and_invalidates_on_witness() {
     let mut state = State::new(&index, limits).expect("state should initialize");
     let initial = state.snapshot().expect("empty not frontier should match");
     assert_eq!(initial.matched.len(), 1);
-    assert!(initial.matched[0].bindings.is_empty());
+    assert_eq!(initial.matched[0].bindings.len(), 0);
     state
         .insert(Fact::new(
             "order",
@@ -62,12 +62,13 @@ fn alpha_not_starts_active_and_invalidates_on_witness() {
             json!({ "blocked": true }),
         ))
         .expect("witness insert should succeed");
-    assert!(
+    assert_eq!(
         state
             .snapshot()
             .expect("not witness should invalidate the Hit")
             .matched
-            .is_empty()
+            .len(),
+        0
     );
 }
 

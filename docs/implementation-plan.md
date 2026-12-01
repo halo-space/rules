@@ -228,7 +228,7 @@ pub(crate) struct Raw {
     pub mode: Option<String>,
     pub hit_policy: Option<String>,
     pub imports: Vec<serde_json::Value>,
-    pub globals: Vec<serde_json::Value>,
+    pub payloads: Vec<serde_json::Value>,
     pub rules: Vec<raw::Rule>,
     pub metadata: serde_json::Map<String, serde_json::Value>,
 }
@@ -246,6 +246,7 @@ pub(crate) struct Typed {
     pub id: String,
     pub version: Option<String>,
     pub hit_policy: HitPolicy,
+    pub payloads: Vec<typed::Payload>,
     pub rules: Vec<typed::Rule>,
 }
 
@@ -279,7 +280,8 @@ pub(crate) enum Expr {
 }
 ```
 
-对象字面量、安全访问和下标仍属于后续能力；action payload 当前使用预编译 JSON template。
+对象字面量仍属于后续能力；安全访问和下标已经进入表达式 AST。action payload
+继续使用预编译 JSON template。
 
 ### 5.4 Compiled
 
@@ -288,6 +290,7 @@ pub(crate) struct Compiled {
     pub id: String,
     pub version: Option<String>,
     pub hit_policy: HitPolicy,
+    pub payloads: Vec<compiled::Payload>,
     pub rules: Vec<compiled::Rule>,
 }
 
@@ -298,6 +301,18 @@ pub(crate) mod compiled {
         pub sequence: usize,
         pub when: Vec<Pattern>,
         pub actions: Vec<Action>,
+        pub vars: Vec<Var>,
+    }
+
+    pub struct Payload {
+        pub name: String,
+        pub type_name: Option<String>,
+        pub value: Expr,
+    }
+
+    pub struct Var {
+        pub name: String,
+        pub value: Expr,
     }
 
     pub struct Pattern {
@@ -332,6 +347,7 @@ pub(crate) struct Plan {
     id: String,
     version: Option<String>,
     hit_policy: HitPolicy,
+    payloads: Vec<compiled::Payload>,
     rules: Vec<compiled::Rule>,
 }
 ```
@@ -483,7 +499,8 @@ user.level in ['vip', 'svip']
 string.contains(user.name, 'risk')
 ```
 
-显式空值安全访问（`?.`）属于后续表达式能力，不列入当前第一批实现范围。
+显式空值安全访问（`?.`）和数组、对象下标访问已经实现，并覆盖 missing 与 null
+的区分测试。
 
 ## 10. Matcher 实现顺序
 
@@ -771,10 +788,11 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - Canonical JSON content hash。
 - `Engine::from_json_cached`，不改变默认无缓存入口。
 
-### M8.2：观测（后续）
+### M8.2：观测
 
-- Observer。
-- fastrace adapter。
+- 同步 `Observer` 生命周期回调。
+- 内置 `Collector`。
+- 可选 `TracingObserver` adapter。
 
 ### M9.1：Memory type index
 
@@ -810,7 +828,8 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 
 - `Limits::default()` 为现有入口提供有限默认值，并允许宿主显式覆盖。
 - 表达式 source bytes、tokens、parser nesting、AST depth 和 nodes 在编译阶段受限。
-- 编译限制逐表达式应用；当前受控规则定义不增加 Rule JSON、rule 数量或总 AST 预算。
+- 编译限制逐表达式应用，并限制 Rule JSON、规则数量、Pattern、Action、payloads 和
+  vars 总量。
 - fact 数量、Matcher candidate visits、partial bindings 和 Policy 前 aggregate hits 受限。
 - 编译限制进入 Plan Cache key，执行限制由 Engine 独立持有。
 - 超限统一返回 `ResourceLimitExceeded`。
@@ -852,7 +871,11 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
   usage、revision overflow 原子性和真实无关 path scaling；跨 path 事务扫描已消除。
 - 已完成 M9.4.10：公共业务结果统一为 `Decision`，内部实验实现统一使用 incremental、Index、
   State 和 Records 的上下文命名，移除容易误导的旧实验术语。
-- 下一步：path-local Join lookup 和重复 prefix propagation 消除，再重新测量。
+- 已完成 path-local Join lookup：增量 State 按 path/stage 惰性建立 equality buckets，生命周期
+  重建时失效，snapshot 与 propagation 共用候选选择和 fallback 语义。
+- 已完成重复 prefix propagation 消除：一次 path rebuild 内对已消费插入位置的下游
+  `(path, Pattern position, prefix)` 只传播一次。
+- 下一步：重新测量更高重复类型负载；生产 matcher 继续保持 scan 实现。
 - 增量匹配。
 - 根据业务负载评估 path-local index、增量失效和传播调度，不预设外部引擎架构。
 
@@ -889,4 +912,4 @@ Facts:
 - 生成一条 hit。
 - 执行 assign action。
 - 返回 updatedFacts，订单 discount 为 `0.8`。
-- observer/fastrace 在 M8.2 接入后记录关键阶段。
+- `Observer` 已记录关键执行阶段，fastrace 作为可选宿主集成继续接入。

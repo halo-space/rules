@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use flows::{
-    BoxFuture, Completion, Component, Context, Emission, Error, ErrorCode, Factory, Limits,
-    Message, Outcome, Plan, Registry, Route, Runner,
+    BoxFuture, CancellationToken, Completion, Component, Context, Emission, Error, ErrorCode,
+    ExecutionContext, Factory, Limits, Message, Outcome, Plan, Registry, Route, RunOptions, Runner,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -81,7 +82,7 @@ impl Component for Step {
         &self.routes
     }
 
-    fn execute<'a>(&'a self, context: &'a Context, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, context: &'a ExecutionContext<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             self.visits
                 .lock()
@@ -177,6 +178,9 @@ fn empty_and_undeclared_emissions_fail() {
         let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
             .expect_err("invalid outcome should fail");
         assert_eq!(error.code(), expected);
+        assert_eq!(error.node(), Some("a"));
+        assert_eq!(error.step(), Some(1));
+        assert_eq!(error.message().matches("node 'a':").count(), 1);
     }
 }
 
@@ -243,4 +247,55 @@ fn pending_and_step_limits_fail_without_output() {
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("second completion should exceed limit");
     assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+}
+
+#[test]
+fn cancelled_run_stops_before_entry() {
+    let visits = Arc::new(Mutex::new(Vec::new()));
+    let plan =
+        Plan::from_json(FAN_OUT, &registry(Arc::clone(&visits))).expect("graph should compile");
+    let token = CancellationToken::new();
+    token.cancel();
+
+    let error = pollster::block_on(Runner::new(plan).run_with_options(
+        Context::new(),
+        Message::new(Value::Null),
+        RunOptions::new().with_cancellation(token),
+    ))
+    .expect_err("cancelled run should fail");
+
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert_eq!(error.node(), Some("a"));
+    assert_eq!(error.step(), Some(1));
+    assert!(
+        visits
+            .lock()
+            .expect("visit log should be available")
+            .is_empty()
+    );
+}
+
+#[test]
+fn expired_deadline_stops_before_entry() {
+    let visits = Arc::new(Mutex::new(Vec::new()));
+    let plan =
+        Plan::from_json(FAN_OUT, &registry(Arc::clone(&visits))).expect("graph should compile");
+    let deadline = Instant::now()
+        .checked_sub(Duration::from_millis(1))
+        .expect("an instant can subtract one millisecond");
+
+    let error = pollster::block_on(Runner::new(plan).run_with_options(
+        Context::new(),
+        Message::new(Value::Null),
+        RunOptions::new().with_deadline(deadline),
+    ))
+    .expect_err("expired deadline should fail");
+
+    assert_eq!(error.code(), ErrorCode::DeadlineExceeded);
+    assert!(
+        visits
+            .lock()
+            .expect("visit log should be available")
+            .is_empty()
+    );
 }

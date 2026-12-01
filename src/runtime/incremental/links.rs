@@ -108,8 +108,8 @@ mod tests {
         };
 
         assert_eq!(dependencies.record_evaluation(&key), None);
-        assert!(dependencies.evaluations.is_empty());
-        assert!(dependencies.frontiers.is_empty());
+        assert_eq!(dependencies.evaluations.len(), 0);
+        assert_eq!(dependencies.frontiers.len(), 0);
         assert_eq!(dependencies.len(), usize::MAX);
     }
 }

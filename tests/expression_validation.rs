@@ -177,3 +177,26 @@ fn unknown_functions_and_invalid_arity_fail_compilation() {
         assert_eq!(error.rule_id(), Some("invalid_function"));
     }
 }
+
+#[test]
+fn local_parameter_cannot_reference_a_future_pattern_binding() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "local_scope_rules",
+      "rules": [{
+        "id": "future_binding",
+        "vars": [{"name": "threshold", "expression": "later.amount + 1"}],
+        "when": [
+          {"type": "order", "as": "order", "where": "order.amount >= threshold"},
+          {"type": "order", "as": "later"}
+        ],
+        "then": []
+      }]
+    }
+    "#;
+
+    let error = Engine::from_json(input).expect_err("future binding must be rejected");
+    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
+    assert_eq!(error.rule_id(), Some("future_binding"));
+}

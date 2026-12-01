@@ -177,10 +177,10 @@ quick mode 下得到：
 和 100 orders，只增加无关 `noise` Facts 时，incremental update 从 100 个 noise 的约
 `5.89 ms` 变化到 1,000 个 noise 的约 `6.18 ms`，证明 mutation 不再遍历所有 live handles。
 
-该结果也继续阻止增量匹配器进入生产：相关 Join path 仍按所有 prefix/candidate 组合传播，
-并维护 BTree evaluation 和 reverse-dependency 记录，而生产 scan matcher 已使用
-execution-local equality lookup。下一步只评估 path-local Join lookup 和减少重复 prefix
-传播；重新测量前不切换 matcher，也不引入 Phreak。
+该结果也继续阻止增量匹配器进入生产：相关 Join path 仍维护 BTree evaluation 和
+reverse-dependency 记录。当前已加入 path-local equality lookup，按 path/stage 选择相关
+candidate 并在 lifecycle rebuild 时失效；传播过程也已对已消费插入位置的下游 prefix
+做 rebuild-local 去重。重新测量前不切换 matcher，也不引入 Phreak。
 
 ## 9. M9.4.9 path-owned derived state
 
@@ -198,8 +198,8 @@ Fact-type index 选中的 path 容器。
 | 100 | 5.65 ms |
 
 无关派生 path 增加 10 倍时 mutation 只增加约 3.5%，说明 checkpoint 不再扫描全局派生记录。
-该结果只关闭跨 path 事务成本，相关 order Join path 仍需完整传播；下一步仍是复用现有 equality
-key 语义实现 path-local Join lookup，再重新与 scan matcher 比较。生产 matcher 不变。
+该结果只关闭跨 path 事务成本；path-local Join lookup 已在同一 ownership 边界内实现，仍需
+重新测量相关 order path 的收益。生产 matcher 不变。
 
 为避免 `matched()` snapshot 遍历所有 rule paths 干扰 checkpoint 结论，另设
 `lifecycle/checkpoint`，计时区间只包含一次 mutation，并在结束时把完整 runtime 交给
@@ -213,3 +213,17 @@ key 语义实现 path-local Join lookup，再重新与 scan matcher 比较。生
 
 update/retract 都未随无关 path 数量单调增长。剩余约 5 毫秒来自固定的相关 order Join path
 完整传播；该 benchmark 后续用于单独观察 path-local Join lookup 是否降低相关 path 成本。
+
+## 10. Join scope reuse
+
+2026-11-12 对生产 scan matcher 的 fallback numeric Join 复测，采用当前机器、Criterion
+默认采样配置。每个 incoming binding 现在只构造一次基础 `Scope`，候选 Fact 切换时复用并
+移除当前 binding：
+
+| Scenario | 100 | 1,000 | 10,000 |
+|---|---:|---:|---:|
+| Fallback numeric Join | 785 us | 7.88 ms | 82.69 ms |
+
+相对优化前的本地基线，100 和 1,000 candidate 分别改善约 4.4% 和 5.9%；10,000 candidate
+的差异落在 Criterion 的无显著变化区间。scan oracle、候选顺序、strict error 和 cardinality
+测试全部保持通过，因此该优化可以进入生产 scan matcher；增量 matcher 仍不切换为生产后端。

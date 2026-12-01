@@ -15,9 +15,38 @@ pub struct Decision {
     pub updated_facts: Vec<UpdatedFact>,
     pub invocations: Vec<Invocation>,
     pub facts: Vec<Fact>,
+    /// Deterministic counters collected during this execution.
+    pub stats: ExecutionStats,
+}
+
+/// Deterministic counters collected during one rule execution.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionStats {
+    /// Number of enabled rules considered by the matcher.
+    pub rules_considered: usize,
+    /// Number of patterns in the considered rules.
+    pub patterns_considered: usize,
+    /// Number of candidate facts evaluated by the matcher.
+    pub candidate_visits: usize,
+    /// Number of intermediate bindings materialized.
+    pub bindings_produced: usize,
+    /// Number of hits produced before hit policy filtering.
+    pub hits_produced: usize,
+    /// Number of hits selected by hit policy.
+    pub selected_hits: usize,
+    /// Number of actions completed successfully.
+    pub actions_executed: usize,
+    /// Number of events produced.
+    pub events_produced: usize,
+    /// Number of invocations produced.
+    pub invocations_produced: usize,
+    /// Number of fact updates recorded.
+    pub updated_facts: usize,
 }
 
 impl Decision {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_parts(
         id: String,
         version: Option<String>,
@@ -26,6 +55,7 @@ impl Decision {
         updated_facts: Vec<UpdatedFact>,
         invocations: Vec<Invocation>,
         facts: Vec<Fact>,
+        stats: ExecutionStats,
     ) -> Self {
         Self {
             id,
@@ -35,6 +65,7 @@ impl Decision {
             updated_facts,
             invocations,
             facts,
+            stats,
         }
     }
 }

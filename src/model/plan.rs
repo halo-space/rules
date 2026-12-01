@@ -5,6 +5,7 @@ pub(crate) struct Plan {
     id: String,
     version: Option<String>,
     hit_policy: HitPolicy,
+    payloads: Vec<compiled::Payload>,
     rules: Vec<compiled::Rule>,
 }
 
@@ -14,6 +15,7 @@ impl Plan {
             id: compiled.id,
             version: compiled.version,
             hit_policy: compiled.hit_policy,
+            payloads: compiled.payloads,
             rules: compiled.rules,
         }
     }
@@ -32,5 +34,9 @@ impl Plan {
 
     pub(crate) fn rules(&self) -> &[compiled::Rule] {
         &self.rules
+    }
+
+    pub(crate) fn payloads(&self) -> &[compiled::Payload] {
+        &self.payloads
     }
 }

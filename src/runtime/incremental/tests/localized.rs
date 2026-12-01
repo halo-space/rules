@@ -1,3 +1,4 @@
+use super::support::assert_differential;
 use super::*;
 use crate::runtime::incremental::layout::PathId;
 
@@ -24,6 +25,40 @@ const TWO_PATHS: &str = r#"
   ]
 }
 "#;
+
+const PAYLOAD_AND_VAR_SCOPE: &str = r#"
+{
+  "schemaVersion":"1.0",
+  "id":"scope-parity",
+  "payloads":[
+    {"name":"minimum","value":100}
+  ],
+  "rules":[
+    {
+      "id":"qualified_order",
+      "vars":[
+        {"name":"threshold","expression":"order.limit + minimum"}
+      ],
+      "when":[
+        {"type":"order","as":"order","where":"order.amount >= threshold"}
+      ],
+      "then":[]
+    }
+  ]
+}
+"#;
+
+#[test]
+fn payload_and_var_scopes_match_scan() {
+    assert_differential(
+        PAYLOAD_AND_VAR_SCOPE,
+        vec![
+            Fact::new("order", "order-1", json!({"limit":20,"amount":150})),
+            Fact::new("order", "order-2", json!({"limit":20,"amount":110})),
+            Fact::new("order", "order-3", json!({"limit":0,"amount":100})),
+        ],
+    );
+}
 
 #[test]
 fn bulk_load_matches_scan_and_rejects_invalid_batches() {

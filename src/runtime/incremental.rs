@@ -4,6 +4,7 @@ mod derived;
 mod keys;
 mod layout;
 mod links;
+mod lookup;
 mod mutation;
 mod predicate;
 mod propagation;

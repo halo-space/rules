@@ -21,7 +21,7 @@ fn classifies_first_pattern_condition_as_alpha() {
         condition.predicates.as_slice(),
         [Predicate::Alpha(_)]
     ));
-    assert!(condition.lookups.is_empty());
+    assert_eq!(condition.lookups.len(), 0);
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn classifies_current_binding_condition_as_alpha() {
         condition.predicates.as_slice(),
         [Predicate::Alpha(_)]
     ));
-    assert!(condition.lookups.is_empty());
+    assert_eq!(condition.lookups.len(), 0);
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn classifies_constant_condition_as_alpha() {
         condition.predicates.as_slice(),
         [Predicate::Alpha(_)]
     ));
-    assert!(condition.lookups.is_empty());
+    assert_eq!(condition.lookups.len(), 0);
 }
 
 #[test]
@@ -217,5 +217,5 @@ fn does_not_extract_lookup_after_an_alpha_predicate() {
         condition.predicates.as_slice(),
         [Predicate::Alpha(_), Predicate::Join(_)]
     ));
-    assert!(condition.lookups.is_empty());
+    assert_eq!(condition.lookups.len(), 0);
 }

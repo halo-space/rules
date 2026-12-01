@@ -1,0 +1,4 @@
+- [x] Add a rebuild-local downstream prefix visitation set.
+- [x] Thread the set through one and quantified propagation.
+- [x] Add repeated-type and late-insert regression coverage.
+- [x] Run formatting, tests, strict OpenSpec validation, and diff checks.

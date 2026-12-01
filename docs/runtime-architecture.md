@@ -224,8 +224,9 @@ Compiled 是表达式已经编译后的规则集。
 - Action.value 已变成 Expression AST 或模板 AST。
 - 可以进行表达式依赖字段提取。
 
-当前非空 `localParams` 和 `globals` 在输入校验阶段直接拒绝，不进入 Compiled；对应表达式
-编译属于后续能力。
+payloads 会进入 Compiled，并在每次执行开始按声明顺序计算后注入 Pattern 和 Action Scope。
+vars 会按声明顺序编译。Pattern 只求值当前条件实际依赖的 vars，Action Scope
+求值全部 vars。编译器会拒绝使用位置不可见的后续 Pattern binding。
 
 ### 3.6 Plan
 
@@ -241,7 +242,7 @@ Plan 是最终执行计划。
 第一阶段 `Plan` 是运行时直接消费的只读结构，持有：
 
 ```text
-rule set identity + typed hit policy + compiled rules
+rule set identity + typed hit policy + payloads + compiled rules
 ```
 
 当前 Plan 保存有序 Alpha / Join predicates 和静态 Lookup 描述列表，但不保存 Alpha 求值结果
@@ -256,6 +257,7 @@ Context 表示一次规则执行。
 ```text
 Context
   memory
+  payloads
   matched
   events
   updatedFacts
@@ -376,8 +378,8 @@ pattern.cardinality = one
 - 拆分顶层 `&&`，并根据 binding 引用逐个分类 Alpha / Join predicate。
 - 从条件开头连续的 direct path equality 提取有序 Lookup 描述，遇到其他谓词停止。
 
-`LocalParam.expression` 和 `GlobalParam.expression` 只有在参数能力实现后才进入该阶段；当前
-非空配置在 Validate JSON 阶段返回 `InvalidSchema`。
+`Var.expression` 和 `Payload.expression` 也在该阶段编译为 AST；Var 的
+引用校验允许 payloads、规则绑定和此前声明的 vars。
 
 输出：Compiled。
 
@@ -402,7 +404,7 @@ pattern.cardinality = one
 3. 遍历 Plan.rules，对每条 rule 执行有 candidate visit 预算的多事实匹配。
 4. 生成 Hits。
 5. 根据 hitPolicy 和 policy 排序选择 Hits。
-6. 执行 Actions。
+6. 执行 Actions，并通过可选 `Observer` 发出生命周期事件。
 7. 返回 Decision。
 ```
 
@@ -497,7 +499,7 @@ baseline 显示当前全量重放增量匹配器在 1,000 个 order 时 cold loa
 约 85 毫秒，而 scan recompute 约 1.1 毫秒。因此该实现继续保持 test-only，下一阶段必须
 先实现 affected-path localized propagation，再重新评估生产切换。
 
-M9.4.8 已删除 whole-State clone 和全局 `rebuild()`：批量 cold load 每条 path 构建一次，
+M9.4.8 已删除 whole-State clone 和共享 `rebuild()`：批量 cold load 每条 path 构建一次，
 insert/update/retract 通过 Fact-type index 只替换受影响路径，并使用 Memory undo 和移动的
 派生记录做精确回滚。1,000 Facts 的 cold load 降至约 82.5 毫秒，无关 Facts 扩大 10 倍时
 mutation 基本稳定；但相关 Join path mutation 仍约 91-95 毫秒，下一步需要 path-local Join
@@ -505,10 +507,12 @@ lookup，生产仍使用 scan matcher。
 
 M9.4.9 进一步把 evaluations、frontiers、Alpha results 和 reverse dependencies 改为每条
 rule path 独立拥有。lifecycle checkpoint 直接移动选中的 path 容器，并通过 checked aggregate
-usage 维护全局 live-state limits，不再从 State 级 map 中扫描和筛选记录。Memory update 也会在
+usage 维护共享 live-state limits，不再从 State 级 map 中扫描和筛选记录。Memory update 也会在
 移动旧 Fact 前检查 revision 是否可增长。固定相关 order path、将实际无关派生 paths 从 10 增加
-到 100 时，quick benchmark 约从 5.45 毫秒变为 5.65 毫秒。下一阶段可在同一个 path ownership
-边界内增加 Join lookup，而不需要再次改变事务所有权。
+到 100 时，quick benchmark 约从 5.45 毫秒变为 5.65 毫秒。随后在同一个 path ownership
+边界内增加了 stage-local equality Join lookup：索引在路径重建时失效并按当前 Memory 惰性
+重建；不满足稳定 scalar/composite key 形状的候选集合继续走完整扫描。snapshot 和 lifecycle
+propagation 共用该候选选择语义，`max_candidate_visits` 统计实际 predicate candidate。
 
 ## 7. Hit Policy
 
@@ -601,7 +605,8 @@ Action Executor 负责执行 then actions。
 
 ## 10. 链路追踪
 
-规则引擎不自研 Trace 结构，后续统一使用 `fast/fastrace` 做链路追踪。当前版本尚未接入 observer。
+规则引擎不自研 Trace 结构，后续统一使用 `fast/fastrace` 做链路追踪。当前版本通过
+`Observer` 提供同步生命周期事件，`TracingObserver` 负责适配 tracing。
 
 建议在以下阶段埋点：
 
@@ -640,7 +645,7 @@ rules.execute.finish
 
 ## 11. 缓存策略
 
-Plan 缓存由调用方显式创建和持有，不使用进程全局状态。`Engine::from_json` 始终走
+Plan 缓存由调用方显式创建和持有，不使用进程共享状态。`Engine::from_json` 始终走
 无缓存构建；`Engine::from_json_cached` 才会查询和写入 Cache。
 
 缓存 key：
@@ -662,6 +667,18 @@ Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 - 无效输入或编译错误。
 - Context / Memory。
 - Decision。
+
+## 12.1 执行提交与诊断
+
+一次 `Engine::execute` 使用执行私有的 Context。匹配先基于输入 Fact 快照完成，随后按
+hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可见；如果任意 action
+失败，整个执行返回错误，不返回部分事件、invocation、更新或 Fact。成功的 `Decision`
+包含 `stats`，记录规则、Pattern、Hit、Action 和输出数量。`Error` 还会携带 phase 和稳定
+路径，便于定位具体的 `when` 或 `then` 位置。
+
+宿主可以通过 `Engine::execute_with_observer` 接收同步生命周期回调。回调顺序固定为
+开始、选中 Hit、成功 Action、失败或完成；observer 不参与匹配和 action 决策，也不能改变
+执行结果。
 
 ## 12. 并发模型
 
@@ -700,5 +717,4 @@ Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 - Stateful Memory。
 - Rete/Alpha-Beta 网络。
 - 自研详细 Trace 结构。
-- observer / fastrace adapter。
 - 复杂 action error policy。

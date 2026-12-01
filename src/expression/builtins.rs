@@ -37,6 +37,9 @@ pub(super) fn call(function: Builtin, args: &[Value]) -> Result<Value, Error> {
         Builtin::DateBefore => date_binary(name, args, std::cmp::Ordering::is_lt),
         Builtin::DateAfter => date_binary(name, args, std::cmp::Ordering::is_gt),
         Builtin::DateBetween => date_between(name, args),
+        Builtin::Exists | Builtin::IsMissing | Builtin::IsNull => {
+            unreachable!("presence builtins require path-aware evaluation")
+        }
     }
 }
 

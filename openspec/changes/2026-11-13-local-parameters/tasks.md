@@ -1,0 +1,5 @@
+- [x] Parse and validate var declarations.
+- [x] Compile var expressions into each rule plan.
+- [x] Evaluate vars in matcher and Action scopes.
+- [x] Preserve Join classification and assignment immutability.
+- [x] Add regression coverage and run all validation checks.

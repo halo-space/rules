@@ -34,6 +34,7 @@ pub(crate) enum TokenKind {
     AndAnd,
     OrOr,
     Bang,
+    Question,
     In,
     Not,
     Eof,
@@ -77,6 +78,10 @@ impl<'a> Lexer<'a> {
                     } else {
                         tokens.push(token(TokenKind::Bang));
                     }
+                }
+                '?' => {
+                    self.advance();
+                    tokens.push(token(TokenKind::Question));
                 }
                 '=' => {
                     self.advance();

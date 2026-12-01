@@ -1,9 +1,10 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use crate::control::RunOptions;
 use crate::error::{Error, ErrorCode};
 use crate::limits::checked_add;
-use crate::{Completion, Context, Message, Outcome, Output, Plan, Route};
+use crate::{Completion, Context, ExecutionContext, Message, Outcome, Output, Plan, Route};
 
 #[derive(Debug, Clone)]
 pub struct Runner {
@@ -30,7 +31,8 @@ impl Runner {
     /// Returns an error when a component fails, violates its route contract, or
     /// execution exceeds configured limits.
     pub async fn run(&self, message: Message) -> Result<Output, Error> {
-        self.run_with(Context::new(), message).await
+        self.run_with_options(Context::new(), message, RunOptions::new())
+            .await
     }
 
     /// Runs one message with caller-provided immutable context variables.
@@ -40,6 +42,22 @@ impl Runner {
     /// Returns an error when a component fails, violates its route contract, or
     /// execution exceeds configured limits.
     pub async fn run_with(&self, context: Context, message: Message) -> Result<Output, Error> {
+        self.run_with_options(context, message, RunOptions::new())
+            .await
+    }
+
+    /// Runs one message with explicit deadline and cancellation controls.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a component fails, a route is invalid, a limit is
+    /// exceeded, the deadline elapses, or the cancellation token is cancelled.
+    pub async fn run_with_options(
+        &self,
+        context: Context,
+        message: Message,
+        options: RunOptions,
+    ) -> Result<Output, Error> {
         checked_add("pending branches", 0, 1, self.plan.limits.max_pending)?;
         let mut pending = VecDeque::from([Work {
             node: self.plan.entry,
@@ -49,13 +67,17 @@ impl Runner {
         let mut steps = 0_usize;
 
         while let Some(work) = pending.pop_front() {
-            steps = checked_add("executed steps", steps, 1, self.plan.limits.max_steps)?;
+            let next_step = steps.saturating_add(1);
             let node = &self.plan.nodes[work.node];
+            options.check(&node.id, next_step)?;
+            steps = checked_add("executed steps", steps, 1, self.plan.limits.max_steps)?;
+            let execution_context = ExecutionContext::new(&context, &options, &node.id, steps);
             let outcome = node
                 .component
-                .execute(&context, work.message)
+                .execute(&execution_context, work.message)
                 .await
-                .map_err(|error| error.at_node(&node.id))?;
+                .map_err(|error| error.with_context(&node.id, Some(steps)))?;
+            options.check(&node.id, steps)?;
 
             match outcome {
                 Outcome::Complete(message) => {
@@ -72,16 +94,18 @@ impl Runner {
                     if emissions.is_empty() {
                         return Err(Error::new(
                             ErrorCode::ComponentExecution,
-                            format!("node '{}': emitted no routes", node.id),
-                        ));
+                            "component emitted no routes",
+                        )
+                        .with_context(&node.id, Some(steps)));
                     }
                     for emission in emissions {
                         let (route, message) = emission.into_parts();
                         if !node.routes.contains(&route) {
                             return Err(Error::new(
                                 ErrorCode::UnsupportedRoute,
-                                format!("node '{}': emitted undeclared route '{}'", node.id, route),
-                            ));
+                                format!("component emitted undeclared route '{route}'"),
+                            )
+                            .with_context(&node.id, Some(steps)));
                         }
                         dispatch(
                             &self.plan,
@@ -91,7 +115,8 @@ impl Runner {
                             message,
                             &mut pending,
                             &mut completions,
-                        )?;
+                        )
+                        .map_err(|error| error.with_context(&node.id, Some(steps)))?;
                     }
                 }
             }

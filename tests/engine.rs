@@ -1,4 +1,4 @@
-use rules::{Engine, ErrorCode, Fact, evaluate};
+use rules::{Engine, Error, ErrorCode, ExecutionStats, Fact, Observer, evaluate};
 use serde_json::json;
 
 const RULE_JSON: &str = r#"
@@ -40,9 +40,219 @@ fn engine_from_json_execute_returns_decision() {
     assert_eq!(decision.facts, facts);
     assert_eq!(decision.matched.len(), 1);
     assert_eq!(decision.matched[0].rule_id, "high_risk_order");
-    assert!(decision.events.is_empty());
-    assert!(decision.updated_facts.is_empty());
-    assert!(decision.invocations.is_empty());
+    assert_eq!(decision.events.len(), 0);
+    assert_eq!(decision.updated_facts.len(), 0);
+    assert_eq!(decision.invocations.len(), 0);
+    assert_eq!(decision.stats.rules_considered, 1);
+    assert_eq!(decision.stats.patterns_considered, 1);
+    assert_eq!(decision.stats.hits_produced, 1);
+    assert_eq!(decision.stats.selected_hits, 1);
+}
+
+#[test]
+fn payloads_are_available_to_patterns_and_actions() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "payload_rules",
+      "payloads": [
+        {"name":"threshold","type":"number","value":100},
+        {"name":"label","expression":"'high'"}
+      ],
+      "rules": [{
+        "id":"mark",
+        "when":[{"type":"order","as":"order","where":"order.amount >= threshold"}],
+        "then":[{"type":"assign","target":"order.risk","value":"label"}]
+      }]
+    }
+    "#;
+
+    let decision = Engine::from_json(input)
+        .expect("payloads should compile")
+        .execute(Fact::new("order", "order-1", json!({"amount":100})))
+        .expect("payloads should execute");
+    assert_eq!(decision.matched.len(), 1);
+    assert_eq!(decision.facts[0].data["risk"], json!("high"));
+}
+
+#[test]
+fn payload_references_must_point_to_earlier_declarations() {
+    let input = r#"{"schemaVersion":"1.0","id":"bad_payloads","payloads":[{"name":"a","expression":"b"},{"name":"b","value":1}],"rules":[{"id":"r","when":[{"type":"order","as":"order"}],"then":[]}] }"#;
+    let error = Engine::from_json(input).expect_err("later payload references must fail");
+    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
+}
+
+#[test]
+fn vars_are_available_to_patterns_and_actions() {
+    let input = r#"
+    {
+      "schemaVersion":"1.0",
+      "id":"local_rules",
+      "payloads":[{"name":"minimum","value":10}],
+      "rules":[{
+        "id":"mark",
+        "vars":[
+          {"name":"large","expression":"order.amount >= minimum"},
+          {"name":"label","expression":"'large'"}
+        ],
+        "when":[{"type":"order","as":"order","where":"large == true"}],
+        "then":[{"type":"assign","target":"order.label","value":"label"}]
+      }]
+    }
+    "#;
+    let decision = Engine::from_json(input)
+        .expect("vars should compile")
+        .execute(Fact::new("order", "order-1", json!({"amount":10})))
+        .expect("vars should execute");
+    assert_eq!(decision.matched.len(), 1);
+    assert_eq!(decision.facts[0].data["label"], json!("large"));
+}
+
+#[test]
+fn local_parameter_dependency_chains_are_evaluated_in_declaration_order() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "local_chain",
+      "rules": [{
+        "id": "chain",
+        "vars": [
+          {"name": "base", "expression": "order.amount + 1"},
+          {"name": "threshold", "expression": "base + 1"},
+          {"name": "limit", "expression": "threshold + 1"}
+        ],
+        "when": [{
+          "type": "order",
+          "as": "order",
+          "where": "order.amount < limit"
+        }],
+        "then": []
+      }]
+    }
+    "#;
+
+    let decision = Engine::from_json(input)
+        .expect("local dependency chain should compile")
+        .execute(Fact::new("order", "order-1", json!({"amount": 1})))
+        .expect("local dependency chain should execute");
+
+    assert_eq!(decision.matched.len(), 1);
+}
+
+#[test]
+fn action_errors_include_structured_location() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "diagnostic_rules",
+      "rules": [{
+        "id": "bad_action",
+        "when": [{"type": "order", "as": "order"}],
+        "then": [
+          {"type": "event", "event": "before"},
+          {"type": "assign", "target": "order.risk.level", "value": "1"}
+        ]
+      }]
+    }
+    "#;
+
+    let error = Engine::from_json(input)
+        .expect("rule should compile")
+        .execute(rules::Fact::new(
+            "order",
+            "order-1",
+            json!({"risk": "scalar"}),
+        ))
+        .expect_err("assigning below a scalar should fail");
+
+    let location = error.location().expect("location should be present");
+    assert_eq!(location.phase(), rules::ErrorPhase::Action);
+    assert_eq!(location.path(), "rules[0].then[1]");
+}
+
+#[derive(Default)]
+struct RecordingObserver {
+    events: Vec<String>,
+    complete: Option<ExecutionStats>,
+}
+
+impl Observer for RecordingObserver {
+    fn on_start(&mut self, rule_set_id: &str, fact_count: usize) {
+        self.events
+            .push(format!("start:{rule_set_id}:{fact_count}"));
+    }
+
+    fn on_hit(&mut self, rule_id: &str) {
+        self.events.push(format!("hit:{rule_id}"));
+    }
+
+    fn on_action(&mut self, rule_id: &str, action_index: usize) {
+        self.events.push(format!("action:{rule_id}:{action_index}"));
+    }
+
+    fn on_error(&mut self, _error: &Error) {
+        self.events.push("error".to_owned());
+    }
+
+    fn on_complete(&mut self, stats: &ExecutionStats) {
+        self.events.push("complete".to_owned());
+        self.complete = Some(*stats);
+    }
+}
+
+#[test]
+fn observer_receives_deterministic_success_callbacks() {
+    let engine = Engine::from_json(RULE_JSON).expect("valid rule json");
+    let mut observer = RecordingObserver::default();
+    engine
+        .execute_with_observer(
+            Fact::new("order", "order-1", json!({ "amount": 10000 })),
+            &mut observer,
+        )
+        .expect("execution should work");
+
+    assert_eq!(
+        observer.events,
+        [
+            "start:order_risk_rules:1",
+            "hit:high_risk_order",
+            "complete",
+        ]
+    );
+    assert_eq!(
+        observer.complete.expect("completion stats").selected_hits,
+        1
+    );
+}
+
+#[test]
+fn observer_receives_failure_without_completion() {
+    let input = r#"
+    {
+      "schemaVersion": "1.0",
+      "id": "observer_failure",
+      "rules": [{
+        "id": "fail",
+        "when": [{"type": "order", "as": "order"}],
+        "then": [{"type": "assign", "target": "order.risk.level", "value": "1"}]
+      }]
+    }
+    "#;
+    let engine = Engine::from_json(input).expect("rule should compile");
+    let mut observer = RecordingObserver::default();
+    let error = engine
+        .execute_with_observer(
+            Fact::new("order", "order-1", json!({"risk": "scalar"})),
+            &mut observer,
+        )
+        .expect_err("action should fail");
+
+    assert_eq!(error.code(), &ErrorCode::ActionTargetNotFound);
+    assert_eq!(
+        observer.events,
+        ["start:observer_failure:1", "hit:fail", "error"]
+    );
+    assert!(observer.complete.is_none());
 }
 
 #[test]
@@ -71,7 +281,7 @@ fn engine_execute_does_not_match_when_where_is_false() {
 
     let decision = engine.execute(facts).expect("execute should work");
 
-    assert!(decision.matched.is_empty());
+    assert_eq!(decision.matched.len(), 0);
 }
 
 #[test]
@@ -87,7 +297,7 @@ fn engine_execute_does_not_match_missing_fact_type() {
 
     let decision = engine.execute(facts).expect("execute should work");
 
-    assert!(decision.matched.is_empty());
+    assert_eq!(decision.matched.len(), 0);
 }
 
 #[test]

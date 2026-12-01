@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::ast::{BinaryOp, Builtin, Expr, Path, UnaryOp};
+use super::ast::{BinaryOp, Builtin, Expr, Path, Segment, UnaryOp};
 use super::lexer::{Token, TokenKind, lex};
 use crate::error::{Error, ErrorCode};
 use crate::limits::Limits;
@@ -211,21 +211,66 @@ impl Parser {
 
     fn parse_path_or_call(&mut self, root: String) -> Result<Parsed, Error> {
         let mut fields = Vec::new();
+        let mut optional = Vec::new();
+        let mut indexed = false;
+        let mut safe_next = false;
 
-        while self.matches(&TokenKind::Dot) {
-            match self.advance().kind {
-                TokenKind::Identifier(field) => fields.push(field),
-                other => {
-                    return Err(parse_error(format!(
-                        "expected field name after `.`, found {other:?}"
-                    )));
+        loop {
+            if self.matches(&TokenKind::Question) {
+                if !self.check(&TokenKind::Dot) && !self.check(&TokenKind::LeftBracket) {
+                    return Err(parse_error("expected `.` or `[` after `?`"));
                 }
+                safe_next = true;
+                continue;
+            }
+            if self.matches(&TokenKind::Dot) {
+                match self.advance().kind {
+                    TokenKind::Identifier(field) => {
+                        fields.push(Segment::Field(field));
+                        optional.push(safe_next);
+                        safe_next = false;
+                    }
+                    other => {
+                        return Err(parse_error(format!(
+                            "expected field name after `.`, found {other:?}"
+                        )));
+                    }
+                }
+            } else if self.matches(&TokenKind::LeftBracket) {
+                indexed = true;
+                let segment = match self.advance().kind {
+                    TokenKind::Number(number) => {
+                        let text = number.to_string();
+                        let index = text.parse::<usize>().map_err(|_| {
+                            parse_error("array index must be a non-negative integer")
+                        })?;
+                        Segment::Index(index)
+                    }
+                    TokenKind::String(key) => Segment::Key(key),
+                    other => {
+                        return Err(parse_error(format!(
+                            "expected numeric index or string key, found {other:?}"
+                        )));
+                    }
+                };
+                self.consume(&TokenKind::RightBracket, "expected `]` after index")?;
+                fields.push(segment);
+                optional.push(safe_next);
+                safe_next = false;
+            } else {
+                break;
             }
         }
 
         if self.matches(&TokenKind::LeftParen) {
+            if indexed {
+                return Err(parse_error("function names cannot contain index access"));
+            }
             let name = std::iter::once(root)
-                .chain(fields)
+                .chain(fields.iter().map(|field| match field {
+                    Segment::Field(field) => field.clone(),
+                    Segment::Index(_) | Segment::Key(_) => unreachable!(),
+                }))
                 .collect::<Vec<_>>()
                 .join(".");
             let function = Builtin::parse(&name)
@@ -241,7 +286,14 @@ impl Parser {
             return self.collection(args, |args| Expr::Call { function, args });
         }
 
-        self.leaf(Expr::Path(Path { root, fields }))
+        if safe_next {
+            return Err(parse_error("expected path segment after `?.`"));
+        }
+        self.leaf(Expr::Path(Path {
+            root,
+            fields,
+            optional,
+        }))
     }
 
     fn parse_items(&mut self, closing: &TokenKind) -> Result<Vec<Parsed>, Error> {

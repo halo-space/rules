@@ -1,0 +1,5 @@
+- [x] Rename Rule IR fields and internal types.
+- [x] Rename limits, runtime scope fields, diagnostics, and cache inputs.
+- [x] Update tests, examples, documentation, and active OpenSpec text.
+- [x] Add rejection coverage for the old names.
+- [x] Run workspace tests, clippy, and strict OpenSpec validation.

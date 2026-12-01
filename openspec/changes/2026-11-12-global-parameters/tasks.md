@@ -1,0 +1,5 @@
+- [x] Parse and validate payload declarations.
+- [x] Compile literal and expression payloads into Plan.
+- [x] Evaluate payloads once per execution and add them to matcher/action scopes.
+- [x] Add compile, matching and action regression coverage.
+- [x] Run formatting, tests, strict OpenSpec validation, and diff checks.

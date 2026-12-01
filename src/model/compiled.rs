@@ -9,7 +9,15 @@ pub(crate) struct Compiled {
     pub id: String,
     pub version: Option<String>,
     pub hit_policy: HitPolicy,
+    pub payloads: Vec<Payload>,
     pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Payload {
+    pub name: String,
+    pub type_name: Option<String>,
+    pub value: Expr,
 }
 
 #[derive(Debug, Clone)]
@@ -19,6 +27,13 @@ pub(crate) struct Rule {
     pub sequence: usize,
     pub when: Vec<Pattern>,
     pub actions: Vec<Action>,
+    pub vars: Vec<Var>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Var {
+    pub name: String,
+    pub value: Expr,
 }
 
 #[derive(Debug, Clone)]

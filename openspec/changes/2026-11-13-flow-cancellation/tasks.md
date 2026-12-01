@@ -1,0 +1,5 @@
+- [x] Add public RunOptions and CancellationToken APIs.
+- [x] Add structured cancellation and deadline errors.
+- [x] Check controls before and after component execution.
+- [x] Add boundary and no-dispatch regression coverage.
+- [x] Run formatting, tests, strict OpenSpec validation, and diff checks.

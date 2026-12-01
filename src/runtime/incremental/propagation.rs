@@ -11,9 +11,12 @@ use super::layout::{Entry, PathId};
 use super::predicate::evaluate_condition;
 use super::store::State;
 
+type PropagationStates = BTreeSet<(PathId, usize, Vec<FactHandle>)>;
+
 impl State<'_> {
     pub(super) fn rebuild_paths(&mut self, paths: &BTreeSet<PathId>) -> Result<(), Error> {
         let mut visits = Visits::new(self.limits.max_candidate_visits);
+        let mut propagated = PropagationStates::new();
         for path_id in paths {
             #[cfg(test)]
             {
@@ -34,6 +37,7 @@ impl State<'_> {
                         },
                         candidate,
                         &mut visits,
+                        &mut propagated,
                     )?;
                 }
             }
@@ -68,9 +72,10 @@ impl State<'_> {
         entry: Entry,
         inserted: FactHandle,
         visits: &mut Visits,
+        propagated: &mut PropagationStates,
     ) -> Result<(), Error> {
         let mut prefix = Vec::with_capacity(self.index.paths[entry.path.0].patterns.len());
-        self.walk(entry, inserted, 0, &mut prefix, visits)
+        self.walk(entry, inserted, 0, &mut prefix, visits, propagated)
     }
 
     fn walk(
@@ -80,28 +85,23 @@ impl State<'_> {
         pattern_index: usize,
         prefix: &mut Vec<FactHandle>,
         visits: &mut Visits,
+        propagated: &mut PropagationStates,
     ) -> Result<(), Error> {
+        if pattern_index > entry.pattern_index
+            && !propagated.insert((entry.path, pattern_index, prefix.clone()))
+        {
+            return Ok(());
+        }
         let Some(stage) = self.index.paths[entry.path.0].patterns.get(pattern_index) else {
             return Ok(());
         };
         match stage.cardinality {
-            Cardinality::One => self.walk_one(entry, inserted, pattern_index, prefix, visits),
-            Cardinality::Exists => self.walk_quantified(
-                entry,
-                inserted,
-                pattern_index,
-                prefix,
-                Quantifier::Exists,
-                visits,
-            ),
-            Cardinality::Not => self.walk_quantified(
-                entry,
-                inserted,
-                pattern_index,
-                prefix,
-                Quantifier::Not,
-                visits,
-            ),
+            Cardinality::One => {
+                self.walk_one(entry, inserted, pattern_index, prefix, visits, propagated)
+            }
+            Cardinality::Exists | Cardinality::Not => {
+                self.walk_quantified(entry, inserted, pattern_index, prefix, visits, propagated)
+            }
         }
     }
 
@@ -112,15 +112,22 @@ impl State<'_> {
         pattern_index: usize,
         prefix: &mut Vec<FactHandle>,
         visits: &mut Visits,
+        propagated: &mut PropagationStates,
     ) -> Result<(), Error> {
-        let path = &self.index.paths[entry.path.0];
+        let fact_type = self.index.paths[entry.path.0].patterns[pattern_index]
+            .fact_type
+            .clone();
         let candidates = if pattern_index == entry.pattern_index {
-            vec![inserted]
+            match self.lookup_candidates(entry.path, pattern_index, prefix) {
+                Some(candidates) if candidates.contains(&inserted) => vec![inserted],
+                Some(_) => Vec::new(),
+                None => vec![inserted],
+            }
         } else {
-            self.memory
-                .candidate_handles(&path.patterns[pattern_index].fact_type)
-                .to_vec()
+            self.lookup_candidates(entry.path, pattern_index, prefix)
+                .unwrap_or_else(|| self.memory.candidate_handles(&fact_type).to_vec())
         };
+        let path = &self.index.paths[entry.path.0];
         let rule_id = path.terminal.rule_id.clone();
 
         for candidate in candidates {
@@ -135,7 +142,14 @@ impl State<'_> {
             };
             if matches!(result, Ok(true)) {
                 prefix.push(candidate);
-                self.walk(entry, inserted, pattern_index + 1, prefix, visits)?;
+                self.walk(
+                    entry,
+                    inserted,
+                    pattern_index + 1,
+                    prefix,
+                    visits,
+                    propagated,
+                )?;
                 prefix.pop();
             }
         }
@@ -148,9 +162,14 @@ impl State<'_> {
         inserted: FactHandle,
         pattern_index: usize,
         prefix: &mut Vec<FactHandle>,
-        quantifier: Quantifier,
         visits: &mut Visits,
+        propagated: &mut PropagationStates,
     ) -> Result<(), Error> {
+        let quantifier = match self.index.paths[entry.path.0].patterns[pattern_index].cardinality {
+            Cardinality::Exists => Quantifier::Exists,
+            Cardinality::Not => Quantifier::Not,
+            Cardinality::One => return Ok(()),
+        };
         let transition =
             self.advance_frontier(entry.path, pattern_index, prefix, quantifier, visits)?;
         let continue_path = if pattern_index == entry.pattern_index {
@@ -159,7 +178,14 @@ impl State<'_> {
             transition.active()
         };
         if continue_path {
-            self.walk(entry, inserted, pattern_index + 1, prefix, visits)?;
+            self.walk(
+                entry,
+                inserted,
+                pattern_index + 1,
+                prefix,
+                visits,
+                propagated,
+            )?;
         }
         Ok(())
     }
@@ -185,10 +211,10 @@ impl State<'_> {
         let before = frontier.active(quantifier);
 
         if let Frontier::Open { next_candidate } = frontier {
+            let fact_type = path.patterns[pattern_index].fact_type.clone();
             let candidates = self
-                .memory
-                .candidate_handles(&path.patterns[pattern_index].fact_type)
-                .to_vec();
+                .lookup_candidates(path_id, pattern_index, prefix)
+                .unwrap_or_else(|| self.memory.candidate_handles(&fact_type).to_vec());
             let mut next_candidate = next_candidate;
             frontier = Frontier::Open { next_candidate };
             while let Some(candidate) = candidates.get(next_candidate).copied() {
@@ -242,6 +268,7 @@ impl State<'_> {
                 prefix,
                 candidate,
                 &self.memory,
+                &self.payloads,
             );
             self.derived[path_id.0]
                 .alpha_results
@@ -255,6 +282,7 @@ impl State<'_> {
             prefix,
             candidate,
             &self.memory,
+            &self.payloads,
         )
     }
 }

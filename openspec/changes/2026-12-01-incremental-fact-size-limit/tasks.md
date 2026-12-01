@@ -1,0 +1,4 @@
+- [x] Add a shared serialized Fact data size validator.
+- [x] Apply it to Engine and incremental lifecycle operations.
+- [x] Add insert and update regression coverage.
+- [x] Run workspace tests, clippy, and strict OpenSpec validation.

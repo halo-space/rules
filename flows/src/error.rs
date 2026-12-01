@@ -14,12 +14,16 @@ pub enum ErrorCode {
     ResourceLimitExceeded,
     InvalidMessage,
     ComponentExecution,
+    Cancelled,
+    DeadlineExceeded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     code: ErrorCode,
     message: String,
+    node: Option<String>,
+    step: Option<usize>,
 }
 
 impl Error {
@@ -28,6 +32,8 @@ impl Error {
         Self {
             code,
             message: message.into(),
+            node: None,
+            step: None,
         }
     }
 
@@ -41,8 +47,29 @@ impl Error {
         &self.message
     }
 
+    #[must_use]
+    pub fn node(&self) -> Option<&str> {
+        self.node.as_deref()
+    }
+
+    #[must_use]
+    pub const fn step(&self) -> Option<usize> {
+        self.step
+    }
+
     pub(crate) fn at_node(self, node: &str) -> Self {
-        Self::new(self.code, format!("node '{node}': {}", self.message))
+        self.with_context(node, None)
+    }
+
+    pub(crate) fn with_context(mut self, node: &str, step: Option<usize>) -> Self {
+        if self.node.as_deref() != Some(node) {
+            self.message = format!("node '{node}': {}", self.message);
+        }
+        self.node = Some(node.to_owned());
+        if step.is_some() {
+            self.step = step;
+        }
+        self
     }
 }
 

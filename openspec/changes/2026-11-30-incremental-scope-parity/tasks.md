@@ -1,0 +1,5 @@
+- [x] Store compiled payloads and rule vars in the incremental index.
+- [x] Evaluate payloads once per incremental state.
+- [x] Build incremental predicate scopes with payloads, bindings, and vars.
+- [x] Add differential coverage for payload and var conditions.
+- [x] Run workspace tests, clippy, and strict OpenSpec validation.

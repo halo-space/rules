@@ -21,6 +21,7 @@ pub(crate) struct Index {
     pub(super) entries: HashMap<String, Vec<Entry>>,
     pub(super) paths: Vec<Path>,
     pub(super) hit_policy: HitPolicy,
+    pub(super) payloads: Vec<compiled::Payload>,
 }
 
 #[derive(Debug)]
@@ -43,6 +44,7 @@ pub(super) struct Terminal {
     pub(super) rule_id: String,
     pub(super) salience: i32,
     pub(super) sequence: usize,
+    pub(super) vars: Vec<compiled::Var>,
 }
 
 impl Index {
@@ -81,6 +83,7 @@ impl Index {
                     rule_id: rule.id.clone(),
                     salience: rule.salience,
                     sequence: rule.sequence,
+                    vars: rule.vars.clone(),
                 },
             });
         }
@@ -89,6 +92,7 @@ impl Index {
             entries,
             paths,
             hit_policy: plan.hit_policy(),
+            payloads: plan.payloads().to_vec(),
         })
     }
 

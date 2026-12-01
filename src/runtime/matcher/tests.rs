@@ -38,6 +38,8 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
             candidate_handles,
             memory: &memory,
             max_bindings: 1,
+            payloads: &std::collections::HashMap::new(),
+            vars: &[],
         };
         let mut alpha_cache = AlphaCache::new();
         let mut budget = MatchBudget::new(usize::MAX);
@@ -52,13 +54,16 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
         .expect("quantified matching should succeed")
     };
 
-    assert!(run(Quantifier::Exists, &[]).is_empty());
+    assert_eq!(run(Quantifier::Exists, &[]).len(), 0);
     assert_eq!(run(Quantifier::Not, &[]), vec![Bindings::new()]);
     assert_eq!(
         run(Quantifier::Exists, memory.candidate_handles("order")),
         vec![Bindings::new()]
     );
-    assert!(run(Quantifier::Not, memory.candidate_handles("order")).is_empty());
+    assert_eq!(
+        run(Quantifier::Not, memory.candidate_handles("order")).len(),
+        0
+    );
 }
 
 #[test]

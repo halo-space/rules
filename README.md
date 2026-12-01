@@ -57,6 +57,23 @@ let decision = engine.execute(vec![Fact::new("order", "order-1", json!({ "amount
 assert_eq!(decision.matched[0].rule_id, "high_risk_order");
 ```
 
+For tracing and metrics, pass a caller-owned synchronous observer:
+
+```rust
+struct Metrics;
+impl rules::Observer for Metrics {}
+
+let mut metrics = Metrics;
+let decision = engine.execute_with_observer(
+    Fact::new("order", "order-1", json!({ "amount": 10000 })),
+    &mut metrics,
+)?;
+```
+
+Assignment targets require existing intermediate objects. The final field may
+be new, but a path such as `order.risk.level` fails when `risk` is missing or
+is not an object.
+
 ## Examples
 
 Runnable examples live in [`examples/`](examples/README.md):
@@ -65,6 +82,10 @@ Runnable examples live in [`examples/`](examples/README.md):
 RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
 RUSTUP_TOOLCHAIN=stable cargo run --example basic
 RUSTUP_TOOLCHAIN=stable cargo run --example expression
+RUSTUP_TOOLCHAIN=stable cargo run --example parameters
+RUSTUP_TOOLCHAIN=stable cargo run --example presence
+RUSTUP_TOOLCHAIN=stable cargo run --example observer
+RUSTUP_TOOLCHAIN=stable cargo run --example errors
 RUSTUP_TOOLCHAIN=stable cargo run --example multi_fact
 RUSTUP_TOOLCHAIN=stable cargo run --example cardinality
 RUSTUP_TOOLCHAIN=stable cargo run --example hit_policy
@@ -104,14 +125,20 @@ let limits = Limits {
 let engine = Engine::from_json_with_limits(rule_json, limits)?;
 ```
 
+`Limits` also bounds aggregate rules, patterns, actions, Fact data, emitted
+events, invocations, updated facts, and the serialized `Decision`. An execution
+returns either a complete decision or an error; partial action output is not
+returned. Successful decisions expose deterministic `stats` counters for
+matching and action execution.
+
 Expression source, tokens, parser/AST depth, and AST nodes are checked during
 construction. Fact count, matcher candidate visits, partial bindings, and
 aggregate hits are checked during execution; an excess returns
 `ResourceLimitExceeded` and never a truncated `Decision`.
 
-Compilation limits apply independently to each expression. The current engine
-does not impose aggregate Rule JSON, rule-count, or total-AST limits because
-rule definitions are treated as controlled configuration.
+Compilation limits apply to the Rule IR document, declarations, and each
+expression. The same limits are used before compilation and while executing a
+decision, so oversized input fails before partial output can be returned.
 
 `invoke` renders a directed command into `Decision.invocations`; the host or a
 future Flow Runtime is responsible for external side effects:

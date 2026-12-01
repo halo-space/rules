@@ -233,12 +233,13 @@ fn states_share_index_but_not_prefix_results() {
             .len(),
         1
     );
-    assert!(
+    assert_eq!(
         second
             .snapshot()
             .expect("second snapshot should succeed")
             .matched
-            .is_empty()
+            .len(),
+        0
     );
 }
 

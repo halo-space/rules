@@ -1,0 +1,5 @@
+- [x] Add the generic ExecutionContext type.
+- [x] Pass it through the Component trait and Runner.
+- [x] Update built-in and test components.
+- [x] Add cancellation and variable access coverage.
+- [x] Run workspace tests, clippy, and strict OpenSpec validation.

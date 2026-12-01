@@ -2,7 +2,7 @@ use super::support::*;
 use super::*;
 
 #[test]
-fn join_candidate_visit_limit_matches_scan_boundary() {
+fn path_local_join_lookup_avoids_unrelated_candidate_visits() {
     let limits = Limits {
         max_candidate_visits: 4,
         ..Limits::default()
@@ -23,12 +23,12 @@ fn join_candidate_visit_limit_matches_scan_boundary() {
 
     let candidate = state
         .snapshot()
-        .expect_err("candidate visits should exceed the limit");
+        .expect("path-local lookup should stay within the visit limit");
     let expected = oracle
         .snapshot(&plan, &limits)
         .expect_err("scan visits should exceed the limit");
-    assert_eq!(candidate, expected);
-    assert!(candidate.message().contains("attempted 5"));
+    assert!(expected.message().contains("attempted 5"));
+    assert_eq!(candidate.matched.len(), 2);
 }
 
 #[test]
@@ -253,4 +253,50 @@ fn failed_update_and_retract_restore_fact_and_revision() {
     assert_eq!(retract.code(), &crate::ErrorCode::ResourceLimitExceeded);
     assert_eq!(state.revision("order", "order-1"), Some(0));
     assert_eq!(state.snapshot().expect("snapshot should settle"), before);
+}
+
+#[test]
+fn fact_bytes_limit_applies_before_incremental_mutation() {
+    let limits = Limits {
+        max_fact_bytes: 16,
+        ..Limits::default()
+    };
+    let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::new(&index, limits).expect("state should initialize");
+
+    let oversized = Fact::new(
+        "order",
+        "order-1",
+        json!({"active": true, "padding": "01234567890123456789"}),
+    );
+    let error = state
+        .insert(oversized)
+        .expect_err("oversized insert should fail before mutation");
+    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(
+        state
+            .snapshot()
+            .expect("empty state should remain valid")
+            .matched
+            .len(),
+        0
+    );
+
+    state
+        .insert(Fact::new("order", "order-1", json!({"active": true})))
+        .expect("bounded fact should insert");
+    let before = state.snapshot().expect("snapshot should settle");
+    let error = state
+        .update(Fact::new(
+            "order",
+            "order-1",
+            json!({"active": false, "padding": "01234567890123456789"}),
+        ))
+        .expect_err("oversized update should fail before mutation");
+    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(
+        state.snapshot().expect("previous fact should remain"),
+        before
+    );
 }

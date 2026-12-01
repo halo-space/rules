@@ -219,7 +219,7 @@ mod tests {
             memory.candidate_handles("order"),
             &[FactHandle::new(1), FactHandle::new(3)]
         );
-        assert!(memory.candidate_handles("product").is_empty());
+        assert_eq!(memory.candidate_handles("product").len(), 0);
         assert_eq!(
             memory.fact(FactHandle::new(2)).map(|fact| fact.id.as_str()),
             Some("user-2")

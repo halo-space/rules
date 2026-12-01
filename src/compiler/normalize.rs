@@ -16,12 +16,21 @@ pub(super) fn normalize(raw: Raw) -> Result<Typed, Error> {
         mode: _,
         hit_policy,
         imports: _,
-        globals: _,
+        payloads,
         rules: raw_rules,
         metadata,
     } = raw;
     let _ = (name, description, metadata);
     let hit_policy = parse_hit_policy(hit_policy.as_deref())?;
+    let payloads = payloads
+        .into_iter()
+        .map(|payload| typed::Payload {
+            name: payload.name,
+            type_name: payload.type_name,
+            value: payload.value,
+            expression: payload.expression,
+        })
+        .collect();
 
     let rules = raw_rules
         .into_iter()
@@ -33,6 +42,7 @@ pub(super) fn normalize(raw: Raw) -> Result<Typed, Error> {
         id,
         version,
         hit_policy,
+        payloads,
         rules,
     })
 }
@@ -47,7 +57,7 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         agenda_group: _,
         activation_group: _,
         no_loop: _,
-        local_params: _,
+        vars,
         when,
         then,
         metadata,
@@ -58,6 +68,13 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         .iter()
         .map(|pattern| normalize_pattern(pattern, &id))
         .collect::<Result<Vec<_>, Error>>()?;
+    let vars = vars
+        .into_iter()
+        .map(|var| typed::Var {
+            name: var.name,
+            expression: var.expression,
+        })
+        .collect();
     let actions = then
         .iter()
         .map(|action| normalize_action(action, &id))
@@ -70,6 +87,7 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         sequence,
         when,
         actions,
+        vars,
     })
 }
 

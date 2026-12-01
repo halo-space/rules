@@ -1,6 +1,6 @@
 use std::thread;
 
-use rules::{Cache, Engine, ErrorCode, Fact};
+use rules::{Cache, Engine, ErrorCode, Fact, Limits};
 use serde_json::json;
 
 const RULES: &str = r#"
@@ -56,6 +56,31 @@ fn cached_construction_reuses_canonical_json_entry() {
 }
 
 #[test]
+fn scope_limits_participate_in_cache_identity() {
+    let cache = Cache::new(4).expect("cache should be valid");
+    Engine::from_json_cached_with_limits(
+        RULES,
+        &cache,
+        Limits {
+            max_payloads: 1,
+            ..Limits::default()
+        },
+    )
+    .expect("first engine should compile");
+    Engine::from_json_cached_with_limits(
+        RULES,
+        &cache,
+        Limits {
+            max_payloads: 2,
+            ..Limits::default()
+        },
+    )
+    .expect("second engine should compile under a different limit");
+
+    assert_eq!(cache.len(), 2);
+}
+
+#[test]
 fn cached_engines_keep_execution_state_isolated() {
     let cache = Cache::new(1).expect("cache should be valid");
     let first = Engine::from_json_cached(RULES, &cache).expect("engine should compile");
@@ -69,7 +94,7 @@ fn cached_engines_keep_execution_state_isolated() {
         .expect("execution should work");
 
     assert_eq!(matching.matched.len(), 1);
-    assert!(not_matching.matched.is_empty());
+    assert_eq!(not_matching.matched.len(), 0);
     assert_eq!(matching.facts[0].id, "value-1");
     assert_eq!(not_matching.facts[0].id, "value-2");
 }
@@ -85,7 +110,7 @@ fn failed_compilation_is_not_cached() {
         assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
     }
 
-    assert!(cache.is_empty());
+    assert_eq!(cache.len(), 0);
 }
 
 #[test]
@@ -98,7 +123,7 @@ fn invalid_json_is_not_cached() {
         assert_eq!(error.code(), &ErrorCode::InvalidJson);
     }
 
-    assert!(cache.is_empty());
+    assert_eq!(cache.len(), 0);
 }
 
 #[test]

@@ -11,7 +11,8 @@ use super::budget::{
 };
 use super::cardinality::{is_alpha_only, quantifier, quantifier_active};
 use super::keys::Evaluation as CandidateKey;
-use super::layout::Path;
+use super::layout::{Path, PathId};
+use super::lookup::LookupIndex;
 use super::predicate::{evaluate_condition, missing_handle_error};
 use super::store::State;
 
@@ -21,30 +22,31 @@ pub(crate) struct Matches {
 }
 
 impl Matches {
-    pub(crate) fn from_hits(hits: &[Hit], memory: &super::super::memory::Memory) -> Self {
-        let matched = hits
-            .iter()
-            .map(|hit| Matched {
+    pub(crate) fn from_hits(
+        hits: &[Hit],
+        memory: &super::super::memory::Memory,
+    ) -> Result<Self, Error> {
+        let mut matched = Vec::with_capacity(hits.len());
+        for hit in hits {
+            let mut bindings = BTreeMap::new();
+            for (binding, handle) in &hit.bindings {
+                let fact = memory
+                    .fact(*handle)
+                    .ok_or_else(|| missing_handle_error("settled Hit handle does not resolve"))?;
+                bindings.insert(
+                    binding.clone(),
+                    FactRef {
+                        fact_type: fact.fact_type.clone(),
+                        id: fact.id.clone(),
+                    },
+                );
+            }
+            matched.push(Matched {
                 rule_id: hit.rule_id.clone(),
-                bindings: hit
-                    .bindings
-                    .iter()
-                    .map(|(binding, handle)| {
-                        let fact = memory
-                            .fact(*handle)
-                            .expect("settled Hit handle must resolve through Memory");
-                        (
-                            binding.clone(),
-                            FactRef {
-                                fact_type: fact.fact_type.clone(),
-                                id: fact.id.clone(),
-                            },
-                        )
-                    })
-                    .collect::<BTreeMap<_, _>>(),
-            })
-            .collect();
-        Self { matched }
+                bindings,
+            });
+        }
+        Ok(Self { matched })
     }
 }
 
@@ -76,6 +78,8 @@ impl State<'_> {
     pub(crate) fn snapshot(&self) -> Result<Matches, Error> {
         let mut hits = Vec::new();
         let mut candidate_visits = 0usize;
+        let mut lookups: std::collections::HashMap<(PathId, usize), Option<LookupIndex>> =
+            std::collections::HashMap::new();
 
         for (path_index, path) in self.index.paths.iter().enumerate() {
             let mut prefixes = vec![Vec::new()];
@@ -97,6 +101,7 @@ impl State<'_> {
                         path,
                         pattern_index,
                         &prefixes,
+                        &mut lookups,
                         &mut candidate_visits,
                     )?,
                     (Cardinality::Exists | Cardinality::Not, true) => self
@@ -112,6 +117,7 @@ impl State<'_> {
                         path,
                         pattern_index,
                         &prefixes,
+                        &mut lookups,
                         &mut candidate_visits,
                     )?,
                 };
@@ -133,7 +139,7 @@ impl State<'_> {
         }
 
         let hits = apply_policy(hits, self.index.hit_policy)?;
-        Ok(Matches::from_hits(&hits, &self.memory))
+        Matches::from_hits(&hits, &self.memory)
     }
 
     fn settle_alpha_one(
@@ -192,13 +198,16 @@ impl State<'_> {
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
+        lookups: &mut std::collections::HashMap<(PathId, usize), Option<LookupIndex>>,
         candidate_visits: &mut usize,
     ) -> Result<Vec<Vec<FactHandle>>, Error> {
         let stage = &path.patterns[pattern_index];
-        let candidates = self.memory.candidate_handles(&stage.fact_type);
         let mut next = Vec::new();
         for prefix in prefixes {
-            for candidate in candidates {
+            let candidates = self
+                .snapshot_lookup_candidates(path_index, pattern_index, prefix, lookups)
+                .unwrap_or_else(|| self.memory.candidate_handles(&stage.fact_type).to_vec());
+            for candidate in &candidates {
                 visit_candidate(
                     candidate_visits,
                     self.limits.max_candidate_visits,
@@ -278,6 +287,7 @@ impl State<'_> {
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
+        lookups: &mut std::collections::HashMap<(PathId, usize), Option<LookupIndex>>,
         candidate_visits: &mut usize,
     ) -> Result<Vec<Vec<FactHandle>>, Error> {
         let stage = &path.patterns[pattern_index];
@@ -285,11 +295,13 @@ impl State<'_> {
             missing_handle_error("cardinality-one Pattern reached quantified settling")
                 .with_rule_id(path.terminal.rule_id.clone())
         })?;
-        let candidates = self.memory.candidate_handles(&stage.fact_type);
         let mut next = Vec::new();
         for prefix in prefixes {
             let mut found = false;
-            for candidate in candidates {
+            let candidates = self
+                .snapshot_lookup_candidates(path_index, pattern_index, prefix, lookups)
+                .unwrap_or_else(|| self.memory.candidate_handles(&stage.fact_type).to_vec());
+            for candidate in &candidates {
                 visit_candidate(
                     candidate_visits,
                     self.limits.max_candidate_visits,
@@ -328,6 +340,29 @@ impl State<'_> {
         Ok(next)
     }
 
+    fn snapshot_lookup_candidates(
+        &self,
+        path_id: usize,
+        pattern_index: usize,
+        prefix: &[FactHandle],
+        lookups: &mut std::collections::HashMap<(PathId, usize), Option<LookupIndex>>,
+    ) -> Option<Vec<FactHandle>> {
+        let path_key = PathId(path_id);
+        let path = &self.index.paths[path_id];
+        let entry = lookups.entry((path_key, pattern_index)).or_insert_with(|| {
+            let candidates = self
+                .memory
+                .candidate_handles(&path.patterns[pattern_index].fact_type);
+            LookupIndex::build(path, pattern_index, candidates, &self.memory)
+        });
+        match entry {
+            Some(index) => index
+                .candidates(path, pattern_index, prefix, &self.memory)
+                .map(<[FactHandle]>::to_vec),
+            None => None,
+        }
+    }
+
     fn alpha_result(
         &self,
         path_index: usize,
@@ -340,7 +375,16 @@ impl State<'_> {
             .alpha_results
             .get(&key)
             .cloned()
-            .unwrap_or_else(|| evaluate_condition(path, pattern_index, &[], handle, &self.memory))
+            .unwrap_or_else(|| {
+                evaluate_condition(
+                    path,
+                    pattern_index,
+                    &[],
+                    handle,
+                    &self.memory,
+                    &self.payloads,
+                )
+            })
     }
 
     fn evaluation(

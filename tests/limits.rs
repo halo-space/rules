@@ -131,6 +131,93 @@ fn execution_fact_count_is_bounded_before_memory_construction() {
 }
 
 #[test]
+fn aggregate_rule_limits_are_checked_before_compilation() {
+    let limits = Limits {
+        max_rules: 0,
+        ..Limits::default()
+    };
+    let error = Engine::from_json_with_limits(pattern_rules(None), limits)
+        .expect_err("rule count must exceed the compilation limit");
+    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert!(error.message().contains("rules"));
+}
+
+#[test]
+fn scope_declaration_counts_are_bounded_before_expression_compilation() {
+    let payloads = json!({
+        "schemaVersion": "1.0",
+        "id": "scope_limits",
+        "payloads": [{"name": "minimum", "value": 1}],
+        "rules": [{
+            "id": "scope_rule",
+            "when": [{"type": "value", "as": "value"}],
+            "then": []
+        }]
+    })
+    .to_string();
+    let error = Engine::from_json_with_limits(
+        payloads,
+        Limits {
+            max_payloads: 0,
+            ..Limits::default()
+        },
+    )
+    .expect_err("payload count must be bounded");
+    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert!(error.message().contains("payloads"));
+
+    let vars = json!({
+        "schemaVersion": "1.0",
+        "id": "scope_limits",
+        "rules": [{
+            "id": "scope_rule",
+            "vars": [{"name": "minimum", "expression": "1"}],
+            "when": [{"type": "value", "as": "value"}],
+            "then": []
+        }]
+    })
+    .to_string();
+    let error = Engine::from_json_with_limits(
+        vars,
+        Limits {
+            max_vars: 0,
+            ..Limits::default()
+        },
+    )
+    .expect_err("var count must be bounded");
+    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert!(error.message().contains("vars"));
+}
+
+#[test]
+fn output_limits_abort_execution_without_a_decision() {
+    let input = json!({
+        "schemaVersion": "1.0",
+        "id": "output_limits",
+        "rules": [{
+            "id": "emit",
+            "when": [{"type": "value", "as": "value"}],
+            "then": [{"type": "event", "event": "one"}]
+        }]
+    })
+    .to_string();
+    let engine = Engine::from_json_with_limits(
+        input,
+        Limits {
+            max_events: 0,
+            ..Limits::default()
+        },
+    )
+    .expect("rule should compile");
+
+    let error = engine
+        .execute(Fact::new("value", "value-1", json!({})))
+        .expect_err("event output must be limited");
+    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert!(error.message().contains("events"));
+}
+
+#[test]
 fn matcher_candidate_visits_are_bounded_across_patterns() {
     let input = json!({
         "schemaVersion": "1.0",

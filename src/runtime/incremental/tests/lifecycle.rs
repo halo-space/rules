@@ -110,12 +110,13 @@ fn exists_witness_rewinds_after_retract_and_update() {
         &limits,
         FactChange::Update(Fact::new("order", "order-2", json!({ "active": false }))),
     );
-    assert!(
+    assert_eq!(
         state
             .snapshot()
             .expect("snapshot should settle")
             .matched
-            .is_empty()
+            .len(),
+        0
     );
 }
 

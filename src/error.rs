@@ -6,6 +6,43 @@ pub struct Error {
     message: String,
     path: Option<String>,
     rule_id: Option<String>,
+    location: Option<ErrorLocation>,
+}
+
+/// Stable phase and path information attached to a compiler or runtime error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorLocation {
+    phase: ErrorPhase,
+    path: String,
+}
+
+/// Execution phase that produced an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorPhase {
+    /// Rule parsing and compilation.
+    Compile,
+    /// Fact matching and expression evaluation.
+    Match,
+    /// Selected action execution.
+    Action,
+    /// Fact input validation.
+    Fact,
+    /// Resource budget enforcement.
+    Limit,
+}
+
+impl ErrorLocation {
+    /// Returns the phase that produced the error.
+    #[must_use]
+    pub const fn phase(&self) -> ErrorPhase {
+        self.phase
+    }
+
+    /// Returns the stable rule, pattern, or action path.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
 }
 
 impl Error {
@@ -16,6 +53,7 @@ impl Error {
             message: message.into(),
             path: None,
             rule_id: None,
+            location: None,
         }
     }
 
@@ -28,6 +66,16 @@ impl Error {
     #[must_use]
     pub fn with_rule_id(mut self, rule_id: impl Into<String>) -> Self {
         self.rule_id = Some(rule_id.into());
+        self
+    }
+
+    /// Attaches a structured phase and path to this error.
+    #[must_use]
+    pub fn with_location(mut self, phase: ErrorPhase, path: impl Into<String>) -> Self {
+        self.location = Some(ErrorLocation {
+            phase,
+            path: path.into(),
+        });
         self
     }
 
@@ -50,6 +98,12 @@ impl Error {
     pub fn rule_id(&self) -> Option<&str> {
         self.rule_id.as_deref()
     }
+
+    /// Returns structured location metadata when available.
+    #[must_use]
+    pub const fn location(&self) -> Option<&ErrorLocation> {
+        self.location.as_ref()
+    }
 }
 
 impl Display for Error {
@@ -60,6 +114,13 @@ impl Display for Error {
         }
         if let Some(path) = &self.path {
             write!(f, " [path={path}]")?;
+        }
+        if let Some(location) = &self.location {
+            write!(
+                f,
+                " [phase={:?}, location={}]",
+                location.phase, location.path
+            )?;
         }
         Ok(())
     }

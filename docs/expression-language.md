@@ -42,7 +42,7 @@
 当前 M2-M7 已实现：
 
 - string、number、boolean、null 字面量。
-- `binding.field` 路径访问。
+- `binding.field`、`binding.items[0]` 和 `binding["key"]` 路径访问。
 - `==`、`!=`、`>`、`>=`、`<`、`<=`。
 - `&&`、`||`、`!` 和括号。
 - 数值 `+`、`-`、`*`、`/`、`%` 和一元负号。
@@ -50,8 +50,7 @@
 - 内置 `string.*`、`list.contains/length`、`date.before/after/between` 纯函数。
 - event payload / invoke args 模板，并在构建 Plan 时预编译为 AST。
 
-对象字面量、`?.`、下标、动态函数、高阶集合函数、globals 和 localParams 属于
-后续目标语法。
+对象字面量、动态函数和高阶集合函数属于后续目标语法；payloads 与 vars 已支持。
 
 ## 3. 基本语法
 
@@ -70,7 +69,7 @@
 
 ### 3.2 标识符
 
-标识符用于引用变量、fact 绑定、globals、localParams。
+标识符用于引用变量、fact 绑定、payloads、vars。
 
 ```text
 user
@@ -102,7 +101,7 @@ Fact envelope 访问规则：
 - `order.amount` 优先访问 `fact.data.amount`。
 - `order.data.amount` 显式访问 data 字段。
 
-### 3.4 空值安全访问（后续）
+### 3.4 空值安全访问
 
 ```text
 user.address?.city == 'Shanghai'
@@ -110,10 +109,12 @@ user.address?.city == 'Shanghai'
 
 语义：
 
-- 如果 `user.address` 为 `null` 或不存在，则 `user.address?.city` 返回 `null`。
-- 当前普通字段访问遇到 `null` 会继续返回 `null`；后续加入 `?.` 后再区分显式安全访问。
+- 如果 `user.address` 为 `null`、不存在或是无法访问目标字段的标量，则
+  `user.address?.city` 返回 `null`。
+- 普通 `.` 访问遇到标量仍返回表达式错误；安全访问需要显式写 `?.`。
+- `?.[0]` 和 `?[0]` 都支持安全数组访问，`?["key"]` 支持安全对象 key 访问。
 
-### 3.5 下标访问（后续）
+### 3.5 下标访问
 
 ```text
 user.tags[0]
@@ -123,9 +124,10 @@ payload['risk-level']
 
 约束：
 
-- 数组下标越界返回 `null`。
-- map/object key 不存在返回 `null`。
-- 对非数组或非对象使用下标访问返回表达式错误。
+- 数组下标必须是非负整数，下标越界返回 `null`。
+- map/object key 使用字符串下标，key 不存在返回 `null`。
+- 对数组使用字符串 key，或对对象使用数字下标，返回表达式错误。
+- `exists`、`is_missing` 和 `is_null` 会区分越界/缺失和显式 `null`。
 
 ## 4. 运算符
 
@@ -273,15 +275,15 @@ date.after(order.createdAt, '2026-01-01T00:00:00Z')
 表达式可访问以下变量，优先级从高到低：
 
 ```text
-1. Pattern bindings。
-2. 后续 Rule localParams。
-3. 后续 RuleSet globals。
+1. payloads。
+2. Pattern bindings。
+3. 当前 Rule vars。
 ```
 
 冲突规则：
 
 - 同作用域变量不允许重名。
-- Pattern binding 名称不允许和 globals 重名，避免阅读歧义。
+- Pattern binding 名称不允许和 payloads 重名，避免阅读歧义。
 
 ## 9. 类型系统
 
@@ -308,19 +310,31 @@ fact
 
 ## 10. 空值和缺失字段
 
-建议明确区分：
+运行时区分：
 
 ```text
 null：字段存在，但值为 null。
 missing：字段不存在。
 ```
 
-第一阶段执行规则：
+普通路径访问规则：
 
-- 字段不存在时，普通访问返回 `null`；observer 接入后通过 fastrace 或表达式诊断信息标记 `missing`。
-- 后续若增加 `exists(field)`，对 missing 和 null 都返回 false。
-- `field == null` 对 missing 和 null 都返回 true。
-- 如果需要区分，可后续增加 `isMissing(field)`。
+- 字段不存在时，普通访问仍返回 `null`，所以 `field == null` 对 missing 和 null 都返回 true。
+
+需要区分时使用存在性函数：
+
+```text
+exists(order.status)
+is_missing(order.status)
+is_null(order.status)
+```
+
+- `exists(path)`：字段存在时返回 true，即使值是 `null`。
+- `is_missing(path)`：字段或父路径不存在时返回 true。
+- `is_null(path)`：字段存在且值为 JSON `null` 时返回 true。
+
+这三个函数只接受路径参数；嵌套父路径缺失会继续判定为 missing。`id`、`type` 和 `data`
+等 Fact envelope 路径也遵循相同规则。
 
 ## 11. 模板求值
 
@@ -385,8 +399,8 @@ Decision Table 的单元格需要编译为表达式。
 | Pattern.where | boolean |
 | Flow edge condition | boolean |
 | Action.assign.value | any |
-| LocalParam.expression（后续） | any |
-| GlobalParam.expression（后续） | any |
+| Var.expression | any |
+| Payload.expression | any |
 | Template `{{...}}` | any |
 
 如果 `Pattern.where` 返回非 boolean，视为表达式错误。
@@ -423,7 +437,7 @@ node 和 bindings 摘要后续通过结构化诊断或 fastrace 采集，不放�
 
 ### 14.3 缺失字段
 
-缺失字段默认不是错误，返回 null；observer 接入后通过 fastrace 或表达式诊断信息记录。
+缺失字段默认不是错误，返回 null；执行方可以通过 observer 记录表达式阶段和结果。
 
 ## 15. 安全模型
 

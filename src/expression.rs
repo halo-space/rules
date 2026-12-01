@@ -16,7 +16,7 @@ mod number_tests;
 mod tests;
 
 pub(crate) use analysis::{equality_paths, references, split_conjunction};
-pub(crate) use ast::Expr;
+pub(crate) use ast::{Expr, Segment};
 pub(crate) use eval::{Scope, evaluate};
 pub(crate) use number::{NumberKey, number_key};
 

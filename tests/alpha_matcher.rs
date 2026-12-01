@@ -200,5 +200,5 @@ fn alpha_not_preserves_each_incoming_binding_when_no_candidate_matches() {
         ])
         .expect("not should execute");
 
-    assert!(blocked.matched.is_empty());
+    assert_eq!(blocked.matched.len(), 0);
 }

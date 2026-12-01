@@ -16,8 +16,17 @@ fn rejects_unknown_rule_index_before_recording_a_match() {
         bindings: HashMap::new(),
     };
 
-    let error = execute_hits(&[], &[hit], Context::new(Vec::new()))
-        .expect_err("invalid rule index must fail");
+    let error = execute_hits(
+        &[],
+        &[hit],
+        Context::new(
+            Vec::new(),
+            crate::Limits::default(),
+            std::collections::HashMap::new(),
+        ),
+        None,
+    )
+    .expect_err("invalid rule index must fail");
 
     assert_eq!(error.code(), &ErrorCode::InvalidFact);
     assert_eq!(error.rule_id(), Some("missing"));

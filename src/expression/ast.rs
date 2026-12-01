@@ -34,6 +34,9 @@ pub(crate) enum Builtin {
     DateBefore,
     DateAfter,
     DateBetween,
+    Exists,
+    IsMissing,
+    IsNull,
 }
 
 impl Builtin {
@@ -51,6 +54,9 @@ impl Builtin {
             "date.before" => Some(Self::DateBefore),
             "date.after" => Some(Self::DateAfter),
             "date.between" => Some(Self::DateBetween),
+            "exists" => Some(Self::Exists),
+            "is_missing" => Some(Self::IsMissing),
+            "is_null" => Some(Self::IsNull),
             _ => None,
         }
     }
@@ -69,6 +75,9 @@ impl Builtin {
             Self::DateBefore => "date.before",
             Self::DateAfter => "date.after",
             Self::DateBetween => "date.between",
+            Self::Exists => "exists",
+            Self::IsMissing => "is_missing",
+            Self::IsNull => "is_null",
         }
     }
 
@@ -84,7 +93,10 @@ impl Builtin {
             | Self::StringLower
             | Self::StringUpper
             | Self::StringTrim
-            | Self::ListLength => 1,
+            | Self::ListLength
+            | Self::Exists
+            | Self::IsMissing
+            | Self::IsNull => 1,
             Self::DateBetween => 3,
         }
     }
@@ -93,7 +105,15 @@ impl Builtin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Path {
     pub root: String,
-    pub fields: Vec<String>,
+    pub fields: Vec<Segment>,
+    pub optional: Vec<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Segment {
+    Field(String),
+    Index(usize),
+    Key(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

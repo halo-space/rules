@@ -66,5 +66,5 @@ fn memory_is_rebuilt_for_each_execution() {
         .expect("rule should execute");
 
     assert_eq!(with_order.matched.len(), 1);
-    assert!(without_order.matched.is_empty());
+    assert_eq!(without_order.matched.len(), 0);
 }

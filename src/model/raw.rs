@@ -27,10 +27,23 @@ pub(crate) struct Raw {
     #[serde(default)]
     pub imports: Vec<Value>,
     #[serde(default)]
-    pub globals: Vec<Value>,
+    pub payloads: Vec<Payload>,
     pub rules: Vec<Rule>,
     #[serde(default)]
     pub metadata: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Payload {
+    pub name: String,
+    #[serde(rename = "type")]
+    #[serde(default)]
+    pub type_name: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub value: Option<Value>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub expression: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,9 +63,16 @@ pub(crate) struct Rule {
     #[serde(default, deserialize_with = "non_null")]
     pub no_loop: Option<bool>,
     #[serde(default)]
-    pub local_params: Vec<Value>,
+    pub vars: Vec<Var>,
     pub when: Vec<Value>,
     pub then: Vec<Value>,
     #[serde(default)]
     pub metadata: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Var {
+    pub name: String,
+    pub expression: String,
 }

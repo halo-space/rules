@@ -1,0 +1,3 @@
+- [x] Make same-node context enrichment idempotent.
+- [x] Add a regression assertion for the rendered error message.
+- [x] Run workspace tests, clippy, and strict OpenSpec validation.

@@ -85,5 +85,5 @@ fn not_matches_only_when_no_candidate_satisfies_condition() {
         .expect("not rule should execute");
 
     assert_eq!(without_order.matched.len(), 1);
-    assert!(with_blocked_order.matched.is_empty());
+    assert_eq!(with_blocked_order.matched.len(), 0);
 }

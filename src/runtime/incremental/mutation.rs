@@ -4,7 +4,7 @@ use crate::error::{Error, ErrorCode};
 use crate::limits::resource_limit_error;
 use crate::model::Fact;
 
-use super::super::input::validate_fact;
+use super::super::input::{validate_fact, validate_fact_bytes};
 use super::super::memory::{FactHandle, ReplaceError, Stored};
 use super::derived::Checkpoint;
 use super::layout::PathId;
@@ -46,8 +46,10 @@ impl<'a> State<'a> {
         }
 
         let mut state = Self::empty(index, limits);
+        state.payloads = super::super::evaluate_payloads(&index.payloads)?;
         for fact in facts {
             validate_fact(&fact)?;
+            validate_fact_bytes(&fact, limits.max_fact_bytes)?;
             let identity = (fact.fact_type.clone(), fact.id.clone());
             if state.identities.contains_key(&identity) {
                 return Err(Error::new(
@@ -77,6 +79,7 @@ impl<'a> State<'a> {
             ));
         }
         validate_fact(&fact)?;
+        validate_fact_bytes(&fact, self.limits.max_fact_bytes)?;
         let identity = (fact.fact_type.clone(), fact.id.clone());
         if self.identities.contains_key(&identity) {
             return Err(Error::new(
@@ -94,6 +97,7 @@ impl<'a> State<'a> {
 
     pub(crate) fn update(&mut self, fact: Fact) -> Result<(), Error> {
         validate_fact(&fact)?;
+        validate_fact_bytes(&fact, self.limits.max_fact_bytes)?;
         let identity = (fact.fact_type.clone(), fact.id.clone());
         let handle = *self.identities.get(&identity).ok_or_else(|| {
             Error::new(
@@ -149,9 +153,11 @@ impl<'a> State<'a> {
         previous: Checkpoint,
         undo: Undo,
     ) -> Result<(), Error> {
+        self.invalidate_lookups(paths);
         if let Err(error) = self.rebuild_paths(paths) {
             let _discarded = self.swap_records(previous)?;
             self.rollback(undo)?;
+            self.invalidate_lookups(paths);
             return Err(error);
         }
         Ok(())

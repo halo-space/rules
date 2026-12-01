@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
+use crate::limits::resource_limit_error;
 use crate::model::Fact;
 
 pub(crate) fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
@@ -35,6 +36,21 @@ pub(crate) fn validate_fact(fact: &Fact) -> Result<(), Error> {
                 json_type_name(&fact.data)
             ),
         ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_fact_bytes(fact: &Fact, maximum: usize) -> Result<(), Error> {
+    let bytes = serde_json::to_vec(&fact.data)
+        .map_err(|error| {
+            Error::new(
+                ErrorCode::InvalidFact,
+                format!("failed to encode fact data: {error}"),
+            )
+        })?
+        .len();
+    if bytes > maximum {
+        return Err(resource_limit_error("fact bytes", maximum, bytes));
     }
     Ok(())
 }
