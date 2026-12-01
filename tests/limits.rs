@@ -237,7 +237,7 @@ fn matcher_candidate_visits_are_bounded_across_patterns() {
     })
     .to_string();
     let limits = Limits {
-        max_candidate_visits: 4,
+        max_visits: 4,
         ..Limits::default()
     };
     let engine = Engine::from_json_with_limits(input, limits).expect("rule should compile");
@@ -328,7 +328,7 @@ fn aggregate_hits_are_bounded_before_first_policy() {
     let input = json!({
         "schemaVersion": "1.0",
         "id": "hit_rules",
-        "hitPolicy": "first",
+        "policy": "first",
         "rules": [
             {
                 "id": "first_rule",
@@ -417,12 +417,12 @@ fn candidate_visit_limits_do_not_split_cache_entries() {
     let cache = Cache::new(4).expect("cache should be valid");
     let input = pattern_rules(None);
     let strict = Limits {
-        max_candidate_visits: 1,
+        max_visits: 1,
         max_bindings: 2,
         ..Limits::default()
     };
     let permissive = Limits {
-        max_candidate_visits: 2,
+        max_visits: 2,
         max_bindings: 2,
         ..Limits::default()
     };

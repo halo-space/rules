@@ -96,7 +96,7 @@ fn numeric_join_uses_lookup_and_preserves_representation_and_order() {
     }
     "#;
     let limits = Limits {
-        max_candidate_visits: 14,
+        max_visits: 14,
         ..Limits::default()
     };
 

@@ -8,7 +8,7 @@ pub(crate) type Bindings = HashMap<String, FactHandle>;
 pub(crate) struct Hit {
     pub rule_index: usize,
     pub rule_id: String,
-    pub salience: i32,
+    pub rank: i32,
     pub sequence: usize,
     pub binding_sequence: usize,
     pub bindings: Bindings,

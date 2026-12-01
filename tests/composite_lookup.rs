@@ -25,7 +25,7 @@ const COMPOSITE_RULE: &str = r#"
 #[test]
 fn composite_join_uses_all_components_and_preserves_order_under_budget() {
     let limits = Limits {
-        max_candidate_visits: 15,
+        max_visits: 15,
         ..Limits::default()
     };
     let decision = Engine::from_json_with_limits(COMPOSITE_RULE, limits)

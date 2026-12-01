@@ -142,7 +142,7 @@ pub enum ErrorCode {
     ActionTargetNotFound,
     InvalidFact,
     DuplicateFactId,
-    HitPolicyConflict,
+    PolicyConflict,
     InvalidCacheCapacity,
     ResourceLimitExceeded,
 }

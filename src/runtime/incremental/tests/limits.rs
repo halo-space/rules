@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn path_local_join_lookup_avoids_unrelated_candidate_visits() {
     let limits = Limits {
-        max_candidate_visits: 4,
+        max_visits: 4,
         ..Limits::default()
     };
     let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
@@ -87,7 +87,7 @@ fn alpha_quantified_candidates_are_accounted_once_across_prefixes() {
               {
                 "type": "order",
                 "as": "order",
-                "cardinality": "exists",
+                "mode": "exists",
                 "where": "order.active == true"
               }
             ],
@@ -96,7 +96,7 @@ fn alpha_quantified_candidates_are_accounted_once_across_prefixes() {
         }
         "#;
     let limits = Limits {
-        max_candidate_visits: 3,
+        max_visits: 3,
         max_bindings: 2,
         ..Limits::default()
     };
@@ -117,7 +117,7 @@ fn alpha_quantified_candidates_are_accounted_once_across_prefixes() {
 #[test]
 fn quantified_witness_short_circuits_candidate_visit_budget() {
     let limits = Limits {
-        max_candidate_visits: 1,
+        max_visits: 1,
         ..Limits::default()
     };
     assert_differential_with_limits(

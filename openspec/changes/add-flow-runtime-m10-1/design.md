@@ -81,7 +81,7 @@ depend on Tokio or another executor. The future resolves to an explicit
 `Outcome`:
 
 ```text
-Outcome::Emit(Vec<Emission>)
+Outcome::Emit(Vec<Emit>)
 Outcome::Complete(Message)
 ```
 
@@ -91,7 +91,7 @@ look up downstream nodes, or silently retain completion responsibility.
 
 ### 5. Make M10.1 routing deterministic
 
-`Runner` owns a FIFO queue. It awaits one component at a time. Emissions retain
+`Runner` owns a FIFO queue. It awaits one component at a time. Emits retain
 component order; matching outgoing edges retain definition order. Fan-out
 clones the owned message for all but one destination. An emission without a
 matching outgoing edge becomes a terminal result carrying its route and source

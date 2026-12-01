@@ -1,37 +1,15 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// Cooperative cancellation shared by one or more Flow executions.
+use super::cancellation::Cancellation;
+
+/// Optional execution controls for one Flow run.
 #[derive(Debug, Clone, Default)]
-pub struct CancellationToken {
-    cancelled: Arc<AtomicBool>,
-}
-
-impl CancellationToken {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
-    }
-
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-    }
-}
-
-/// Optional execution controls for a Flow run.
-#[derive(Debug, Clone, Default)]
-pub struct RunOptions {
+pub struct Options {
     deadline: Option<Instant>,
-    cancellation: Option<CancellationToken>,
+    cancellation: Option<Cancellation>,
 }
 
-impl RunOptions {
+impl Options {
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -47,7 +25,7 @@ impl RunOptions {
     }
 
     #[must_use]
-    pub fn with_cancellation(mut self, cancellation: CancellationToken) -> Self {
+    pub fn with_cancellation(mut self, cancellation: Cancellation) -> Self {
         self.cancellation = Some(cancellation);
         self
     }
@@ -56,7 +34,7 @@ impl RunOptions {
         if self
             .cancellation
             .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
+            .is_some_and(Cancellation::is_cancelled)
         {
             return Err(crate::Error::new(
                 crate::ErrorCode::Cancelled,

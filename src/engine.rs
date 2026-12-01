@@ -126,10 +126,10 @@ impl Engine {
         if let Some(observer) = observer.as_deref_mut() {
             observer.on_start(self.plan.id(), facts.len());
         }
-        let payloads = runtime::evaluate_payloads(self.plan.payloads())
+        let payloads = runtime::eval_payloads(self.plan.payloads())
             .inspect_err(|error| notify_error(&mut observer, error))?;
         let mut ctx = runtime::Context::new(facts, self.limits, payloads);
-        let (hits, matcher_stats) = runtime::match_rules_with_payloads(
+        let (hits, matcher_stats) = runtime::r#match(
             self.plan.rules(),
             ctx.memory(),
             &self.limits,
@@ -140,10 +140,10 @@ impl Engine {
             self.plan.rules().len(),
             self.plan.rules().iter().map(|rule| rule.when.len()).sum(),
             hits.len(),
-            matcher_stats.candidate_visits,
-            matcher_stats.bindings_produced,
+            matcher_stats.visits,
+            matcher_stats.bindings,
         );
-        let hits = runtime::apply_policy(hits, self.plan.hit_policy())
+        let hits = runtime::apply_policy(hits, self.plan.policy())
             .inspect_err(|error| notify_error(&mut observer, error))?;
         if let Some(observer) = observer.as_deref_mut() {
             for hit in &hits {

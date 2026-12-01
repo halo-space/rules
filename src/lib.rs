@@ -9,6 +9,7 @@ mod limits;
 mod model;
 mod observer;
 mod runtime;
+pub mod schema;
 #[cfg(feature = "tracing")]
 mod tracing_observer;
 

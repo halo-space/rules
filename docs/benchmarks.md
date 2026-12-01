@@ -225,5 +225,5 @@ update/retract 都未随无关 path 数量单调增长。剩余约 5 毫秒来�
 | Fallback numeric Join | 785 us | 7.88 ms | 82.69 ms |
 
 相对优化前的本地基线，100 和 1,000 candidate 分别改善约 4.4% 和 5.9%；10,000 candidate
-的差异落在 Criterion 的无显著变化区间。scan oracle、候选顺序、strict error 和 cardinality
+的差异落在 Criterion 的无显著变化区间。scan oracle、候选顺序、strict error 和 mode
 测试全部保持通过，因此该优化可以进入生产 scan matcher；增量 matcher 仍不切换为生产后端。

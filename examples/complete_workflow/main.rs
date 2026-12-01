@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let facts: Vec<Fact> = serde_json::from_str(FACTS)?;
     let limits = Limits {
         max_facts: 1_000,
-        max_candidate_visits: 100_000,
+        max_visits: 100_000,
         max_bindings: 10_000,
         max_hits: 10_000,
         ..Limits::default()
@@ -44,7 +44,7 @@ fn verify_decision(decision: &Decision) {
         .map(|matched| matched.rule_id.as_str())
         .collect::<Vec<_>>();
     assert_eq!(matched, vec!["evaluate_order_risk", "record_user_signal"]);
-    assert_eq!(decision.updated_facts.len(), 1);
+    assert_eq!(decision.updates.len(), 1);
     assert_eq!(decision.events.len(), 2);
     assert_eq!(decision.invocations.len(), 1);
 

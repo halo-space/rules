@@ -1,4 +1,4 @@
-use crate::model::{Cardinality, compiled};
+use crate::model::{Mode, compiled};
 
 use super::super::memory::FactHandle;
 
@@ -69,11 +69,11 @@ pub(super) fn is_alpha_only(condition: Option<&compiled::Condition>) -> bool {
     })
 }
 
-pub(super) const fn quantifier(cardinality: Cardinality) -> Option<Quantifier> {
-    match cardinality {
-        Cardinality::One => None,
-        Cardinality::Exists => Some(Quantifier::Exists),
-        Cardinality::Not => Some(Quantifier::Not),
+pub(super) const fn quantifier(mode: Mode) -> Option<Quantifier> {
+    match mode {
+        Mode::One => None,
+        Mode::Exists => Some(Quantifier::Exists),
+        Mode::Not => Some(Quantifier::Not),
     }
 }
 

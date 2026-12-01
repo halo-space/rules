@@ -1,10 +1,16 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::control::RunOptions;
 use crate::error::{Error, ErrorCode};
+use crate::flow::Context as FlowContext;
 use crate::limits::checked_add;
-use crate::{Completion, Context, ExecutionContext, Message, Outcome, Output, Plan, Route};
+use crate::{Completion, Context, Message, Outcome, Output, Plan, Route};
+
+mod cancellation;
+mod options;
+
+pub use cancellation::Cancellation;
+pub use options::Options;
 
 #[derive(Debug, Clone)]
 pub struct Runner {
@@ -31,7 +37,7 @@ impl Runner {
     /// Returns an error when a component fails, violates its route contract, or
     /// execution exceeds configured limits.
     pub async fn run(&self, message: Message) -> Result<Output, Error> {
-        self.run_with_options(Context::new(), message, RunOptions::new())
+        self.run_with_options(Context::new(), message, Options::new())
             .await
     }
 
@@ -42,7 +48,7 @@ impl Runner {
     /// Returns an error when a component fails, violates its route contract, or
     /// execution exceeds configured limits.
     pub async fn run_with(&self, context: Context, message: Message) -> Result<Output, Error> {
-        self.run_with_options(context, message, RunOptions::new())
+        self.run_with_options(context, message, Options::new())
             .await
     }
 
@@ -56,7 +62,7 @@ impl Runner {
         &self,
         context: Context,
         message: Message,
-        options: RunOptions,
+        options: Options,
     ) -> Result<Output, Error> {
         checked_add("pending branches", 0, 1, self.plan.limits.max_pending)?;
         let mut pending = VecDeque::from([Work {
@@ -71,7 +77,7 @@ impl Runner {
             let node = &self.plan.nodes[work.node];
             options.check(&node.id, next_step)?;
             steps = checked_add("executed steps", steps, 1, self.plan.limits.max_steps)?;
-            let execution_context = ExecutionContext::new(&context, &options, &node.id, steps);
+            let execution_context = FlowContext::new(&context, &options, &node.id, steps);
             let outcome = node
                 .component
                 .execute(&execution_context, work.message)

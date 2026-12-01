@@ -191,7 +191,7 @@ fn multi_pattern_and_quantified_paths_are_supported() {
     let limits = Limits::default();
     let multi =
         compiler::from_json(MULTI_PATTERN, &limits).expect("multi-pattern rules should compile");
-    let index = Index::compile(&multi).expect("cardinality-one path should compile");
+    let index = Index::compile(&multi).expect("mode-one path should compile");
     let facts = vec![
         Fact::new("order", "order-1", json!({ "userId": "user-1" })),
         Fact::new("user", "user-1", json!({})),

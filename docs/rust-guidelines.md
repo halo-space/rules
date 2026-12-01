@@ -9,7 +9,7 @@ override broader workspace defaults when the requirements differ.
 - Keep the crate library-first and preserve the public API shape
   `Engine::from_json(rule_json)?.execute(facts)?` unless an accepted OpenSpec
   change explicitly revises it.
-- Use Edition 2024 module files such as `runtime.rs` and `runtime/matcher.rs`.
+- Use Edition 2024 module files such as `runtime.rs` and `runtime/match.rs`.
   Do not create `mod.rs` files.
 - Start architecture and behavior changes with OpenSpec and run strict
   validation before implementation.

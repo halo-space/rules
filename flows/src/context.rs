@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+/// Immutable business variables supplied to a Flow run.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Context {
     variables: BTreeMap<String, Value>,

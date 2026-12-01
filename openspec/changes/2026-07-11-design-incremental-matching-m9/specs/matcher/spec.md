@@ -62,7 +62,7 @@ preserving unrelated state.
 
 ### Requirement: exists uses an ordered witness
 
-Cardinality `exists` SHALL evaluate candidates in insertion order until the
+Mode `exists` SHALL evaluate candidates in insertion order until the
 first matching witness and SHALL produce exactly one outgoing binding while
 that witness remains valid.
 
@@ -84,7 +84,7 @@ that witness remains valid.
 
 ### Requirement: not uses an inverse ordered witness
 
-Cardinality `not` SHALL evaluate candidates in insertion order and SHALL produce
+Mode `not` SHALL evaluate candidates in insertion order and SHALL produce
 exactly one outgoing binding only when the ordered frontier reaches the end
 without a matching witness.
 

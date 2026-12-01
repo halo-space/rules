@@ -1,10 +1,10 @@
-use super::{Compiled, HitPolicy, compiled};
+use super::{Compiled, Policy, compiled};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
     id: String,
     version: Option<String>,
-    hit_policy: HitPolicy,
+    policy: Policy,
     payloads: Vec<compiled::Payload>,
     rules: Vec<compiled::Rule>,
 }
@@ -14,7 +14,7 @@ impl Plan {
         Self {
             id: compiled.id,
             version: compiled.version,
-            hit_policy: compiled.hit_policy,
+            policy: compiled.policy,
             payloads: compiled.payloads,
             rules: compiled.rules,
         }
@@ -28,8 +28,8 @@ impl Plan {
         self.version.as_deref()
     }
 
-    pub(crate) const fn hit_policy(&self) -> HitPolicy {
-        self.hit_policy
+    pub(crate) const fn policy(&self) -> Policy {
+        self.policy
     }
 
     pub(crate) fn rules(&self) -> &[compiled::Rule] {

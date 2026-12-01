@@ -4,7 +4,7 @@
 
 The matcher SHALL reuse the previous binding scope while scanning candidate
 Facts, while preserving candidate order, predicate order, short-circuiting,
-strict expression errors, cardinality, and candidate-visit accounting.
+strict expression errors, mode, and candidate-visit accounting.
 
 #### Scenario: fallback Join keeps strict error precedence
 

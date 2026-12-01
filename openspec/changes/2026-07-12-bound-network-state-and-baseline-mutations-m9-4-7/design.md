@@ -10,7 +10,7 @@
   evaluations or frontiers.
 
 The counters describe current live state, not cumulative work. Existing
-`max_candidate_visits`, `max_bindings`, and `max_hits` continue to bound one
+`max_visits`, `max_bindings`, and `max_hits` continue to bound one
 settling operation.
 
 ## 2. Transactional Mutation

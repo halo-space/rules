@@ -17,7 +17,7 @@ const TWO_PATHS: &str = r#"
       "when":[{
         "type":"device",
         "as":"device",
-        "cardinality":"exists",
+        "mode":"exists",
         "where":"device.online == true"
       }],
       "then":[]
@@ -282,7 +282,7 @@ fn propagation_limit_failure_restores_update_exactly() {
     .expect("state should load");
     let before = state.snapshot().expect("snapshot should settle");
     let revision = state.revision("order", "order-1");
-    state.limits.max_candidate_visits = 0;
+    state.limits.max_visits = 0;
 
     let error = state
         .update(Fact::new("order", "order-1", json!({ "active":false })))

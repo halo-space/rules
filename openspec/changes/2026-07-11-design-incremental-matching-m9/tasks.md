@@ -10,7 +10,7 @@
   propagation.
 - [x] Complete M9.4.2 test-only insert Alpha network and scan differential.
 - [x] Create and strictly validate an implementation OpenSpec for multi-Pattern
-  cardinality `one`
+  mode `one`
   and ordered Join propagation.
 - [x] Complete M9.4.3 test-only ordered multi-Pattern and Join propagation.
 - [x] Create and strictly validate an implementation OpenSpec for ordered

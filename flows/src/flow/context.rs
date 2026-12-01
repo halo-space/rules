@@ -1,20 +1,21 @@
 use serde_json::Value;
 
-use crate::{Context, Error, RunOptions};
+use crate::run::Options;
+use crate::{Context as BusinessContext, Error};
 
 /// Generic metadata and cooperative controls for one component invocation.
 #[derive(Debug)]
-pub struct ExecutionContext<'a> {
-    business: &'a Context,
-    options: &'a RunOptions,
+pub struct Context<'a> {
+    business: &'a BusinessContext,
+    options: &'a Options,
     node_id: &'a str,
     step: usize,
 }
 
-impl<'a> ExecutionContext<'a> {
+impl<'a> Context<'a> {
     pub(crate) fn new(
-        business: &'a Context,
-        options: &'a RunOptions,
+        business: &'a BusinessContext,
+        options: &'a Options,
         node_id: &'a str,
         step: usize,
     ) -> Self {
@@ -28,7 +29,7 @@ impl<'a> ExecutionContext<'a> {
 
     /// Returns the immutable business context supplied for the run.
     #[must_use]
-    pub const fn context(&self) -> &Context {
+    pub const fn context(&self) -> &BusinessContext {
         self.business
     }
 
@@ -73,22 +74,23 @@ mod tests {
 
     use serde_json::json;
 
-    use super::ExecutionContext;
-    use crate::{CancellationToken, Context, ErrorCode, RunOptions};
+    use super::Context;
+    use crate::run::{Cancellation, Options};
+    use crate::{Context as BusinessContext, ErrorCode};
 
     #[test]
     fn exposes_business_values_and_control_metadata() {
         let business =
-            Context::from_variables(BTreeMap::from([("tenant".to_owned(), json!("one"))]));
-        let token = CancellationToken::new();
-        let options = RunOptions::new().with_cancellation(token.clone());
-        let execution = ExecutionContext::new(&business, &options, "parse", 3);
+            BusinessContext::from_variables(BTreeMap::from([("tenant".to_owned(), json!("one"))]));
+        let cancellation = Cancellation::new();
+        let options = Options::new().with_cancellation(cancellation.clone());
+        let execution = Context::new(&business, &options, "parse", 3);
 
         assert_eq!(execution.get("tenant"), Some(&json!("one")));
         assert_eq!(execution.node_id(), "parse");
         assert_eq!(execution.step(), 3);
 
-        token.cancel();
+        cancellation.cancel();
         let error = execution
             .check()
             .expect_err("cancellation should be observable");

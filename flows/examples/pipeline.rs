@@ -2,8 +2,8 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use flows::{
-    BoxFuture, Component, Error, ErrorCode, ExecutionContext, Factory, Message, Outcome, Plan,
-    Registry, Route, Runner,
+    BoxFuture, Component, Emit, Error, ErrorCode, Factory, Message, Outcome, Plan, Registry, Route,
+    Runner, flow::Context,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -45,7 +45,7 @@ impl Component for Stage {
         std::slice::from_ref(&self.next)
     }
 
-    fn execute<'a>(&'a self, context: &'a ExecutionContext<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             context.check()?;
             let (payload, mut metadata) = message.into_parts();
@@ -60,10 +60,7 @@ impl Component for Stage {
             if self.complete {
                 Ok(Outcome::Complete(message))
             } else {
-                Ok(Outcome::Emit(vec![flows::Emission::new(
-                    self.next.clone(),
-                    message,
-                )]))
+                Ok(Outcome::Emit(vec![Emit::new(self.next.clone(), message)]))
             }
         })
     }

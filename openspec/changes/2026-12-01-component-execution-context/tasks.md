@@ -1,4 +1,4 @@
-- [x] Add the generic ExecutionContext type.
+- [x] Add the generic flow::Context type.
 - [x] Pass it through the Component trait and Runner.
 - [x] Update built-in and test components.
 - [x] Add cancellation and variable access coverage.

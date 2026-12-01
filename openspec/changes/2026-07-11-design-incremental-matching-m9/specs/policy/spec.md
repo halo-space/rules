@@ -8,10 +8,10 @@ Hit policy SHALL select from the current settled set after insert, update, and
 retract invalidation is complete, and SHALL NOT select a stale Hit from an old
 Fact revision.
 
-#### Scenario: highest-salience Hit is invalidated
+#### Scenario: highest-rank Hit is invalidated
 
-- GIVEN a high-salience Hit and a lower-salience Hit are currently valid
-- WHEN a Fact update invalidates the high-salience Hit
+- GIVEN a high-rank Hit and a lower-rank Hit are currently valid
+- WHEN a Fact update invalidates the high-rank Hit
 - THEN priority selection considers only the remaining valid Hit
 
 ### Requirement: existing hit policies retain batch behavior
@@ -23,11 +23,11 @@ existing `all`, `first`, `priority`, and `unique` policy results and ordering.
 
 - GIVEN fresh propagation creates two valid Hits
 - WHEN hit policy is `unique`
-- THEN execution fails with `HitPolicyConflict`
+- THEN execution fails with `PolicyConflict`
 
 #### Scenario: first policy sees ordered incremental Hits
 
-- GIVEN multiple valid Hits with different salience and rule sequence
+- GIVEN multiple valid Hits with different rank and rule sequence
 - WHEN hit policy is `first`
 - THEN the same Hit is selected as by the current stateless matcher
 

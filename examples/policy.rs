@@ -7,17 +7,17 @@ fn rules(policy: &str) -> String {
     json!({
         "schemaVersion": "1.0",
         "id": "policy_rules",
-        "hitPolicy": policy,
+        "policy": policy,
         "rules": [
             {
                 "id": "low",
-                "salience": 1,
+                "rank": 1,
                 "when": [{ "type": "order", "as": "order" }],
                 "then": []
             },
             {
                 "id": "high",
-                "salience": 10,
+                "rank": 10,
                 "when": [{ "type": "order", "as": "order" }],
                 "then": []
             }
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(rule_ids(&all), vec!["high", "low"]);
     assert_eq!(rule_ids(&first), vec!["high"]);
     assert_eq!(rule_ids(&priority), vec!["high"]);
-    assert_eq!(unique.code(), &ErrorCode::HitPolicyConflict);
+    assert_eq!(unique.code(), &ErrorCode::PolicyConflict);
 
     println!("all: {:?}", rule_ids(&all));
     println!("first: {:?}", rule_ids(&first));

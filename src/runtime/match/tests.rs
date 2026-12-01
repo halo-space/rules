@@ -7,7 +7,7 @@ use super::{
 use crate::{
     ErrorCode,
     model::{
-        Cardinality, Fact,
+        Fact, Mode,
         compiled::{self, Lookup},
     },
     runtime::memory::{FactHandle, Memory},
@@ -28,7 +28,7 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
         let pattern = compiled::Pattern {
             fact_type: "order".to_owned(),
             binding: "order".to_owned(),
-            cardinality: Cardinality::Exists,
+            mode: Mode::Exists,
             condition: None,
         };
         let bindings = [Bindings::new()];
@@ -80,7 +80,7 @@ fn empty_join_lookup_does_not_probe_bindings() {
         .expect("valid descriptors should build an empty lookup");
 
     assert_eq!(lookup.candidates(&Bindings::new(), &memory), Some(&[][..]));
-    assert_eq!(budget.candidate_visits, 0);
+    assert_eq!(budget.visits, 0);
 }
 
 #[test]

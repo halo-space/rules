@@ -6,7 +6,7 @@ fn exists_produces_one_hit_even_when_multiple_facts_match() {
     let input = r#"
     {
       "schemaVersion": "1.0",
-      "id": "cardinality_rules",
+      "id": "mode_rules",
       "rules": [
         {
           "id": "user_has_large_order",
@@ -15,7 +15,7 @@ fn exists_produces_one_hit_even_when_multiple_facts_match() {
             {
               "type": "order",
               "as": "candidate",
-              "cardinality": "exists",
+              "mode": "exists",
               "where": "candidate.userId == user.id && candidate.amount >= 5000"
             }
           ],
@@ -50,7 +50,7 @@ fn not_matches_only_when_no_candidate_satisfies_condition() {
     let input = r#"
     {
       "schemaVersion": "1.0",
-      "id": "cardinality_rules",
+      "id": "mode_rules",
       "rules": [
         {
           "id": "user_without_blocked_order",
@@ -59,7 +59,7 @@ fn not_matches_only_when_no_candidate_satisfies_condition() {
             {
               "type": "order",
               "as": "candidate",
-              "cardinality": "not",
+              "mode": "not",
               "where": "candidate.userId == user.id && candidate.status == 'blocked'"
             }
           ],

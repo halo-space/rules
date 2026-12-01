@@ -12,7 +12,7 @@ candidate Fact.
   candidate Facts.
 - Replace only the current pattern binding between candidates.
 - Preserve candidate order, predicate short-circuiting, strict expression
-  errors, cardinality behavior, and resource accounting.
+  errors, mode behavior, and resource accounting.
 
 ## Scope
 

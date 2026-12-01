@@ -153,13 +153,13 @@ quantified frontiers, and Hits.
 
 Incremental Index compilation SHALL reject malformed empty paths without
 invoking the scan matcher as a fallback, while supporting one or more Patterns
-using cardinality one, exists, or not.
+using mode one, exists, or not.
 
 #### Scenario: quantified path is compiled
 
 - GIVEN a Rule contains one, exists, and not Patterns
 - WHEN incremental Index compilation is attempted
-- THEN it succeeds with cardinality retained in each ordered Pattern stage
+- THEN it succeeds with mode retained in each ordered Pattern stage
 - AND no scan fallback is invoked
 
 ### Requirement: incremental matcher remains non-production
@@ -181,7 +181,7 @@ rule-local paths.
 
 #### Scenario: three Patterns are compiled
 
-- GIVEN a Rule contains three cardinality-one Patterns
+- GIVEN a Rule contains three mode-one Patterns
 - WHEN its Index is compiled
 - THEN propagation stages are ordered Pattern zero, one, and two
 - AND terminal metadata remains associated with the source Rule

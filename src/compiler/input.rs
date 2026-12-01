@@ -10,10 +10,10 @@ use crate::model::Raw;
 use super::validation;
 
 pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
-    if raw.schema_version != "1.0" {
+    if !raw.schema.is_current() {
         return Err(Error::new(
             ErrorCode::InvalidSchema,
-            format!("unsupported schema version: {}", raw.schema_version),
+            format!("unsupported schema version: {}", raw.schema.as_str()),
         ));
     }
 
@@ -241,7 +241,7 @@ pub(super) struct Pattern {
     #[serde(default, deserialize_with = "crate::model::raw::non_null")]
     pub where_expr: Option<String>,
     #[serde(default, deserialize_with = "crate::model::raw::non_null")]
-    pub cardinality: Option<String>,
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

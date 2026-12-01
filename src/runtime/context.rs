@@ -14,7 +14,7 @@ pub(crate) struct Context {
     memory: Memory,
     matched: Vec<Matched>,
     events: Vec<Event>,
-    updated_facts: Vec<UpdatedFact>,
+    updates: Vec<UpdatedFact>,
     invocations: Vec<Invocation>,
     stats: ExecutionStats,
     limits: Limits,
@@ -27,7 +27,7 @@ impl Context {
             memory: Memory::new(facts),
             matched: Vec::new(),
             events: Vec::new(),
-            updated_facts: Vec::new(),
+            updates: Vec::new(),
             invocations: Vec::new(),
             stats: ExecutionStats::default(),
             limits,
@@ -57,17 +57,17 @@ impl Context {
 
     pub(crate) fn set_match_stats(
         &mut self,
-        rules_considered: usize,
-        patterns_considered: usize,
-        hits_produced: usize,
-        candidate_visits: usize,
-        bindings_produced: usize,
+        rules: usize,
+        patterns: usize,
+        hits: usize,
+        visits: usize,
+        bindings: usize,
     ) {
-        self.stats.rules_considered = rules_considered;
-        self.stats.patterns_considered = patterns_considered;
-        self.stats.hits_produced = hits_produced;
-        self.stats.candidate_visits = candidate_visits;
-        self.stats.bindings_produced = bindings_produced;
+        self.stats.rules = rules;
+        self.stats.patterns = patterns;
+        self.stats.hits = hits;
+        self.stats.visits = visits;
+        self.stats.bindings = bindings;
     }
 
     pub(crate) fn push_event(&mut self, event: Event) -> Result<(), crate::Error> {
@@ -79,36 +79,33 @@ impl Context {
             ));
         }
         self.events.push(event);
-        self.stats.events_produced += 1;
+        self.stats.events += 1;
         Ok(())
     }
 
-    pub(crate) fn push_updated_fact(
-        &mut self,
-        updated_fact: UpdatedFact,
-    ) -> Result<(), crate::Error> {
-        if self.updated_facts.len() >= self.limits.max_updated_facts {
+    pub(crate) fn push_update(&mut self, update: UpdatedFact) -> Result<(), crate::Error> {
+        if self.updates.len() >= self.limits.max_updates {
             return Err(resource_limit_error(
-                "updated facts",
-                self.limits.max_updated_facts,
-                self.updated_facts.len() + 1,
+                "updates",
+                self.limits.max_updates,
+                self.updates.len() + 1,
             ));
         }
-        self.updated_facts.push(updated_fact);
-        self.stats.updated_facts += 1;
+        self.updates.push(update);
+        self.stats.updates += 1;
         Ok(())
     }
 
     pub(crate) fn push_invocation(&mut self, invocation: Invocation) -> Result<(), crate::Error> {
-        if self.invocations.len() >= self.limits.max_invocations {
+        if self.invocations.len() >= self.limits.max_commands {
             return Err(resource_limit_error(
-                "invocations",
-                self.limits.max_invocations,
+                "commands",
+                self.limits.max_commands,
                 self.invocations.len() + 1,
             ));
         }
         self.invocations.push(invocation);
-        self.stats.invocations_produced += 1;
+        self.stats.commands += 1;
         Ok(())
     }
 
@@ -118,7 +115,7 @@ impl Context {
             version,
             self.matched,
             self.events,
-            self.updated_facts,
+            self.updates,
             self.invocations,
             self.memory.into_facts(),
             self.stats,
@@ -126,7 +123,7 @@ impl Context {
     }
 }
 
-pub(crate) fn evaluate_payloads(
+pub(crate) fn eval_payloads(
     definitions: &[compiled::Payload],
 ) -> Result<HashMap<String, Value>, crate::Error> {
     let mut values: HashMap<String, Value> = HashMap::new();

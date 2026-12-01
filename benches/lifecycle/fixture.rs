@@ -77,7 +77,7 @@ pub(super) fn rules_with_unrelated_paths(count: usize) -> String {
             "when": [{
                 "type": fact_type,
                 "as": "noise",
-                "cardinality": "exists",
+                "mode": "exists",
                 "where": "noise.active == true"
             }],
             "then": []

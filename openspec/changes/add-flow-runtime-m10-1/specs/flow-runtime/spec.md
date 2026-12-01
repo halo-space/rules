@@ -81,7 +81,7 @@ undeclared emitted route.
 
 ### Requirement: routing is deterministic and ordered
 
-M10.1 SHALL execute pending nodes sequentially through a FIFO queue. Emissions
+M10.1 SHALL execute pending nodes sequentially through a FIFO queue. Emits
 and same-route outgoing edges SHALL retain definition order.
 
 #### Scenario: one emission fans out

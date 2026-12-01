@@ -51,7 +51,7 @@ JSON Rule ────────────────┘
   "name": "订单风控规则集",
   "description": "订单风控相关规则",
   "mode": "stateless",
-  "hitPolicy": "all",
+  "policy": "all",
   "imports": [],
   "payloads": [],
   "rules": [],
@@ -63,20 +63,20 @@ JSON Rule ────────────────┘
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---:|---|---|
-| `schemaVersion` | string | 是 | 无 | Rule IR schema 版本 |
+| `schemaVersion` | string | 是 | 无 | Rule IR schema 版本，内部类型为 `schema::Version` |
 | `id` | string | 是 | 无 | 规则集唯一标识 |
 | `version` | string | 否 | 无 | 规则集业务版本 |
 | `name` | string | 否 | 无 | 规则集名称 |
 | `description` | string | 否 | `""` | 描述 |
 | `mode` | enum | 否 | `stateless` | 执行模式，第一阶段只支持 `stateless` |
-| `hitPolicy` | enum | 否 | `all` | 规则集命中策略 |
+| `policy` | enum | 否 | `all` | 规则集命中策略 |
 | `imports` | array | 否 | `[]` | 预留字段，当前必须为空 |
 | `payloads` | array | 否 | `[]` | 规则集只读共享值 |
 | `rules` | array | 是 | 无 | 规则列表 |
 | `metadata` | object | 否 | `{}` | 扩展元数据 |
 
 除类型明确写为 `string/null` 的字段外，“非必填”只表示字段可以省略，不表示可以
-显式填写 JSON `null`。例如 `mode`、`hitPolicy`、`enabled`、`where`、
+显式填写 JSON `null`。例如 `mode`、`policy`、`enabled`、`where`、
 `payload` 和 `args` 填写 `null` 都会返回 `InvalidSchema`。
 
 ## 3. RuleSet.mode
@@ -93,9 +93,9 @@ JSON Rule ────────────────┘
 |---|---|
 | `stateful` | Working Memory 可持续存在，支持 insert/update/retract 后增量触发 |
 
-## 4. RuleSet.hitPolicy
+## 4. RuleSet.policy
 
-`hitPolicy` 描述规则集级别的命中策略。
+`policy` 描述规则集级别的命中策略。
 
 第一阶段支持：
 
@@ -148,7 +148,7 @@ Payload 用于规则集内复用表达式或常量。运行时在执行开始按
   "name": "高风险订单",
   "description": "新用户大额订单标记为高风险",
   "enabled": true,
-  "salience": 100,
+  "rank": 100,
   "when": [],
   "then": [],
   "metadata": {}
@@ -163,7 +163,7 @@ Payload 用于规则集内复用表达式或常量。运行时在执行开始按
 | `name` | string | 否 | 无 | 规则名称 |
 | `description` | string | 否 | `""` | 规则描述 |
 | `enabled` | boolean | 否 | `true` | 是否启用 |
-| `salience` | integer | 否 | `0` | 优先级，数值越大越先执行 |
+| `rank` | integer | 否 | `0` | 优先级，数值越大越先执行 |
 | `agendaGroup` | string/null | 否 | `null` | 预留字段，当前必须为 `null` 或省略 |
 | `activationGroup` | string/null | 否 | `null` | 预留字段，当前必须为 `null` 或省略 |
 | `noLoop` | boolean | 否 | `false` | 预留字段，当前只能为 `false` 或省略 |
@@ -177,7 +177,7 @@ Payload 用于规则集内复用表达式或常量。运行时在执行开始按
 - `id` 在 RuleSet 内必须唯一。
 - `when` 至少包含一个 Pattern。
 - `then` 可以为空，但空 action 规则必须显式标注用途，例如只做命中检测。
-- `salience` 相同时，按规则在 RuleSet 中出现顺序稳定排序。
+- `rank` 相同时，按规则在 RuleSet 中出现顺序稳定排序。
 
 ## 7. Var
 
@@ -213,7 +213,7 @@ Pattern 描述一个 fact 绑定和匹配条件。
   "as": "order",
   "type": "Order",
   "where": "order.userId == user.id && order.amount > 10000",
-  "cardinality": "one"
+  "mode": "one"
 }
 ```
 
@@ -224,9 +224,9 @@ Pattern 描述一个 fact 绑定和匹配条件。
 | `as` | string | 是 | 无 | 绑定变量名 |
 | `type` | string | 是 | 无 | fact 类型 |
 | `where` | string | 否 | `true` | 匹配表达式 |
-| `cardinality` | enum | 否 | `one` | 匹配基数 |
+| `mode` | enum | 否 | `one` | 匹配基数 |
 
-`cardinality` 第一阶段支持：
+`mode` 第一阶段支持：
 
 | 值 | 说明 |
 |---|---|
@@ -395,12 +395,12 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 当一条规则的 `when` 产生一组绑定时，生成一个 Hit。
 
 本节描述运行时内部 Hit；当前公共 `Decision.matched` 只序列化 `ruleId` 和
-`bindings`，不返回规则名称、salience 或 sequence。
+`bindings`，不返回规则名称、rank 或 sequence。
 
 ```json
 {
   "ruleId": "high_risk_order",
-  "salience": 100,
+  "rank": 100,
   "sequence": 0,
   "bindings": {
     "user": "User:user_001",
@@ -414,14 +414,14 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | 字段 | 说明 |
 |---|---|
 | `ruleId` | 规则 ID |
-| `salience` | 优先级 |
+| `rank` | 优先级 |
 | `sequence` | 规则在 RuleSet 中的位置 |
 | `bindings` | 变量到 fact 的绑定 |
 
 排序规则：
 
 ```text
-1. salience 降序。
+1. rank 降序。
 2. sequence 升序。
 3. 同一规则多组绑定时，按 fact 输入顺序稳定排序。
 ```
@@ -436,7 +436,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 3. 按规则顺序评估 when。
 4. 生成 Hits。
 5. 按 hit policy 排序。
-6. 根据 hitPolicy 选择要执行的 Hits。
+6. 根据 policy 选择要执行的 Hits。
 7. 执行 then actions。
 8. 记录业务结果；宿主可以通过 `Observer` 或 `TracingObserver` 接收执行事件。
 9. 返回 Decision。
@@ -498,7 +498,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
     }
   ],
   "events": [],
-  "updatedFacts": [],
+  "updates": [],
   "invocations": [
     {
       "name": "risk.notify",
@@ -521,7 +521,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `version` | 规则集版本 |
 | `matched` | 命中规则及其 fact bindings |
 | `events` | event 产生的事件 |
-| `updatedFacts` | 被 assign 修改过的 facts |
+| `updates` | 被 assign 修改过的 facts |
 | `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
 
@@ -543,7 +543,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `ActionTargetNotFound` | assign 目标不存在 |
 | `InvalidFact` | fact envelope 不合法 |
 | `DuplicateFactId` | 同一 fact type 下存在重复 id |
-| `HitPolicyConflict` | hitPolicy 约束与实际命中数量冲突 |
+| `PolicyConflict` | policy 约束与实际命中数量冲突 |
 | `InvalidCacheCapacity` | Plan 缓存容量为零 |
 | `ResourceLimitExceeded` | 编译或执行超过宿主配置的资源边界 |
 

@@ -2,8 +2,8 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use flows::{
-    BoxFuture, Component, Error, ErrorCode, ExecutionContext, Factory, Message, Outcome, Plan,
-    Registry, Route, Runner, decision,
+    BoxFuture, Component, Error, ErrorCode, Factory, Message, Outcome, Plan, Registry, Route,
+    Runner, decision, flow::Context,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,11 +35,7 @@ impl Component for Report {
         &[]
     }
 
-    fn execute<'a>(
-        &'a self,
-        _context: &'a ExecutionContext<'a>,
-        message: Message,
-    ) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, _context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             println!("{}", self.label);
             println!(

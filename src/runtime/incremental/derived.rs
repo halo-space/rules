@@ -4,10 +4,10 @@ use crate::error::{Error, ErrorCode};
 use crate::limits::resource_limit_error;
 
 use super::super::memory::FactHandle;
-use super::cardinality::Frontier;
 use super::keys::{Evaluation as CandidateKey, Frontier as FrontierKey};
 use super::layout::PathId;
 use super::links::Dependencies;
+use super::mode::Frontier;
 use super::store::State;
 
 #[derive(Debug, Default)]

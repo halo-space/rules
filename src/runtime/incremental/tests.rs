@@ -1,8 +1,8 @@
-mod cardinality;
 mod fixtures;
 mod lifecycle;
 mod limits;
 mod localized;
+mod mode;
 mod ordering;
 mod propagation;
 mod support;

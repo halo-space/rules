@@ -47,6 +47,43 @@ fn old_scope_field_names_are_rejected() {
 }
 
 #[test]
+fn old_rule_field_names_are_rejected() {
+    let inputs = [
+        json!({
+            "schemaVersion": "1.0",
+            "id": "old_policy",
+            "hitPolicy": "all",
+            "rules": []
+        }),
+        json!({
+            "schemaVersion": "1.0",
+            "id": "old_rank",
+            "rules": [{
+                "id": "rule",
+                "salience": 1,
+                "when": [{"type": "value", "as": "value"}],
+                "then": []
+            }]
+        }),
+        json!({
+            "schemaVersion": "1.0",
+            "id": "old_mode",
+            "rules": [{
+                "id": "rule",
+                "when": [{"type": "value", "as": "value", "cardinality": "one"}],
+                "then": []
+            }]
+        }),
+    ];
+
+    for input in inputs {
+        let error = Engine::from_json(input.to_string())
+            .expect_err("old rule field names must fail schema validation");
+        assert_eq!(error.code(), &ErrorCode::InvalidSchema);
+    }
+}
+
+#[test]
 fn duplicate_json_object_keys_are_rejected_before_overwrite() {
     let inputs = [
         r#"
@@ -84,17 +121,17 @@ fn duplicate_json_object_keys_are_rejected_before_overwrite() {
 #[test]
 fn optional_non_null_fields_reject_explicit_null() {
     let mut cases = Vec::new();
-    for field in ["version", "name", "description", "mode", "hitPolicy"] {
+    for field in ["version", "name", "description", "mode", "policy"] {
         let mut input = minimal_rule_ir();
         input[field] = Value::Null;
         cases.push((format!("RuleSet.{field}"), input));
     }
-    for field in ["name", "description", "enabled", "salience", "noLoop"] {
+    for field in ["name", "description", "enabled", "rank", "noLoop"] {
         let mut input = minimal_rule_ir();
         input["rules"][0][field] = Value::Null;
         cases.push((format!("Rule.{field}"), input));
     }
-    for field in ["where", "cardinality"] {
+    for field in ["where", "mode"] {
         let mut input = minimal_rule_ir();
         input["rules"][0]["when"][0][field] = Value::Null;
         cases.push((format!("Pattern.{field}"), input));
@@ -125,7 +162,7 @@ fn omitted_fields_and_nullable_reserved_groups_remain_valid() {
     let decision = Engine::from_json(input.to_string())
         .expect("omitted defaults and nullable groups should compile")
         .execute(Fact::new("value", "value-1", json!({})))
-        .expect("default one cardinality should execute");
+        .expect("default one mode should execute");
 
     assert_eq!(decision.matched.len(), 1);
 }
@@ -357,7 +394,7 @@ fn previous_pattern_can_be_used_for_multi_fact_join() {
 }
 
 #[test]
-fn unsupported_schema_version_and_mode_are_rejected() {
+fn unsupported_version_and_mode_are_rejected() {
     let version = r#"
     {
       "schemaVersion": "2.0",

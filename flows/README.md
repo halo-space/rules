@@ -17,8 +17,12 @@ Runtime errors expose structured `node()` and one-based `step()` accessors
 when a component, route contract, dispatch, or execution limit fails during a
 run. The human-readable message still includes the node name.
 
-`Runner::run_with_options` accepts an optional `RunOptions` deadline and
-cooperative `CancellationToken`. Controls are checked before and after each
+Components receive `flow::Context`. Caller-owned business variables remain in
+the root `Context`, while run controls are provided through `run::Options` and
+`run::Cancellation`.
+
+`Runner::run_with_options` accepts an optional `run::Options` deadline and
+cooperative `run::Cancellation`. Controls are checked before and after each
 component; a running component is allowed to finish, but no later node is
 dispatched after cancellation or deadline expiry.
 

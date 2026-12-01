@@ -109,7 +109,7 @@ classic Rete sharing optimizations on day one:
 ```text
 Fact type entry
   -> ordered predicate stages
-  -> pattern/cardinality stage
+  -> pattern/mode stage
   -> partial-binding stage
   -> next pattern
   -> terminal Hit
@@ -142,7 +142,7 @@ order. Unsafe path or key combinations preserve the ordered evaluation path.
 
 The first implementation may build rule-local nodes. Nodes may be shared
 between rules only when their complete semantic prefix is equivalent,
-including predicate order, strict errors, cardinality, and binding context.
+including predicate order, strict errors, mode, and binding context.
 Sharing is an optimization and is not required for correctness.
 
 ### Evaluation schedule
@@ -166,7 +166,7 @@ the final logical Hit set would be the same.
 
 ## 5. Partial Bindings and Match Identity
 
-A partial binding contains handles for cardinality `one` patterns in source
+A partial binding contains handles for mode `one` patterns in source
 pattern order. `exists` and `not` do not expose a candidate binding under the
 current semantics.
 
@@ -184,7 +184,7 @@ Reverse dependencies connect each derived partial binding and Hit to the Fact
 handles and quantified frontier state that justify it. This permits update and
 retract to remove exactly the affected derivations.
 
-## 6. Cardinality Propagation
+## 6. Mode Propagation
 
 ### `one`
 
@@ -259,7 +259,7 @@ stateless adapter aborts and discards the whole execution on error.
 
 Propagation timing is not an ordering contract. Every inserted Fact receives a
 stable ordinal, and each terminal match derives an ordering key from the
-ordinals of cardinality `one` bindings in source pattern order.
+ordinals of mode `one` bindings in source pattern order.
 
 For stateless execution:
 
@@ -267,7 +267,7 @@ For stateless execution:
 - rule ordering remains source rule sequence;
 - candidate and binding order remains lexicographic by pattern and Fact input
   order;
-- hit policy continues to sort by salience descending, rule sequence
+- hit policy continues to sort by rank descending, rule sequence
   ascending, then binding order ascending.
 
 `update` preserves a Fact ordinal. `retract` followed by `insert` creates a new
@@ -328,7 +328,7 @@ source of error observability.
 For stateless execution, existing limits retain their roles:
 
 - `max_facts` bounds inserted Facts;
-- `max_candidate_visits` bounds actual candidate or predicate inspections;
+- `max_visits` bounds actual candidate or predicate inspections;
 - `max_bindings` bounds materialized partial bindings at the existing semantic
   boundary;
 - `max_hits` bounds terminal Hits before policy.
@@ -350,7 +350,7 @@ M9.4 should be implemented as reviewed slices:
    test harness without changing production behavior.
 2. Compile immutable rule-local topology and implement test-only insert-only
    propagation; keep `Engine::execute` on the scan matcher.
-3. Add test-only cardinality `one` and ordered Join propagation with parity
+3. Add test-only mode `one` and ordered Join propagation with parity
    tests.
 4. Add ordered `exists` and `not` witness/frontier propagation.
 5. Add internal update and retract propagation plus randomized lifecycle tests.

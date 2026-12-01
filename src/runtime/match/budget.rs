@@ -2,34 +2,30 @@ use crate::error::{Error, ErrorCode};
 use crate::limits::resource_limit_error;
 
 pub(super) struct MatchBudget {
-    pub(super) candidate_visits: usize,
-    max_candidate_visits: usize,
+    pub(super) visits: usize,
+    max_visits: usize,
 }
 
 impl MatchBudget {
-    pub(super) const fn new(max_candidate_visits: usize) -> Self {
+    pub(super) const fn new(max_visits: usize) -> Self {
         Self {
-            candidate_visits: 0,
-            max_candidate_visits,
+            visits: 0,
+            max_visits,
         }
     }
 
     pub(super) fn visit_candidate(&mut self) -> Result<(), Error> {
-        let attempted = self.candidate_visits.checked_add(1).ok_or_else(|| {
-            resource_limit_error(
-                "matcher candidate visits",
-                self.max_candidate_visits,
-                usize::MAX,
-            )
+        let attempted = self.visits.checked_add(1).ok_or_else(|| {
+            resource_limit_error("matcher candidate visits", self.max_visits, usize::MAX)
         })?;
-        if attempted > self.max_candidate_visits {
+        if attempted > self.max_visits {
             return Err(resource_limit_error(
                 "matcher candidate visits",
-                self.max_candidate_visits,
+                self.max_visits,
                 attempted,
             ));
         }
-        self.candidate_visits = attempted;
+        self.visits = attempted;
         Ok(())
     }
 }

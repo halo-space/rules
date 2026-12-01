@@ -5,7 +5,7 @@ pub(super) const SUPPORTED: &str = r#"
       "rules": [
         {
           "id": "large_order",
-          "salience": 10,
+          "rank": 10,
           "when": [
             {
               "type": "order",
@@ -17,7 +17,7 @@ pub(super) const SUPPORTED: &str = r#"
         },
         {
           "id": "active_order",
-          "salience": 5,
+          "rank": 5,
           "when": [
             {
               "type": "order",
@@ -29,7 +29,7 @@ pub(super) const SUPPORTED: &str = r#"
         },
         {
           "id": "vip_user",
-          "salience": 1,
+          "rank": 1,
           "when": [
             {
               "type": "user",
@@ -47,11 +47,11 @@ pub(super) const PRIORITY: &str = r#"
     {
       "schemaVersion": "1.0",
       "id": "priority_alpha_rules",
-      "hitPolicy": "priority",
+      "policy": "priority",
       "rules": [
         {
           "id": "large_order",
-          "salience": 10,
+          "rank": 10,
           "when": [
             {
               "type": "order",
@@ -63,7 +63,7 @@ pub(super) const PRIORITY: &str = r#"
         },
         {
           "id": "active_order",
-          "salience": 1,
+          "rank": 1,
           "when": [
             {
               "type": "order",
@@ -140,7 +140,7 @@ pub(super) const EXISTS: &str = r#"
             {
               "type": "order",
               "as": "order",
-              "cardinality": "exists"
+              "mode": "exists"
             }
           ],
           "then": []
@@ -158,7 +158,7 @@ pub(super) const NOT: &str = r#"
         "when": [{
           "type": "order",
           "as": "order",
-          "cardinality": "not"
+          "mode": "not"
         }],
         "then": []
       }]
@@ -174,7 +174,7 @@ pub(super) const ALPHA_EXISTS: &str = r#"
         "when": [{
           "type": "order",
           "as": "order",
-          "cardinality": "exists",
+          "mode": "exists",
           "where": "order.active == true"
         }],
         "then": []
@@ -191,7 +191,7 @@ pub(super) const ALPHA_NOT: &str = r#"
         "when": [{
           "type": "order",
           "as": "order",
-          "cardinality": "not",
+          "mode": "not",
           "where": "order.blocked == true"
         }],
         "then": []
@@ -210,7 +210,7 @@ pub(super) const JOIN_EXISTS: &str = r#"
           {
             "type": "order",
             "as": "order",
-            "cardinality": "exists",
+            "mode": "exists",
             "where": "order.userId == user.id && order.active == true"
           },
           {
@@ -235,7 +235,7 @@ pub(super) const JOIN_NOT: &str = r#"
           {
             "type": "order",
             "as": "order",
-            "cardinality": "not",
+            "mode": "not",
             "where": "order.userId == user.id && order.blocked == true"
           },
           {
@@ -259,13 +259,13 @@ pub(super) const CONSECUTIVE_NOT: &str = r#"
           {
             "type": "order",
             "as": "order",
-            "cardinality": "not",
+            "mode": "not",
             "where": "order.blocked == true"
           },
           {
             "type": "user",
             "as": "user",
-            "cardinality": "not",
+            "mode": "not",
             "where": "user.banned == true"
           },
           { "type": "product", "as": "product" }
@@ -286,7 +286,7 @@ pub(super) const QUANTIFIED_ERROR: &str = r#"
           {
             "type": "order",
             "as": "order",
-            "cardinality": "exists",
+            "mode": "exists",
             "where": "order.userId == user.id && order.enabled"
           }
         ],

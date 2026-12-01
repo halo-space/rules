@@ -21,7 +21,7 @@ Fact mutation before replacing the current matcher.
 - THEN the benchmark records work proportional to affected network paths
 - AND compares it with full recomputation of the same settled result
 
-### Requirement: cardinality and selectivity are benchmarked
+### Requirement: mode and selectivity are benchmarked
 
 Benchmarks SHALL cover selective and broad Alpha predicates, indexed and
 fallback Joins, and `one`, `exists`, and `not` cardinalities at multiple Fact

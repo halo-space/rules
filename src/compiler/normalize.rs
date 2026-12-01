@@ -2,26 +2,26 @@ use serde_json::Value;
 
 use crate::error::{Error, ErrorCode};
 use crate::expression;
-use crate::model::{Cardinality, HitPolicy, Raw, Typed, raw, typed};
+use crate::model::{Mode, Policy, Raw, Typed, raw, typed};
 
 use super::{input, validation};
 
 pub(super) fn normalize(raw: Raw) -> Result<Typed, Error> {
     let crate::model::Raw {
-        schema_version: _,
+        schema: _,
         id,
         version,
         name,
         description,
         mode: _,
-        hit_policy,
+        policy,
         imports: _,
         payloads,
         rules: raw_rules,
         metadata,
     } = raw;
     let _ = (name, description, metadata);
-    let hit_policy = parse_hit_policy(hit_policy.as_deref())?;
+    let policy = parse_policy(policy.as_deref())?;
     let payloads = payloads
         .into_iter()
         .map(|payload| typed::Payload {
@@ -41,7 +41,7 @@ pub(super) fn normalize(raw: Raw) -> Result<Typed, Error> {
     Ok(Typed {
         id,
         version,
-        hit_policy,
+        policy,
         payloads,
         rules,
     })
@@ -53,7 +53,7 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         name,
         description,
         enabled,
-        salience,
+        rank,
         agenda_group: _,
         activation_group: _,
         no_loop: _,
@@ -83,7 +83,7 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
     Ok(typed::Rule {
         id,
         enabled: enabled.unwrap_or(true),
-        salience: salience.unwrap_or_default(),
+        rank: rank.unwrap_or_default(),
         sequence,
         when,
         actions,
@@ -91,15 +91,15 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
     })
 }
 
-fn parse_hit_policy(hit_policy: Option<&str>) -> Result<HitPolicy, Error> {
-    match hit_policy.unwrap_or("all") {
-        "all" => Ok(HitPolicy::All),
-        "first" => Ok(HitPolicy::First),
-        "priority" => Ok(HitPolicy::Priority),
-        "unique" => Ok(HitPolicy::Unique),
+fn parse_policy(policy: Option<&str>) -> Result<Policy, Error> {
+    match policy.unwrap_or("all") {
+        "all" => Ok(Policy::All),
+        "first" => Ok(Policy::First),
+        "priority" => Ok(Policy::Priority),
+        "unique" => Ok(Policy::Unique),
         other => Err(Error::new(
             ErrorCode::InvalidSchema,
-            format!("unknown hit policy: {other}"),
+            format!("unknown policy: {other}"),
         )),
     }
 }
@@ -119,7 +119,7 @@ fn normalize_pattern(value: &Value, rule_id: &str) -> Result<typed::Pattern, Err
     Ok(typed::Pattern {
         fact_type: pattern.fact_type,
         binding: pattern.binding,
-        cardinality: parse_cardinality(pattern.cardinality.as_deref(), rule_id)?,
+        mode: parse_mode(pattern.mode.as_deref(), rule_id)?,
         where_expr: pattern.where_expr,
     })
 }
@@ -154,13 +154,13 @@ fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error
     }
 }
 
-fn parse_cardinality(value: Option<&str>, rule_id: &str) -> Result<Cardinality, Error> {
+fn parse_mode(value: Option<&str>, rule_id: &str) -> Result<Mode, Error> {
     match value.unwrap_or("one") {
-        "one" => Ok(Cardinality::One),
-        "exists" => Ok(Cardinality::Exists),
-        "not" => Ok(Cardinality::Not),
+        "one" => Ok(Mode::One),
+        "exists" => Ok(Mode::Exists),
+        "not" => Ok(Mode::Not),
         other => Err(validation::schema(
-            format!("unknown pattern cardinality `{other}`"),
+            format!("unknown pattern mode `{other}`"),
             rule_id,
         )),
     }

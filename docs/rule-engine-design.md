@@ -167,7 +167,7 @@ Rule IR 是系统最核心的数据结构。JSON、DSL、Decision Table 都必�
   "name": "高风险订单",
   "description": "新用户大额订单标记为高风险",
   "enabled": true,
-  "salience": 100,
+  "rank": 100,
   "when": [
     {
       "as": "user",
@@ -210,7 +210,7 @@ Rule IR 是系统最核心的数据结构。JSON、DSL、Decision Table 都必�
 | `name` | 规则名称 |
 | `description` | 规则描述 |
 | `enabled` | 是否启用 |
-| `salience` | 优先级，数值越大越先执行 |
+| `rank` | 优先级，数值越大越先执行 |
 | `agendaGroup` | 后续 Agenda 分组能力；当前必须省略或为 null |
 | `activationGroup` | 后续互斥执行能力；当前必须省略或为 null |
 | `noLoop` | 后续循环抑制能力；当前必须省略或为 false |
@@ -228,7 +228,7 @@ JSON Rule 是机器友好的规则格式，适合 API、存储、可视化编辑
 {
   "id": "vip_discount",
   "name": "VIP 大额订单折扣",
-  "salience": 100,
+  "rank": 100,
   "when": [
     {
       "as": "user",
@@ -268,7 +268,7 @@ DSL Rule 是人类友好的规则格式，适合开发者、技术运营手写�
 示例：
 
 ```text
-rule "VIP 大额订单折扣" salience 100
+rule "VIP 大额订单折扣" rank 100
 when
   user: User(user.level == "vip")
   order: Order(order.userId == user.id && order.amount >= 5000)
@@ -331,7 +331,7 @@ Decision Table ── compile ── Rule IR
 [
   {
     "name": "VIP 大额订单折扣",
-    "salience": 100,
+    "rank": 100,
     "when": [
       {
         "as": "user",
@@ -434,7 +434,7 @@ Hit 包含：
 ```json
 {
   "ruleId": "high_risk_order",
-  "salience": 100,
+  "rank": 100,
   "bindings": {
     "user": "User:user_001",
     "order": "Order:order_001"
@@ -444,7 +444,7 @@ Hit 包含：
 
 第一阶段支持：
 
-- `salience`：优先级排序。
+- `rank`：优先级排序。
 - `enabled`：规则启停。
 
 后续支持：
@@ -532,7 +532,7 @@ Decision 示例：
       }
     }
   ],
-  "updatedFacts": [],
+  "updates": [],
   "invocations": [],
   "facts": []
 }
@@ -619,7 +619,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - DSL Rule 语法预留，不在第一阶段实现 parser。
 - 表达式引擎。
 - 多事实匹配。
-- salience 优先级。
+- rank 优先级。
 - assign / event / invoke 三类 action。
 - Decision。
 - 调用方持有的有界 Plan 缓存。
@@ -667,7 +667,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - 已完成：Alpha、单键/组合 Beta lookup/fallback、exists/not 的 Criterion 性能基线。
 - 已完成 M9.4.1：Memory 内部 FactHandle 和 scan oracle，为增量生命周期测试提供基线。
 - 已完成 M9.4.2：test-only insert Alpha 增量匹配，并验证 canonical error/Hit order parity。
-- 已完成 M9.4.3：test-only 多 Pattern cardinality one、有序 Join propagation 和 prefix 去重，
+- 已完成 M9.4.3：test-only 多 Pattern mode one、有序 Join propagation 和 prefix 去重，
   并验证迟到 Fact、错误顺序和资源边界 parity。
 - 已完成 M9.4.4：test-only exists/not ordered frontier、首 witness 短路、空 not 输出和
   prefix-local Join 量词，并验证 not 下游逻辑失效与 ScanOracle parity。
@@ -721,15 +721,15 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 
 | 项目 | 吸收点 | 放置位置 |
 |---|---|---|
-| Drools | Working Memory、Pattern Matching、Agenda、salience、hitPolicy、后续 Rete/Phreak 优化 | 规则运行时 |
+| Drools | Working Memory、Pattern Matching、Agenda、rank、policy、后续 Rete/Phreak 优化 | 规则运行时 |
 | Microsoft RulesEngine | JSON 化规则、表达式规则、执行结果树、轻量 API | JSON Rule IR / Decision / Engine API |
-| gengine | DSL 到 AST、运行时加载、salience | DSL parser / Expression |
+| gengine | DSL 到 AST、运行时加载、rank | DSL parser / Expression |
 | RuleGo | JSON 规则链、节点编排、relation type 路由 | 未来 Flow runtime |
 
 明确边界：
 
-- `runtime/matcher.rs` 只负责 rule condition matching。
-- `runtime/policy.rs` 负责 hit 排序和 hitPolicy 冲突解决。
+- `runtime/match.rs` 只负责 rule condition matching。
+- `runtime/policy.rs` 负责 hit 排序和 policy 冲突解决。
 - `runtime/executor.rs` 负责 action 执行。
 - 流程编排未来单独建 flow runtime，不和 matcher 混在一起。
 

@@ -129,7 +129,7 @@ fn alpha_exists_reuses_result_and_preserves_short_circuit() {
             {
               "type": "signal",
               "as": "signal",
-              "cardinality": "exists",
+              "mode": "exists",
               "where": "signal.enabled"
             }
           ],
@@ -169,7 +169,7 @@ fn alpha_not_preserves_each_incoming_binding_when_no_candidate_matches() {
             {
               "type": "signal",
               "as": "signal",
-              "cardinality": "not",
+              "mode": "not",
               "where": "signal.blocked == true"
             }
           ],

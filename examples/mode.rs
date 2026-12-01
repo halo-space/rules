@@ -6,7 +6,7 @@ use serde_json::json;
 const RULES: &str = r#"
 {
   "schemaVersion": "1.0",
-  "id": "cardinality_rules",
+  "id": "mode_rules",
   "rules": [
     {
       "id": "user_has_large_order",
@@ -15,7 +15,7 @@ const RULES: &str = r#"
         {
           "type": "order",
           "as": "candidate",
-          "cardinality": "exists",
+          "mode": "exists",
           "where": "candidate.userId == user.id && candidate.amount >= 5000"
         }
       ],
@@ -28,7 +28,7 @@ const RULES: &str = r#"
         {
           "type": "order",
           "as": "candidate",
-          "cardinality": "not",
+          "mode": "not",
           "where": "candidate.userId == user.id && candidate.status == 'blocked'"
         }
       ],

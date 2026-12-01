@@ -9,19 +9,20 @@ Current baseline:
 - Edition 2024
 - JSON Rule IR first
 - OpenSpec-style change tracking under `openspec/`
+- Internal schema parsing is owned by `schema::Version`
 - Internal expression engine for `where` parsing and JSON-backed evaluation
 - Stateless multi-Fact matcher with ordered Alpha/Join predicates
 - Hit policy ordering: `all` / `first` / `priority` / `unique`
 - Action executor for `assign`, `event`, and command-producing `invoke`
 - Strict Rule IR validation for schema `1.0` and stateless execution
-- Pattern cardinality: `one` / `exists` / `not`
+- Pattern mode: `one` / `exists` / `not`
 - Compile-time expression reference and action-template validation
 - Numeric arithmetic, array membership, and built-in pure functions
 - Caller-owned bounded Plan cache with canonical JSON keys
 - Execution-local fact type index for matcher candidate lookup
 - Ordered Alpha/Join predicates with execution-local Alpha reuse
 - Conservative Beta equality lookup for string, boolean, numeric, and composite keys
-- Criterion matcher baselines for Alpha, scalar/composite Beta lookup, fallback, and cardinality
+- Criterion matcher baselines for Alpha, scalar/composite Beta lookup, fallback, and mode
 - Finite per-expression, fact, candidate-visit, binding, and hit limits
 - Separate `flows` crate with compiled relation routing and a `decision` adapter
 
@@ -38,7 +39,7 @@ let rule_json = r#"
   "rules": [
     {
       "id": "high_risk_order",
-      "salience": 10,
+      "rank": 10,
       "when": [
         {
           "type": "order",
@@ -87,8 +88,8 @@ RUSTUP_TOOLCHAIN=stable cargo run --example presence
 RUSTUP_TOOLCHAIN=stable cargo run --example observer
 RUSTUP_TOOLCHAIN=stable cargo run --example errors
 RUSTUP_TOOLCHAIN=stable cargo run --example multi_fact
-RUSTUP_TOOLCHAIN=stable cargo run --example cardinality
-RUSTUP_TOOLCHAIN=stable cargo run --example hit_policy
+RUSTUP_TOOLCHAIN=stable cargo run --example mode
+RUSTUP_TOOLCHAIN=stable cargo run --example policy
 RUSTUP_TOOLCHAIN=stable cargo run --example actions
 RUSTUP_TOOLCHAIN=stable cargo run --example cache
 RUSTUP_TOOLCHAIN=stable cargo run --example limits
@@ -116,7 +117,7 @@ use rules::Limits;
 
 let limits = Limits {
     max_facts: 100_000,
-    max_candidate_visits: 2_000_000,
+    max_visits: 2_000_000,
     max_bindings: 10_000,
     max_hits: 20_000,
     ..Limits::default()

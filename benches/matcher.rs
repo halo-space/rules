@@ -1,11 +1,11 @@
 #[path = "matcher/alpha.rs"]
 mod alpha;
-#[path = "matcher/cardinality.rs"]
-mod cardinality;
 #[path = "matcher/fixture.rs"]
 mod fixture;
 #[path = "matcher/join.rs"]
 mod join;
+#[path = "matcher/mode.rs"]
+mod mode;
 
 use criterion::{criterion_group, criterion_main};
 
@@ -14,6 +14,6 @@ criterion_group!(
     alpha::alpha_filter,
     join::beta_join,
     join::composite_join,
-    cardinality::quantified
+    mode::quantified
 );
 criterion_main!(matcher);

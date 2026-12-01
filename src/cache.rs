@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::{Map, Value};
 
 use crate::error::{Error, ErrorCode};
-use crate::limits::CompilationLimits;
+use crate::limits::CompileLimits;
 use crate::model::Plan;
 
 #[derive(Debug, Clone)]
@@ -48,13 +48,13 @@ impl Cache {
         self.len() == 0
     }
 
-    pub(crate) fn build_key(value: &Value, limits: CompilationLimits) -> Key {
+    pub(crate) fn build_key(value: &Value, limits: CompileLimits) -> Key {
         let rule_set_id = value
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let schema_version = value
+        let schema = value
             .get("schemaVersion")
             .and_then(Value::as_str)
             .unwrap_or_default()
@@ -64,7 +64,7 @@ impl Cache {
 
         Key {
             rule_set_id,
-            schema_version,
+            schema,
             content_hash: blake3::hash(encoded.as_bytes()).into(),
             limits,
         }
@@ -134,9 +134,9 @@ struct Entry {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Key {
     rule_set_id: String,
-    schema_version: String,
+    schema: String,
     content_hash: [u8; 32],
-    limits: CompilationLimits,
+    limits: CompileLimits,
 }
 
 fn canonicalize(value: &Value) -> Value {

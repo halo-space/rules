@@ -5,7 +5,7 @@ the compiled var declarations. `State::load` evaluates payloads once
 and stores the resulting values for the lifetime of the state.
 
 Incremental predicate evaluation receives the path's payload values. It builds a
-scope from those values, the previous cardinality-one bindings, and the current
+scope from those values, the previous mode-one bindings, and the current
 candidate. It evaluates only the vars required by the condition and
 their earlier var dependencies in declaration order before running
 predicates. Action scopes continue to evaluate all vars. The

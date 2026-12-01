@@ -21,7 +21,7 @@ selection.
 - Build cold state once from a validated Fact batch.
 - Bound propagation work with the existing candidate-visit limit.
 - Preserve exact rollback, stable identity, ordering, strict errors,
-  cardinality semantics, and live-state limits.
+  mode semantics, and live-state limits.
 - Separate lifecycle, propagation, storage, and snapshot responsibilities.
 - Produce measurements that determine the next optimization or production gate.
 

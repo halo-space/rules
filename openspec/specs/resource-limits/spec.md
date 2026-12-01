@@ -141,7 +141,7 @@ including condition inspection and execution-local Join lookup construction.
 #### Scenario: fallback Join exceeds candidate visits
 
 - GIVEN a Join whose key type requires ordered fallback scanning
-- AND matching would inspect more candidates than `max_candidate_visits`
+- AND matching would inspect more candidates than `max_visits`
 - WHEN the Engine executes
 - THEN execution fails with `ResourceLimitExceeded`
 - AND the error identifies the active rule
@@ -161,7 +161,7 @@ participate in Plan Cache identity.
 ### Requirement: candidate snapshots reproduce current limit results
 
 The test candidate SHALL enforce max_facts on insert and SHALL account for
-max_candidate_visits, max_bindings, and max_hits in canonical settling order.
+max_visits, max_bindings, and max_hits in canonical settling order.
 
 #### Scenario: Alpha matches exceed binding limit
 

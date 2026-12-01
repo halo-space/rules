@@ -75,7 +75,7 @@ fn compile(typed: Typed, limits: &Limits) -> Result<Compiled, Error> {
     Ok(Compiled {
         id: typed.id,
         version: typed.version,
-        hit_policy: typed.hit_policy,
+        policy: typed.policy,
         payloads: typed
             .payloads
             .into_iter()
@@ -175,7 +175,7 @@ fn compile_entry(
         actions,
         vars,
         id: rule.id,
-        salience: rule.salience,
+        rank: rule.rank,
         sequence: rule.sequence,
     })
 }
@@ -198,7 +198,7 @@ fn validate_var_visibility(
         };
         let mut visible = payloads.clone();
         for previous in &patterns[..=pattern_index] {
-            if previous.cardinality == crate::model::Cardinality::One {
+            if previous.mode == crate::model::Mode::One {
                 visible.insert(previous.binding.clone());
             }
         }
@@ -218,7 +218,7 @@ fn validate_var_visibility(
     if !actions.is_empty() {
         let mut visible = payloads.clone();
         for pattern in patterns {
-            if pattern.cardinality == crate::model::Cardinality::One {
+            if pattern.mode == crate::model::Mode::One {
                 visible.insert(pattern.binding.clone());
             }
         }

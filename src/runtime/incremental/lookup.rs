@@ -181,7 +181,7 @@ fn previous_key(
 ) -> Option<Atom> {
     let mut offset = 0;
     for stage in &path.patterns[..pattern_index] {
-        if stage.cardinality == crate::model::Cardinality::One {
+        if stage.mode == crate::model::Mode::One {
             let handle = if stage.binding == descriptor.binding {
                 prefix.get(offset).copied()?
             } else {

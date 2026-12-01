@@ -27,7 +27,7 @@ can be removed or replaced.
 - Define stable internal Fact identity and deterministic insertion order
   independently of vector positions.
 - Define `insert`, `update`, and `retract` propagation, including `one`,
-  `exists`, and `not` cardinality behavior.
+  `exists`, and `not` mode behavior.
 - Define how partial bindings, ordered quantified witnesses, and pending Hits
   are created, deduplicated, and invalidated.
 - Preserve the existing stateless `Engine::from_json(...).execute(...)` API,

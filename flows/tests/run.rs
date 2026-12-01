@@ -3,8 +3,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flows::{
-    BoxFuture, CancellationToken, Completion, Component, Context, Emission, Error, ErrorCode,
-    ExecutionContext, Factory, Limits, Message, Outcome, Plan, Registry, Route, RunOptions, Runner,
+    BoxFuture, Completion, Component, Context, Emit, Error, ErrorCode, Factory, Limits, Message,
+    Outcome, Plan, Registry, Route, Runner,
+    flow::Context as FlowContext,
+    run::{Cancellation, Options},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -82,16 +84,14 @@ impl Component for Step {
         &self.routes
     }
 
-    fn execute<'a>(&'a self, context: &'a ExecutionContext<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, context: &'a FlowContext<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             self.visits
                 .lock()
                 .expect("visit log lock should not be poisoned")
                 .push(self.name.clone());
             match &self.behavior {
-                Behavior::Emit(route) => {
-                    Ok(Outcome::Emit(vec![Emission::new(route.clone(), message)]))
-                }
+                Behavior::Emit(route) => Ok(Outcome::Emit(vec![Emit::new(route.clone(), message)])),
                 Behavior::Complete => Ok(Outcome::Complete(message)),
                 Behavior::Empty => Ok(Outcome::Emit(Vec::new())),
                 Behavior::Context(variable) => {
@@ -254,13 +254,13 @@ fn cancelled_run_stops_before_entry() {
     let visits = Arc::new(Mutex::new(Vec::new()));
     let plan =
         Plan::from_json(FAN_OUT, &registry(Arc::clone(&visits))).expect("graph should compile");
-    let token = CancellationToken::new();
+    let token = Cancellation::new();
     token.cancel();
 
     let error = pollster::block_on(Runner::new(plan).run_with_options(
         Context::new(),
         Message::new(Value::Null),
-        RunOptions::new().with_cancellation(token),
+        Options::new().with_cancellation(token),
     ))
     .expect_err("cancelled run should fail");
 
@@ -287,7 +287,7 @@ fn expired_deadline_stops_before_entry() {
     let error = pollster::block_on(Runner::new(plan).run_with_options(
         Context::new(),
         Message::new(Value::Null),
-        RunOptions::new().with_deadline(deadline),
+        Options::new().with_deadline(deadline),
     ))
     .expect_err("expired deadline should fail");
 

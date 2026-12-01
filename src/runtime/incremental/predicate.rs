@@ -1,6 +1,6 @@
 use crate::error::{Error, ErrorCode};
 use crate::expression::Scope;
-use crate::model::{Cardinality, compiled};
+use crate::model::{Mode, compiled};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -66,9 +66,9 @@ fn build_scope<'a>(
     }
     let mut handles = prefix.iter();
     for stage in &path.patterns[..pattern_index] {
-        if stage.cardinality == Cardinality::One {
+        if stage.mode == Mode::One {
             let handle = handles.next().ok_or_else(|| {
-                missing_handle_error("bound prefix is missing a cardinality-one FactHandle")
+                missing_handle_error("bound prefix is missing a mode-one FactHandle")
             })?;
             let fact = memory
                 .fact(*handle)
@@ -89,9 +89,9 @@ fn build_scope<'a>(
     let required_vars = path.patterns[pattern_index]
         .condition
         .as_ref()
-        .map(|condition| super::super::bindings::condition_vars(condition, &path.terminal.vars))
+        .map(|condition| super::super::bindings::vars_for(condition, &path.terminal.vars))
         .unwrap_or_default();
-    super::super::bindings::insert_vars_for(&mut scope, &path.terminal.vars, &required_vars)?;
+    super::super::bindings::bind_vars(&mut scope, &path.terminal.vars, &required_vars)?;
     Ok(scope)
 }
 

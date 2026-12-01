@@ -27,7 +27,7 @@
 - [x] 5.1 Add bulk-load parity and validation tests.
 - [x] 5.2 Add unrelated-path preservation and unrelated-Fact lifecycle tests.
 - [x] 5.3 Add quantified earlier-candidate update/retract differential tests.
-- [x] 5.4 Keep randomized lifecycle, ordering, strict-error, and cardinality parity passing.
+- [x] 5.4 Keep randomized lifecycle, ordering, strict-error, and mode parity passing.
 
 ## 6. Measurement and Documentation
 

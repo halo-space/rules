@@ -3,8 +3,10 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use flows::{
-    BoxFuture, CancellationToken, Component, Context, Error, ErrorCode, ExecutionContext, Factory,
-    Message, Outcome, Plan, Registry, Route, RunOptions, Runner,
+    BoxFuture, Component, Context, Error, ErrorCode, Factory, Message, Outcome, Plan, Registry,
+    Route, Runner,
+    flow::Context as FlowContext,
+    run::{Cancellation, Options},
 };
 use serde_json::{Value, json};
 
@@ -27,7 +29,7 @@ impl Component for ContextReporter {
         &[]
     }
 
-    fn execute<'a>(&'a self, context: &'a ExecutionContext<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, context: &'a FlowContext<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             context.check()?;
             let tenant = context.get("tenant").cloned().unwrap_or(Value::Null);
@@ -61,12 +63,12 @@ fn main() -> Result<(), Box<dyn StdError>> {
     let completion = output.completions().first().expect("one completion");
     assert_eq!(completion.message().payload()["tenant"], json!("tenant-a"));
 
-    let cancellation = CancellationToken::new();
+    let cancellation = Cancellation::new();
     cancellation.cancel();
     let error = pollster::block_on(runner.run_with_options(
         Context::new(),
         Message::new(json!({})),
-        RunOptions::new().with_cancellation(cancellation),
+        Options::new().with_cancellation(cancellation),
     ))
     .expect_err("cancelled runs must stop before dispatch");
     assert_eq!(error.code(), ErrorCode::Cancelled);

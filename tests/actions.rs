@@ -2,7 +2,7 @@ use rules::{Engine, Fact};
 use serde_json::json;
 
 #[test]
-fn assign_action_updates_fact_and_records_updated_fact() {
+fn assign_action_updates_fact_and_records_update() {
     let input = r#"
     {
       "schemaVersion": "1.0",
@@ -27,9 +27,9 @@ fn assign_action_updates_fact_and_records_updated_fact() {
         .expect("execute should work");
 
     assert_eq!(decision.matched.len(), 1);
-    assert_eq!(decision.updated_facts.len(), 1);
-    assert_eq!(decision.updated_facts[0].path, "order.riskLevel");
-    assert_eq!(decision.updated_facts[0].value, json!("high"));
+    assert_eq!(decision.updates.len(), 1);
+    assert_eq!(decision.updates[0].path, "order.riskLevel");
+    assert_eq!(decision.updates[0].value, json!("high"));
     assert_eq!(decision.facts[0].data["riskLevel"], json!("high"));
 }
 
@@ -266,7 +266,7 @@ fn matching_uses_input_snapshot_while_actions_observe_prior_assignments() {
       "rules": [
         {
           "id": "promote",
-          "salience": 20,
+          "rank": 20,
           "when": [
             { "type": "order", "as": "order", "where": "order.status == 'new'" }
           ],
@@ -276,7 +276,7 @@ fn matching_uses_input_snapshot_while_actions_observe_prior_assignments() {
         },
         {
           "id": "observe_selected_hit",
-          "salience": 10,
+          "rank": 10,
           "when": [
             { "type": "order", "as": "order", "where": "order.status == 'new'" }
           ],

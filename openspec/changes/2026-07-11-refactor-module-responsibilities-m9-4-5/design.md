@@ -39,9 +39,9 @@
 - `runtime/action.rs`: assign/event/invoke action behavior.
 - `runtime/template.rs`: compiled template rendering.
 - `runtime/bindings.rs`: Hit binding projection and Scope construction.
-- `runtime/matcher.rs`: scan matcher orchestration.
-- `runtime/matcher/lookup.rs`: execution-local Join lookup.
-- `runtime/matcher/budget.rs`: candidate and collection resource boundaries.
+- `runtime/match.rs`: scan matcher orchestration.
+- `runtime/match/lookup.rs`: execution-local Join lookup.
+- `runtime/match/budget.rs`: candidate and collection resource boundaries.
 - `runtime/network.rs`: candidate Network facade.
 - `runtime/network/topology.rs`: immutable Network topology.
 - `runtime/network/state.rs`: candidate propagation state.

@@ -4,7 +4,7 @@
 
 Bulk load and each lifecycle mutation SHALL count candidate visits across all
 paths rebuilt by that operation and SHALL fail before exceeding
-`max_candidate_visits`.
+`max_visits`.
 
 #### Scenario: affected-path update exceeds candidate visits
 

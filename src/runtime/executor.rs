@@ -36,7 +36,7 @@ pub(crate) fn execute_hits(
                     .with_path(path.clone())
                     .with_location(ErrorPhase::Action, path)
             })?;
-            ctx.stats_mut().actions_executed += 1;
+            ctx.stats_mut().actions += 1;
             if let Some(observer) = observer.as_deref_mut() {
                 observer.on_action(&hit.rule_id, action_index);
             }

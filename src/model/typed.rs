@@ -1,12 +1,12 @@
 use serde_json::Value;
 
-use super::{Cardinality, HitPolicy};
+use super::{Mode, Policy};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Typed {
     pub id: String,
     pub version: Option<String>,
-    pub hit_policy: HitPolicy,
+    pub policy: Policy,
     pub payloads: Vec<Payload>,
     pub rules: Vec<Rule>,
 }
@@ -23,7 +23,7 @@ pub(crate) struct Payload {
 pub(crate) struct Rule {
     pub id: String,
     pub enabled: bool,
-    pub salience: i32,
+    pub rank: i32,
     pub sequence: usize,
     pub when: Vec<Pattern>,
     pub actions: Vec<Action>,
@@ -40,7 +40,7 @@ pub(crate) struct Var {
 pub(crate) struct Pattern {
     pub fact_type: String,
     pub binding: String,
-    pub cardinality: Cardinality,
+    pub mode: Mode,
     pub where_expr: Option<String>,
 }
 

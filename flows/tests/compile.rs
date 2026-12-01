@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use flows::{
-    BoxFuture, Component, Error, ErrorCode, ExecutionContext, Factory, Limits, Message, Outcome,
-    Plan, Registry, Route,
+    BoxFuture, Component, Error, ErrorCode, Factory, Limits, Message, Outcome, Plan, Registry,
+    Route, flow::Context,
 };
 use serde_json::Value;
 
@@ -36,11 +36,7 @@ impl Component for Complete {
         &self.routes
     }
 
-    fn execute<'a>(
-        &'a self,
-        _context: &'a ExecutionContext<'a>,
-        message: Message,
-    ) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, _context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move { Ok(Outcome::Complete(message)) })
     }
 }

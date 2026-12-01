@@ -5,7 +5,7 @@ use crate::model::{Fact, Plan};
 use super::incremental::Matches;
 use super::input::validate_facts;
 use super::memory::Memory;
-use super::{apply_policy, evaluate_payloads, match_rules_with_payloads};
+use super::{apply_policy, eval_payloads, r#match};
 
 #[derive(Debug, Clone)]
 pub(crate) enum FactChange {
@@ -72,9 +72,9 @@ impl ScanOracle {
         }
 
         let memory = Memory::new(self.facts.clone());
-        let payloads = evaluate_payloads(plan.payloads())?;
-        let (hits, _) = match_rules_with_payloads(plan.rules(), &memory, limits, &payloads)?;
-        let hits = apply_policy(hits, plan.hit_policy())?;
+        let payloads = eval_payloads(plan.payloads())?;
+        let (hits, _) = r#match(plan.rules(), &memory, limits, &payloads)?;
+        let hits = apply_policy(hits, plan.policy())?;
         Matches::from_hits(&hits, &memory)
     }
 }

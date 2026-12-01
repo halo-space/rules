@@ -4,9 +4,10 @@ use rules::{Engine, Fact};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::flow::Context;
 use crate::{
-    BoxFuture, Component, Emission, Error, ErrorCode, ExecutionContext,
-    Factory as ComponentFactory, Message, Outcome, Registry, Route,
+    BoxFuture, Component, Emit, Error, ErrorCode, Factory as ComponentFactory, Message, Outcome,
+    Registry, Route,
 };
 
 pub const KIND: &str = "decision";
@@ -59,11 +60,7 @@ impl Component for Evaluator {
         &self.routes
     }
 
-    fn execute<'a>(
-        &'a self,
-        _context: &'a ExecutionContext<'a>,
-        message: Message,
-    ) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, _context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             let (payload, metadata) = message.into_parts();
             let facts: Vec<Fact> = serde_json::from_value(payload).map_err(|error| {
@@ -89,7 +86,7 @@ impl Component for Evaluator {
                     format!("cannot serialize decision: {error}"),
                 )
             })?;
-            Ok(Outcome::Emit(vec![Emission::new(
+            Ok(Outcome::Emit(vec![Emit::new(
                 Route::new(selected)?,
                 Message::with_metadata(payload, metadata),
             )]))

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::error::{Error, ErrorCode};
-use crate::model::{Cardinality, FactRef, Matched};
+use crate::model::{FactRef, Matched, Mode};
 
 use super::super::hit::{Bindings, Hit};
 use super::super::memory::FactHandle;
@@ -9,10 +9,10 @@ use super::super::policy::apply_policy;
 use super::budget::{
     clone_prefixes, expanded_count, push_bounded, reserve_bounded, visit_candidate,
 };
-use super::cardinality::{is_alpha_only, quantifier, quantifier_active};
 use super::keys::Evaluation as CandidateKey;
 use super::layout::{Path, PathId};
 use super::lookup::LookupIndex;
+use super::mode::{is_alpha_only, quantifier, quantifier_active};
 use super::predicate::{evaluate_condition, missing_handle_error};
 use super::store::State;
 
@@ -58,10 +58,10 @@ fn build_bindings(
     let mut bindings = Bindings::new();
     let mut handles = handles.iter();
     for stage in &path.patterns {
-        if stage.cardinality == Cardinality::One {
-            let handle = handles.next().ok_or_else(|| {
-                missing_handle_error("Hit is missing a cardinality-one FactHandle")
-            })?;
+        if stage.mode == Mode::One {
+            let handle = handles
+                .next()
+                .ok_or_else(|| missing_handle_error("Hit is missing a mode-one FactHandle"))?;
             if memory.fact(*handle).is_none() {
                 return Err(missing_handle_error("Hit FactHandle does not resolve"));
             }
@@ -77,7 +77,7 @@ fn build_bindings(
 impl State<'_> {
     pub(crate) fn snapshot(&self) -> Result<Matches, Error> {
         let mut hits = Vec::new();
-        let mut candidate_visits = 0usize;
+        let mut visits = 0usize;
         let mut lookups: std::collections::HashMap<(PathId, usize), Option<LookupIndex>> =
             std::collections::HashMap::new();
 
@@ -88,37 +88,36 @@ impl State<'_> {
                     break;
                 }
                 let stage = &path.patterns[pattern_index];
-                prefixes = match (stage.cardinality, is_alpha_only(stage.condition.as_ref())) {
-                    (Cardinality::One, true) => self.settle_alpha_one(
+                prefixes = match (stage.mode, is_alpha_only(stage.condition.as_ref())) {
+                    (Mode::One, true) => self.settle_alpha_one(
                         path_index,
                         path,
                         pattern_index,
                         &prefixes,
-                        &mut candidate_visits,
+                        &mut visits,
                     )?,
-                    (Cardinality::One, false) => self.settle_one(
+                    (Mode::One, false) => self.settle_one(
                         path_index,
                         path,
                         pattern_index,
                         &prefixes,
                         &mut lookups,
-                        &mut candidate_visits,
+                        &mut visits,
                     )?,
-                    (Cardinality::Exists | Cardinality::Not, true) => self
-                        .settle_alpha_quantified(
-                            path_index,
-                            path,
-                            pattern_index,
-                            &prefixes,
-                            &mut candidate_visits,
-                        )?,
-                    (Cardinality::Exists | Cardinality::Not, false) => self.settle_quantified(
+                    (Mode::Exists | Mode::Not, true) => self.settle_alpha_quantified(
+                        path_index,
+                        path,
+                        pattern_index,
+                        &prefixes,
+                        &mut visits,
+                    )?,
+                    (Mode::Exists | Mode::Not, false) => self.settle_quantified(
                         path_index,
                         path,
                         pattern_index,
                         &prefixes,
                         &mut lookups,
-                        &mut candidate_visits,
+                        &mut visits,
                     )?,
                 };
             }
@@ -129,7 +128,7 @@ impl State<'_> {
                 hits.push(Hit {
                     rule_index: path.terminal.rule_index,
                     rule_id: path.terminal.rule_id.clone(),
-                    salience: path.terminal.salience,
+                    rank: path.terminal.rank,
                     sequence: path.terminal.sequence,
                     binding_sequence,
                     bindings: build_bindings(path, &handles, &self.memory)
@@ -138,7 +137,7 @@ impl State<'_> {
             }
         }
 
-        let hits = apply_policy(hits, self.index.hit_policy)?;
+        let hits = apply_policy(hits, self.index.policy)?;
         Matches::from_hits(&hits, &self.memory)
     }
 
@@ -148,16 +147,12 @@ impl State<'_> {
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
-        candidate_visits: &mut usize,
+        visits: &mut usize,
     ) -> Result<Vec<Vec<FactHandle>>, Error> {
         let stage = &path.patterns[pattern_index];
         let mut matched = Vec::new();
         for handle in self.memory.candidate_handles(&stage.fact_type) {
-            visit_candidate(
-                candidate_visits,
-                self.limits.max_candidate_visits,
-                &path.terminal.rule_id,
-            )?;
+            visit_candidate(visits, self.limits.max_visits, &path.terminal.rule_id)?;
             if self
                 .alpha_result(path_index, pattern_index, *handle, path)
                 .map_err(|error| error.with_rule_id(path.terminal.rule_id.clone()))?
@@ -199,7 +194,7 @@ impl State<'_> {
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
         lookups: &mut std::collections::HashMap<(PathId, usize), Option<LookupIndex>>,
-        candidate_visits: &mut usize,
+        visits: &mut usize,
     ) -> Result<Vec<Vec<FactHandle>>, Error> {
         let stage = &path.patterns[pattern_index];
         let mut next = Vec::new();
@@ -208,11 +203,7 @@ impl State<'_> {
                 .snapshot_lookup_candidates(path_index, pattern_index, prefix, lookups)
                 .unwrap_or_else(|| self.memory.candidate_handles(&stage.fact_type).to_vec());
             for candidate in &candidates {
-                visit_candidate(
-                    candidate_visits,
-                    self.limits.max_candidate_visits,
-                    &path.terminal.rule_id,
-                )?;
+                visit_candidate(visits, self.limits.max_visits, &path.terminal.rule_id)?;
                 let key = CandidateKey {
                     rule_index: path.terminal.rule_index,
                     pattern_index,
@@ -250,20 +241,16 @@ impl State<'_> {
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
-        candidate_visits: &mut usize,
+        visits: &mut usize,
     ) -> Result<Vec<Vec<FactHandle>>, Error> {
         let stage = &path.patterns[pattern_index];
-        let quantifier = quantifier(stage.cardinality).ok_or_else(|| {
-            missing_handle_error("cardinality-one Pattern reached quantified settling")
+        let quantifier = quantifier(stage.mode).ok_or_else(|| {
+            missing_handle_error("mode-one Pattern reached quantified settling")
                 .with_rule_id(path.terminal.rule_id.clone())
         })?;
         let mut found = false;
         for candidate in self.memory.candidate_handles(&stage.fact_type) {
-            visit_candidate(
-                candidate_visits,
-                self.limits.max_candidate_visits,
-                &path.terminal.rule_id,
-            )?;
+            visit_candidate(visits, self.limits.max_visits, &path.terminal.rule_id)?;
             if self
                 .alpha_result(path_index, pattern_index, *candidate, path)
                 .map_err(|error| error.with_rule_id(path.terminal.rule_id.clone()))?
@@ -288,11 +275,11 @@ impl State<'_> {
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
         lookups: &mut std::collections::HashMap<(PathId, usize), Option<LookupIndex>>,
-        candidate_visits: &mut usize,
+        visits: &mut usize,
     ) -> Result<Vec<Vec<FactHandle>>, Error> {
         let stage = &path.patterns[pattern_index];
-        let quantifier = quantifier(stage.cardinality).ok_or_else(|| {
-            missing_handle_error("cardinality-one Pattern reached quantified settling")
+        let quantifier = quantifier(stage.mode).ok_or_else(|| {
+            missing_handle_error("mode-one Pattern reached quantified settling")
                 .with_rule_id(path.terminal.rule_id.clone())
         })?;
         let mut next = Vec::new();
@@ -302,11 +289,7 @@ impl State<'_> {
                 .snapshot_lookup_candidates(path_index, pattern_index, prefix, lookups)
                 .unwrap_or_else(|| self.memory.candidate_handles(&stage.fact_type).to_vec());
             for candidate in &candidates {
-                visit_candidate(
-                    candidate_visits,
-                    self.limits.max_candidate_visits,
-                    &path.terminal.rule_id,
-                )?;
+                visit_candidate(visits, self.limits.max_visits, &path.terminal.rule_id)?;
                 let key = CandidateKey {
                     rule_index: path.terminal.rule_index,
                     pattern_index,

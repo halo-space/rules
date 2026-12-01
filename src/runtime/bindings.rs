@@ -64,10 +64,10 @@ pub(super) fn scope<'a>(
 
 pub(super) fn insert_vars(scope: &mut Scope<'_>, vars: &[compiled::Var]) -> Result<(), Error> {
     let required = vars.iter().map(|var| var.name.clone()).collect::<Vec<_>>();
-    insert_vars_for(scope, vars, &required).map(|_| ())
+    bind_vars(scope, vars, &required).map(|_| ())
 }
 
-pub(super) fn insert_vars_for(
+pub(super) fn bind_vars(
     scope: &mut Scope<'_>,
     vars: &[compiled::Var],
     required: &[String],
@@ -110,10 +110,7 @@ pub(super) fn insert_vars_for(
     Ok(inserted)
 }
 
-pub(super) fn condition_vars(
-    condition: &compiled::Condition,
-    vars: &[compiled::Var],
-) -> Vec<String> {
+pub(super) fn vars_for(condition: &compiled::Condition, vars: &[compiled::Var]) -> Vec<String> {
     let var_names = vars
         .iter()
         .map(|var| var.name.as_str())

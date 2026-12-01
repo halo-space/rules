@@ -4,7 +4,7 @@
 
 The current implementation is behaviorally stable, but several files combine
 multiple ownership boundaries. `compiler.rs`, `expression/eval.rs`,
-`runtime/matcher.rs`, and especially `runtime/network.rs` each contain
+`runtime/match.rs`, and especially `runtime/network.rs` each contain
 orchestration, domain logic, optimization state, resource accounting, and
 tests. Runtime modules also import Fact validation from `engine`, reversing the
 intended dependency direction.

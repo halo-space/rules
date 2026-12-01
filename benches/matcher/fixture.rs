@@ -140,7 +140,7 @@ pub(super) const EXISTS: &str = r#"
         {
           "type": "signal",
           "as": "signal",
-          "cardinality": "exists",
+          "mode": "exists",
           "where": "signal.enabled == true"
         }
       ],
@@ -162,7 +162,7 @@ pub(super) const NOT: &str = r#"
         {
           "type": "signal",
           "as": "signal",
-          "cardinality": "not",
+          "mode": "not",
           "where": "signal.blocked == true"
         }
       ],

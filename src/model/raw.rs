@@ -1,6 +1,8 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
+use crate::schema::Version;
+
 pub(crate) fn non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -12,7 +14,8 @@ where
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Raw {
-    pub schema_version: String,
+    #[serde(rename = "schemaVersion")]
+    pub schema: Version,
     pub id: String,
     #[serde(default, deserialize_with = "non_null")]
     pub version: Option<String>,
@@ -23,7 +26,7 @@ pub(crate) struct Raw {
     #[serde(default, deserialize_with = "non_null")]
     pub mode: Option<String>,
     #[serde(default, deserialize_with = "non_null")]
-    pub hit_policy: Option<String>,
+    pub policy: Option<String>,
     #[serde(default)]
     pub imports: Vec<Value>,
     #[serde(default)]
@@ -57,7 +60,7 @@ pub(crate) struct Rule {
     #[serde(default, deserialize_with = "non_null")]
     pub enabled: Option<bool>,
     #[serde(default, deserialize_with = "non_null")]
-    pub salience: Option<i32>,
+    pub rank: Option<i32>,
     pub agenda_group: Option<String>,
     pub activation_group: Option<String>,
     #[serde(default, deserialize_with = "non_null")]

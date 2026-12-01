@@ -14,7 +14,7 @@
 - [x] Extend ScanOracle lifecycle replay and compare current Hits after every
   mutation.
 - [x] Add deterministic lifecycle tests for joins, unrelated prefixes,
-  cardinality witnesses, errors, ordering, and duplicate identities.
+  mode witnesses, errors, ordering, and duplicate identities.
 - [x] Add seeded randomized lifecycle differential tests.
 - [x] Keep `Engine::execute` on the scan matcher and Network test-only.
 - [x] Run focused and full verification.

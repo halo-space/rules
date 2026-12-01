@@ -26,7 +26,7 @@ pub struct Limits {
     /// Maximum Facts accepted by one execution.
     pub max_facts: usize,
     /// Maximum matcher candidate visits across one execution.
-    pub max_candidate_visits: usize,
+    pub max_visits: usize,
     /// Maximum partial bindings materialized after one Pattern.
     pub max_bindings: usize,
     /// Maximum aggregate hits materialized before hit policy runs.
@@ -41,10 +41,10 @@ pub struct Limits {
     pub max_fact_bytes: usize,
     /// Maximum events produced by one execution.
     pub max_events: usize,
-    /// Maximum invocations produced by one execution.
-    pub max_invocations: usize,
-    /// Maximum updated facts recorded by one execution.
-    pub max_updated_facts: usize,
+    /// Maximum commands produced by one execution.
+    pub max_commands: usize,
+    /// Maximum updates recorded by one execution.
+    pub max_updates: usize,
     /// Maximum serialized bytes in the returned Decision.
     pub max_decision_bytes: usize,
 }
@@ -63,7 +63,7 @@ impl Default for Limits {
             max_expression_depth: 64,
             max_expression_nodes: 4_096,
             max_facts: 1_000_000,
-            max_candidate_visits: 10_000_000,
+            max_visits: 10_000_000,
             max_bindings: 100_000,
             max_hits: 100_000,
             max_evaluations: 1_000_000,
@@ -71,8 +71,8 @@ impl Default for Limits {
             max_dependencies: 4_000_000,
             max_fact_bytes: 4 * 1024 * 1024,
             max_events: 100_000,
-            max_invocations: 100_000,
-            max_updated_facts: 100_000,
+            max_commands: 100_000,
+            max_updates: 100_000,
             max_decision_bytes: 32 * 1024 * 1024,
         }
     }
@@ -87,7 +87,7 @@ pub(crate) fn resource_limit_error(resource: &str, maximum: usize, attempted: us
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct CompilationLimits {
+pub(crate) struct CompileLimits {
     pub(crate) rule_bytes: usize,
     pub(crate) rules: usize,
     pub(crate) patterns: usize,
@@ -101,8 +101,8 @@ pub(crate) struct CompilationLimits {
 }
 
 impl Limits {
-    pub(crate) const fn compilation(self) -> CompilationLimits {
-        CompilationLimits {
+    pub(crate) const fn compilation(self) -> CompileLimits {
+        CompileLimits {
             rule_bytes: self.max_rule_bytes,
             rules: self.max_rules,
             patterns: self.max_patterns,

@@ -2,11 +2,11 @@
   "schemaVersion": "1.0",
   "id": "order_decision_workflow",
   "version": "2026-07-11",
-  "hitPolicy": "all",
+  "policy": "all",
   "rules": [
     {
       "id": "evaluate_order_risk",
-      "salience": 100,
+      "rank": 100,
       "when": [
         {
           "type": "tenant",
@@ -25,7 +25,7 @@
         {
           "type": "signal",
           "as": "blockedSignal",
-          "cardinality": "not",
+          "mode": "not",
           "where": "blockedSignal.orderId == order.id && blockedSignal.blocked == true"
         }
       ],
@@ -59,7 +59,7 @@
     },
     {
       "id": "record_user_signal",
-      "salience": 50,
+      "rank": 50,
       "when": [
         {
           "type": "user",
@@ -68,7 +68,7 @@
         {
           "type": "signal",
           "as": "signal",
-          "cardinality": "exists",
+          "mode": "exists",
           "where": "signal.userId == user.id && signal.score >= 80"
         }
       ],

@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use crate::model::{HitPolicy, Plan, compiled};
+use crate::model::{Plan, Policy, compiled};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CompileError {
@@ -20,7 +20,7 @@ pub(super) struct Entry {
 pub(crate) struct Index {
     pub(super) entries: HashMap<String, Vec<Entry>>,
     pub(super) paths: Vec<Path>,
-    pub(super) hit_policy: HitPolicy,
+    pub(super) policy: Policy,
     pub(super) payloads: Vec<compiled::Payload>,
 }
 
@@ -34,7 +34,7 @@ pub(super) struct Path {
 pub(super) struct Stage {
     pub(super) fact_type: String,
     pub(super) binding: String,
-    pub(super) cardinality: crate::model::Cardinality,
+    pub(super) mode: crate::model::Mode,
     pub(super) condition: Option<compiled::Condition>,
 }
 
@@ -42,7 +42,7 @@ pub(super) struct Stage {
 pub(super) struct Terminal {
     pub(super) rule_index: usize,
     pub(super) rule_id: String,
-    pub(super) salience: i32,
+    pub(super) rank: i32,
     pub(super) sequence: usize,
     pub(super) vars: Vec<compiled::Var>,
 }
@@ -72,7 +72,7 @@ impl Index {
                 patterns.push(Stage {
                     fact_type: pattern.fact_type.clone(),
                     binding: pattern.binding.clone(),
-                    cardinality: pattern.cardinality,
+                    mode: pattern.mode,
                     condition: pattern.condition.clone(),
                 });
             }
@@ -81,7 +81,7 @@ impl Index {
                 terminal: Terminal {
                     rule_index,
                     rule_id: rule.id.clone(),
-                    salience: rule.salience,
+                    rank: rule.rank,
                     sequence: rule.sequence,
                     vars: rule.vars.clone(),
                 },
@@ -91,7 +91,7 @@ impl Index {
         Ok(Self {
             entries,
             paths,
-            hit_policy: plan.hit_policy(),
+            policy: plan.policy(),
             payloads: plan.payloads().to_vec(),
         })
     }

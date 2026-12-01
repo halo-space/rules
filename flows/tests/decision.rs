@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use flows::{
-    BoxFuture, Component, Error, ExecutionContext, Factory, Message, Outcome, Plan, Registry,
-    Route, Runner, decision,
+    BoxFuture, Component, Error, Factory, Message, Outcome, Plan, Registry, Route, Runner,
+    decision, flow::Context,
 };
 use serde_json::{Value, json};
 
@@ -21,11 +21,7 @@ impl Component for Sink {
         &[]
     }
 
-    fn execute<'a>(
-        &'a self,
-        _context: &'a ExecutionContext<'a>,
-        message: Message,
-    ) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, _context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move { Ok(Outcome::Complete(message)) })
     }
 }

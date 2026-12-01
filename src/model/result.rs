@@ -12,7 +12,7 @@ pub struct Decision {
     pub version: Option<String>,
     pub matched: Vec<Matched>,
     pub events: Vec<Event>,
-    pub updated_facts: Vec<UpdatedFact>,
+    pub updates: Vec<UpdatedFact>,
     pub invocations: Vec<Invocation>,
     pub facts: Vec<Fact>,
     /// Deterministic counters collected during this execution.
@@ -24,25 +24,25 @@ pub struct Decision {
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionStats {
     /// Number of enabled rules considered by the matcher.
-    pub rules_considered: usize,
+    pub rules: usize,
     /// Number of patterns in the considered rules.
-    pub patterns_considered: usize,
+    pub patterns: usize,
     /// Number of candidate facts evaluated by the matcher.
-    pub candidate_visits: usize,
+    pub visits: usize,
     /// Number of intermediate bindings materialized.
-    pub bindings_produced: usize,
+    pub bindings: usize,
     /// Number of hits produced before hit policy filtering.
-    pub hits_produced: usize,
+    pub hits: usize,
     /// Number of hits selected by hit policy.
     pub selected_hits: usize,
     /// Number of actions completed successfully.
-    pub actions_executed: usize,
+    pub actions: usize,
     /// Number of events produced.
-    pub events_produced: usize,
-    /// Number of invocations produced.
-    pub invocations_produced: usize,
+    pub events: usize,
+    /// Number of commands produced.
+    pub commands: usize,
     /// Number of fact updates recorded.
-    pub updated_facts: usize,
+    pub updates: usize,
 }
 
 impl Decision {
@@ -52,7 +52,7 @@ impl Decision {
         version: Option<String>,
         matched: Vec<Matched>,
         events: Vec<Event>,
-        updated_facts: Vec<UpdatedFact>,
+        updates: Vec<UpdatedFact>,
         invocations: Vec<Invocation>,
         facts: Vec<Fact>,
         stats: ExecutionStats,
@@ -62,7 +62,7 @@ impl Decision {
             version,
             matched,
             events,
-            updated_facts,
+            updates,
             invocations,
             facts,
             stats,

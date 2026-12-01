@@ -1,4 +1,4 @@
-- [x] Add public RunOptions and CancellationToken APIs.
+- [x] Add public run::Options and run::Cancellation APIs.
 - [x] Add structured cancellation and deadline errors.
 - [x] Check controls before and after component execution.
 - [x] Add boundary and no-dispatch regression coverage.

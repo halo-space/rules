@@ -41,11 +41,11 @@ fn engine_from_json_execute_returns_decision() {
     assert_eq!(decision.matched.len(), 1);
     assert_eq!(decision.matched[0].rule_id, "high_risk_order");
     assert_eq!(decision.events.len(), 0);
-    assert_eq!(decision.updated_facts.len(), 0);
+    assert_eq!(decision.updates.len(), 0);
     assert_eq!(decision.invocations.len(), 0);
-    assert_eq!(decision.stats.rules_considered, 1);
-    assert_eq!(decision.stats.patterns_considered, 1);
-    assert_eq!(decision.stats.hits_produced, 1);
+    assert_eq!(decision.stats.rules, 1);
+    assert_eq!(decision.stats.patterns, 1);
+    assert_eq!(decision.stats.hits, 1);
     assert_eq!(decision.stats.selected_hits, 1);
 }
 
@@ -355,12 +355,12 @@ fn invalid_where_expression_returns_error() {
 }
 
 #[test]
-fn invalid_hit_policy_returns_invalid_schema() {
+fn invalid_policy_returns_invalid_schema() {
     let input = r#"
     {
       "schemaVersion": "1.0",
       "id": "order_risk_rules",
-      "hitPolicy": "unknown",
+      "policy": "unknown",
       "rules": []
     }
     "#;
@@ -396,22 +396,22 @@ fn duplicate_pattern_binding_returns_error() {
 }
 
 #[test]
-fn policy_sorts_by_salience_desc_then_sequence_asc() {
+fn policy_sorts_by_rank_desc_then_sequence_asc() {
     let input = r#"
     {
       "schemaVersion": "1.0",
       "id": "policy_rules",
-      "hitPolicy": "all",
+      "policy": "all",
       "rules": [
         {
           "id": "low",
-          "salience": 1,
+          "rank": 1,
           "when": [{ "type": "order", "as": "order", "where": "order.amount >= 1" }],
           "then": []
         },
         {
           "id": "high",
-          "salience": 10,
+          "rank": 10,
           "when": [{ "type": "order", "as": "order", "where": "order.amount >= 1" }],
           "then": []
         }
@@ -434,22 +434,22 @@ fn policy_sorts_by_salience_desc_then_sequence_asc() {
 }
 
 #[test]
-fn hit_policy_first_keeps_first_hit() {
+fn policy_first_keeps_first_hit() {
     let input = r#"
     {
       "schemaVersion": "1.0",
       "id": "policy_rules",
-      "hitPolicy": "first",
+      "policy": "first",
       "rules": [
         {
           "id": "low",
-          "salience": 1,
+          "rank": 1,
           "when": [{ "type": "order", "as": "order", "where": "order.amount >= 1" }],
           "then": []
         },
         {
           "id": "high",
-          "salience": 10,
+          "rank": 10,
           "when": [{ "type": "order", "as": "order", "where": "order.amount >= 1" }],
           "then": []
         }
@@ -467,28 +467,28 @@ fn hit_policy_first_keeps_first_hit() {
 }
 
 #[test]
-fn hit_policy_priority_keeps_highest_salience_hits() {
+fn policy_priority_keeps_highest_rank_hits() {
     let input = r#"
     {
       "schemaVersion": "1.0",
       "id": "policy_rules",
-      "hitPolicy": "priority",
+      "policy": "priority",
       "rules": [
         {
           "id": "low",
-          "salience": 1,
+          "rank": 1,
           "when": [{ "type": "order", "as": "order", "where": "order.amount >= 1" }],
           "then": []
         },
         {
           "id": "high_a",
-          "salience": 10,
+          "rank": 10,
           "when": [{ "type": "order", "as": "order", "where": "order.amount >= 1" }],
           "then": []
         },
         {
           "id": "high_b",
-          "salience": 10,
+          "rank": 10,
           "when": [{ "type": "order", "as": "order", "where": "order.amount >= 1" }],
           "then": []
         }
@@ -511,12 +511,12 @@ fn hit_policy_priority_keeps_highest_salience_hits() {
 }
 
 #[test]
-fn hit_policy_unique_rejects_multiple_hits() {
+fn policy_unique_rejects_multiple_hits() {
     let input = r#"
     {
       "schemaVersion": "1.0",
       "id": "policy_rules",
-      "hitPolicy": "unique",
+      "policy": "unique",
       "rules": [
         {
           "id": "rule_a",
@@ -537,5 +537,5 @@ fn hit_policy_unique_rejects_multiple_hits() {
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect_err("unique should reject multiple hits");
 
-    assert_eq!(error.code(), &ErrorCode::HitPolicyConflict);
+    assert_eq!(error.code(), &ErrorCode::PolicyConflict);
 }

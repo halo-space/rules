@@ -5,7 +5,7 @@
 ### Requirement: stateless incremental matching honors existing limits
 
 An incremental backend used by `Engine::execute` SHALL enforce `max_facts`,
-`max_candidate_visits`, `max_bindings`, and `max_hits` without silently
+`max_visits`, `max_bindings`, and `max_hits` without silently
 truncating matching results.
 
 #### Scenario: incremental binding growth exceeds the limit

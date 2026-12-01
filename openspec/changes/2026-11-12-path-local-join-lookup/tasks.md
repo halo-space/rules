@@ -1,5 +1,5 @@
 - [x] Add a path-local equality lookup cache to incremental State.
 - [x] Invalidate affected path caches across lifecycle mutations and rollback.
-- [x] Route one-cardinality candidate selection through the cache with fallback.
+- [x] Route one-mode candidate selection through the cache with fallback.
 - [x] Add differential and invalidation regression coverage.
 - [x] Run formatting, tests, strict OpenSpec validation, and diff checks.

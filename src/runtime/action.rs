@@ -52,7 +52,7 @@ fn execute_assign(
         (fact.fact_type.clone(), fact.id.clone())
     };
 
-    ctx.push_updated_fact(UpdatedFact {
+    ctx.push_update(UpdatedFact {
         fact_type,
         id: fact_id,
         path: target.to_owned(),

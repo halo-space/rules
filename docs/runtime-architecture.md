@@ -136,7 +136,7 @@ pub struct Limits {
     pub max_expression_depth: usize,
     pub max_expression_nodes: usize,
     pub max_facts: usize,
-    pub max_candidate_visits: usize,
+    pub max_visits: usize,
     pub max_bindings: usize,
     pub max_hits: usize,
 }
@@ -145,12 +145,12 @@ pub struct Limits {
 表达式限制逐表达式执行，覆盖 Pattern、assign、event payload 和 invoke args。当前规则定义
 作为受控配置，不限制 Rule JSON 总字节、rule 数量或总 AST 节点数。
 
-`max_facts` 在构建 Memory 前限制一次输入的 Fact 数量；`max_candidate_visits` 跨本次执行的
+`max_facts` 在构建 Memory 前限制一次输入的 Fact 数量；`max_visits` 跨本次执行的
 全部规则累计 matcher 检查 candidate 和构建 Join lookup 的次数。`max_bindings` 限制单条
 规则每个 Pattern 后的中间 binding 集合，`max_hits` 限制 Policy 之前所有规则的聚合 Hit。
 超限返回 `ResourceLimitExceeded`，不截断 Decision。
 
-当前默认执行值为 `max_facts = 1_000_000`、`max_candidate_visits = 10_000_000`、
+当前默认执行值为 `max_facts = 1_000_000`、`max_visits = 10_000_000`、
 `max_bindings = 100_000`、`max_hits = 100_000`；宿主可以按部署资源显式覆盖。
 
 ### 3.2 Raw
@@ -168,14 +168,14 @@ Raw 是 JSON 反序列化后的原始结构。
 
 ```text
 Raw
-  schemaVersion: string
+  schema: schema::Version
   id: string
-  hitPolicy: string
+  policy: string
   rules: raw::Rule[]
 
 raw::Rule
   id: string
-  salience: int
+  rank: int
   when: JSON[]
   then: JSON[]
 ```
@@ -260,7 +260,7 @@ Context
   payloads
   matched
   events
-  updatedFacts
+  updates
   invocations
 ```
 
@@ -314,7 +314,7 @@ Hit 表示一条规则的一组 fact 绑定已经命中，等待 hit policy 筛�
 ```text
 Hit
   ruleId
-  salience
+  rank
   sequence
   bindingSequence
   bindings: map<string, FactRef>
@@ -346,12 +346,12 @@ Hit
 
 ```text
 mode = stateless
-hitPolicy = all
+policy = all
 rule.enabled = true
-rule.salience = 0
+rule.rank = 0
 rule.noLoop = false
 pattern.where = true
-pattern.cardinality = one
+pattern.mode = one
 ```
 
 输出：Typed。
@@ -403,7 +403,7 @@ pattern.cardinality = one
 2. 创建 Context，并构建 Memory、内部 FactHandle 和 fact type index。
 3. 遍历 Plan.rules，对每条 rule 执行有 candidate visit 预算的多事实匹配。
 4. 生成 Hits。
-5. 根据 hitPolicy 和 policy 排序选择 Hits。
+5. 根据 policy 和 policy 排序选择 Hits。
 6. 执行 Actions，并通过可选 `Observer` 发出生命周期事件。
 7. 返回 Decision。
 ```
@@ -463,7 +463,7 @@ matchRule(rule, memory):
 - `exists` / `not` 的 Alpha 判断保持候选顺序和短路行为。
 - 每组最终 binding 生成一个 Hit。
 - fact 数量在 Memory 建索引前检查 `max_facts`。
-- candidate 检查和 Join lookup 建 bucket 跨全部规则累计检查 `max_candidate_visits`。
+- candidate 检查和 Join lookup 建 bucket 跨全部规则累计检查 `max_visits`。
 - binding 展开使用 checked arithmetic，并在分配和成功追加前检查 `max_bindings`。
 
 ### M9.4 test-only incremental matcher
@@ -473,7 +473,7 @@ matchRule(rule, memory):
 不可变的 rule-local path；State 保存 execution-owned Memory、FactHandle、candidate evaluation
 和 quantified frontier。
 
-只有 cardinality one 会把 handle 追加到 bound prefix。`exists/not` 使用
+只有 mode one 会把 handle 追加到 bound prefix。`exists/not` 使用
 `rule index + Pattern position + ordered one-handle prefix` 标识独立 frontier，状态为 open cursor、
 首个 witness 或首个 strict failure；witness 不进入后续 binding 或 Hit。纯 Alpha 量词共享候选
 结果，Join 量词按 incoming prefix 独立推进。
@@ -483,7 +483,7 @@ insert 按 Fact type 和 Pattern position 路由。`exists` 在首个 witness �
 strict error 之后的候选保持未求值，避免暴露本应被短路的错误。连续的 leading `not` frontier
 在 State 初始化时建立，因此空 Fact 集也保持扫描器语义。
 
-snapshot 按扫描器的规则顺序和 Pattern 展开顺序结算 `max_candidate_visits`、
+snapshot 按扫描器的规则顺序和 Pattern 展开顺序结算 `max_visits`、
 `max_bindings`、`max_hits`，然后复用现有 hit policy。ScanOracle 覆盖初始插入、后续插入、
 迟到的前后 Pattern、量词激活/失效、重复类型、错误顺序和资源边界。
 
@@ -512,7 +512,7 @@ usage 维护共享 live-state limits，不再从 State 级 map 中扫描和筛�
 到 100 时，quick benchmark 约从 5.45 毫秒变为 5.65 毫秒。随后在同一个 path ownership
 边界内增加了 stage-local equality Join lookup：索引在路径重建时失效并按当前 Memory 惰性
 重建；不满足稳定 scalar/composite key 形状的候选集合继续走完整扫描。snapshot 和 lifecycle
-propagation 共用该候选选择语义，`max_candidate_visits` 统计实际 predicate candidate。
+propagation 共用该候选选择语义，`max_visits` 统计实际 predicate candidate。
 
 ## 7. Hit Policy
 
@@ -521,18 +521,18 @@ Policy 输入是 Hits。
 排序规则：
 
 ```text
-1. salience 降序。
+1. rank 降序。
 2. rule sequence 升序。
 3. binding sequence 升序。
 ```
 
-hitPolicy 处理：
+policy 处理：
 
-| hitPolicy | 处理方式 |
+| policy | 处理方式 |
 |---|---|
 | `all` | 执行全部 hits |
 | `first` | 只执行排序后的第一个 hit |
-| `priority` | 执行最高 salience 的 hits |
+| `priority` | 执行最高 rank 的 hits |
 | `unique` | 如果命中数量大于 1，返回冲突错误 |
 
 activationGroup 处理：
@@ -583,7 +583,7 @@ Action Executor 负责执行 then actions。
     }
   ],
   "events": [],
-  "updatedFacts": [],
+  "updates": [],
   "invocations": [],
   "facts": []
 }
@@ -597,7 +597,7 @@ Action Executor 负责执行 then actions。
 | `version` | 规则集版本 |
 | `matched` | 已执行的规则及其 fact bindings |
 | `events` | event 产生的事件 |
-| `updatedFacts` | assign 修改过的 facts |
+| `updates` | assign 修改过的 facts |
 | `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
 
@@ -634,7 +634,7 @@ rules.execute.finish
 | `fact.count` | 输入 fact 数量 |
 | `hit.count` | hit 数量 |
 | `action.type` | action 类型 |
-| `hit_policy` | 命中策略 |
+| `policy` | 命中策略 |
 | `error.code` | 错误码 |
 
 说明：
@@ -651,7 +651,7 @@ Plan 缓存由调用方显式创建和持有，不使用进程共享状态。`En
 缓存 key：
 
 ```text
-rulesetId + schemaVersion + BLAKE3(canonicalJson) + compilationLimits
+rulesetId + schema::Version + BLAKE3(canonicalJson) + compile_limits
 ```
 
 Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表示。缓存使用有界 LRU，
@@ -659,7 +659,7 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 并发 miss 可以在锁外重复编译，写入时统一返回先进入缓存的 Plan。
 
 四项表达式编译限制进入 cache key，防止宽松配置下的 Plan 绕过后续严格构建请求。
-`max_facts`、`max_candidate_visits`、`max_bindings` 和 `max_hits` 不改变 Plan，由每个
+`max_facts`、`max_visits`、`max_bindings` 和 `max_hits` 不改变 Plan，由每个
 Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 
 以下对象不缓存：

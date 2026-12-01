@@ -86,7 +86,7 @@ fn decision_json_matches_public_contract() {
     assert_eq!(value["id"], json!("decision_rules"));
     assert_eq!(value["version"], json!("1"));
     assert!(value.get("matched").is_some());
-    assert!(value.get("updatedFacts").is_some());
+    assert!(value.get("updates").is_some());
     assert!(value.get("invocations").is_some());
     assert!(value.get("facts").is_some());
     assert!(value.get("rulesetId").is_none());

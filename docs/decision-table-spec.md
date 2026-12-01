@@ -52,7 +52,7 @@ Table Metadata
   - table id
   - table name
   - hit policy
-  - default salience
+  - default rank
 
 Column Definitions
   - condition columns
@@ -77,7 +77,7 @@ Rows
 
 | RuleSet | order_discount_rules |  |  |  |  |
 |---|---|---|---|---|---|
-| HitPolicy | all |  |  |  |  |
+| Policy | all |  |  |  |  |
 | DefaultSalience | 0 |  |  |  |  |
 | ColumnType | metadata | condition | condition | action | action |
 | Field | rule.name | user.level | order.amount | assign:order.discount | event:DiscountApplied |
@@ -92,7 +92,7 @@ Rows
 {
   "id": "order_discount_rules",
   "name": "订单折扣规则",
-  "hitPolicy": "all",
+  "policy": "all",
   "defaultSalience": 0,
   "columns": [],
   "rows": []
@@ -111,7 +111,7 @@ Excel/CSV/在线表格最终都应先解析成这个中间结构，再编译成 
   "id": "order_discount_rules",
   "name": "订单折扣规则",
   "description": "按用户等级和订单金额计算折扣",
-  "hitPolicy": "all",
+  "policy": "all",
   "defaultSalience": 0,
   "columns": [],
   "rows": [],
@@ -127,7 +127,7 @@ Excel/CSV/在线表格最终都应先解析成这个中间结构，再编译成 
 | `id` | string | 是 | 无 | 表唯一标识，也是 RuleSet id 的候选值 |
 | `name` | string | 是 | 无 | 表名称 |
 | `description` | string | 否 | `""` | 描述 |
-| `hitPolicy` | enum | 否 | `all` | 命中策略 |
+| `policy` | enum | 否 | `all` | 命中策略 |
 | `defaultSalience` | integer | 否 | `0` | 默认规则优先级 |
 | `columns` | array | 是 | 无 | 列定义 |
 | `rows` | array | 是 | 无 | 数据行 |
@@ -224,7 +224,7 @@ metadata 列用于生成 Rule 字段。
 | `rule.id` | `Rule.id` |
 | `rule.name` | `Rule.name` |
 | `rule.description` | `Rule.description` |
-| `rule.salience` | `Rule.salience` |
+| `rule.rank` | `Rule.rank` |
 | `rule.agendaGroup` | `Rule.agendaGroup` |
 | `rule.activationGroup` | `Rule.activationGroup` |
 | `rule.enabled` | `Rule.enabled` |
@@ -562,7 +562,7 @@ Decision Table 必须支持多事实匹配。
 ```json
 [
   { "id": "name", "kind": "metadata", "field": "rule.name" },
-  { "id": "salience", "kind": "metadata", "field": "rule.salience", "valueType": "number" },
+  { "id": "rank", "kind": "metadata", "field": "rule.rank", "valueType": "number" },
   { "id": "user_level", "kind": "condition", "fact": "user", "factType": "User", "field": "level", "valueType": "string" },
   { "id": "order_amount", "kind": "condition", "fact": "order", "factType": "Order", "field": "amount", "valueType": "number" },
   { "id": "discount", "kind": "action", "field": "assign:order.discount", "valueType": "number" },
@@ -577,7 +577,7 @@ Decision Table 必须支持多事实匹配。
   "id": "row_001",
   "name": "VIP 大额订单折扣",
   "enabled": true,
-  "salience": 100,
+  "rank": 100,
   "when": [
     {
       "as": "user",
@@ -606,15 +606,15 @@ Decision Table 必须支持多事实匹配。
 
 ## 13. 命中策略
 
-Decision Table 的 `hitPolicy` 映射到 RuleSet 的 `hitPolicy`。
+Decision Table 的 `policy` 映射到 RuleSet 的 `policy`。
 
 第一阶段支持：
 
-| hitPolicy | 说明 |
+| policy | 说明 |
 |---|---|
 | `all` | 所有命中行都执行 |
-| `first` | 按表格行顺序和 salience 选择第一条命中规则 |
-| `priority` | 按 salience 选择最高优先级命中规则 |
+| `first` | 按表格行顺序和 rank 选择第一条命中规则 |
+| `priority` | 按 rank 选择最高优先级命中规则 |
 | `unique` | 期望最多一行命中，多行命中视为冲突 |
 
 建议：
@@ -635,7 +635,7 @@ Decision Table 需要在编译阶段做基础冲突检测。
 
 ### 14.2 unique 命中冲突
 
-`hitPolicy = unique` 时，如果两行条件范围可能重叠，应报错或警告。
+`policy = unique` 时，如果两行条件范围可能重叠，应报错或警告。
 
 示例：
 
@@ -650,7 +650,7 @@ Decision Table 需要在编译阶段做基础冲突检测。
 
 ### 14.3 不可达行
 
-在 `hitPolicy = first` 下，如果前面的行完全覆盖后面的行，后面的行不可达。
+在 `policy = first` 下，如果前面的行完全覆盖后面的行，后面的行不可达。
 
 示例：
 
@@ -677,13 +677,13 @@ required 列为空。
 
 诊断标识：`DECISION_TABLE_REQUIRED_CELL_EMPTY`
 
-## 15. 排序和 salience
+## 15. 排序和 rank
 
 默认规则：
 
-- 如果行中有 `rule.salience`，使用该值。
+- 如果行中有 `rule.rank`，使用该值。
 - 否则使用表的 `defaultSalience`。
-- 如果 salience 相同，保持表格行顺序。
+- 如果 rank 相同，保持表格行顺序。
 
 编译后的 Rule `sequence` 应保留原始行号，供 hit policy 稳定排序。
 
@@ -740,7 +740,7 @@ Rule IR
 - auto operator。
 - assign / event / invoke action 列。
 - 空值、`*`、区间、枚举列表。
-- hitPolicy：`all`、`first`、`priority`、`unique`。
+- policy：`all`、`first`、`priority`、`unique`。
 - 基础类型校验。
 - 基础冲突检测。
 - 编译到 Rule IR。

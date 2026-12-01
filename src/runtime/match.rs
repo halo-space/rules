@@ -6,7 +6,7 @@ use crate::error::Error;
 use crate::expression::{Expr, Scope};
 use crate::limits::Limits;
 use crate::model::{
-    Cardinality, compiled,
+    Mode, compiled,
     compiled::{Condition, Predicate},
 };
 
@@ -27,8 +27,8 @@ type AlphaCache = HashMap<(usize, FactHandle), Result<bool, Error>>;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct MatcherStats {
-    pub(crate) candidate_visits: usize,
-    pub(crate) bindings_produced: usize,
+    pub(crate) visits: usize,
+    pub(crate) bindings: usize,
 }
 
 struct PatternContext<'a> {
@@ -47,18 +47,18 @@ enum Quantifier {
     Not,
 }
 
-pub(crate) fn match_rules_with_payloads(
+pub(crate) fn r#match(
     rules: &[compiled::Rule],
     memory: &Memory,
     limits: &Limits,
     payloads: &HashMap<String, Value>,
 ) -> Result<(Vec<Hit>, MatcherStats), Error> {
     let mut hits = Vec::new();
-    let mut budget = MatchBudget::new(limits.max_candidate_visits);
+    let mut budget = MatchBudget::new(limits.max_visits);
 
-    let mut bindings_produced = 0usize;
+    let mut binding_count = 0usize;
     for (rule_index, rule) in rules.iter().enumerate() {
-        let bindings = match_patterns(
+        let rule_bindings = match_patterns(
             &rule.when,
             memory,
             limits.max_bindings,
@@ -68,15 +68,15 @@ pub(crate) fn match_rules_with_payloads(
         )
         .map_err(|error| error.with_rule_id(rule.id.clone()))?;
 
-        bindings_produced = bindings_produced.saturating_add(bindings.len());
-        reserve_bounded(&mut hits, bindings.len(), limits.max_hits, "hits")
+        binding_count = binding_count.saturating_add(rule_bindings.len());
+        reserve_bounded(&mut hits, rule_bindings.len(), limits.max_hits, "hits")
             .map_err(|error| error.with_rule_id(rule.id.clone()))?;
 
-        for (binding_sequence, bindings) in bindings.into_iter().enumerate() {
+        for (binding_sequence, bindings) in rule_bindings.into_iter().enumerate() {
             hits.push(Hit {
                 rule_index,
                 rule_id: rule.id.clone(),
-                salience: rule.salience,
+                rank: rule.rank,
                 sequence: rule.sequence,
                 binding_sequence,
                 bindings,
@@ -87,8 +87,8 @@ pub(crate) fn match_rules_with_payloads(
     Ok((
         hits,
         MatcherStats {
-            candidate_visits: budget.candidate_visits,
-            bindings_produced,
+            visits: budget.visits,
+            bindings: binding_count,
         },
     ))
 }
@@ -121,7 +121,7 @@ fn match_patterns(
             }
             condition => {
                 let mut alpha_cache = AlphaCache::new();
-                let lookup = if pattern.cardinality == Cardinality::One
+                let lookup = if pattern.mode == Mode::One
                     && let Some(descriptors) = condition
                         .map(|condition| condition.lookups.as_slice())
                         .filter(|descriptors| !descriptors.is_empty())
@@ -131,18 +131,18 @@ fn match_patterns(
                     None
                 };
 
-                match pattern.cardinality {
-                    Cardinality::One => {
+                match pattern.mode {
+                    Mode::One => {
                         match_one(pattern, &context, lookup.as_ref(), &mut alpha_cache, budget)?
                     }
-                    Cardinality::Exists => match_quantified(
+                    Mode::Exists => match_quantified(
                         pattern,
                         &context,
                         Quantifier::Exists,
                         &mut alpha_cache,
                         budget,
                     )?,
-                    Cardinality::Not => match_quantified(
+                    Mode::Not => match_quantified(
                         pattern,
                         &context,
                         Quantifier::Not,
@@ -175,8 +175,8 @@ fn match_alpha(
     context: &PatternContext<'_>,
     budget: &mut MatchBudget,
 ) -> Result<Vec<Bindings>, Error> {
-    match pattern.cardinality {
-        Cardinality::One => {
+    match pattern.mode {
+        Mode::One => {
             let candidate_handles = filter_alpha(pattern, condition, context, budget)?;
             expand_bindings(
                 pattern,
@@ -185,12 +185,10 @@ fn match_alpha(
                 context.max_bindings,
             )
         }
-        Cardinality::Exists => {
+        Mode::Exists => {
             match_alpha_quantified(pattern, condition, context, Quantifier::Exists, budget)
         }
-        Cardinality::Not => {
-            match_alpha_quantified(pattern, condition, context, Quantifier::Not, budget)
-        }
+        Mode::Not => match_alpha_quantified(pattern, condition, context, Quantifier::Not, budget),
     }
 }
 
@@ -298,7 +296,7 @@ fn match_one(
     let mut matched = Vec::new();
     let required_vars = context
         .condition
-        .map(|condition| super::bindings::condition_vars(condition, context.vars))
+        .map(|condition| super::bindings::vars_for(condition, context.vars))
         .unwrap_or_default();
     for binding_set in context.bindings {
         let mut scope = context
@@ -316,7 +314,7 @@ fn match_one(
                 scope.insert_fact(pattern.binding.clone(), fact);
             }
             let inserted_vars = if let Some(scope) = scope.as_mut() {
-                super::bindings::insert_vars_for(scope, context.vars, &required_vars)?
+                super::bindings::bind_vars(scope, context.vars, &required_vars)?
             } else {
                 Vec::new()
             };
@@ -358,7 +356,7 @@ fn match_quantified(
     let mut matched = Vec::new();
     let required_vars = context
         .condition
-        .map(|condition| super::bindings::condition_vars(condition, context.vars))
+        .map(|condition| super::bindings::vars_for(condition, context.vars))
         .unwrap_or_default();
     for binding_set in context.bindings {
         let mut scope = context
@@ -372,7 +370,7 @@ fn match_quantified(
                 scope.insert_fact(pattern.binding.clone(), fact);
             }
             let inserted_vars = if let Some(scope) = scope.as_mut() {
-                super::bindings::insert_vars_for(scope, context.vars, &required_vars)?
+                super::bindings::bind_vars(scope, context.vars, &required_vars)?
             } else {
                 Vec::new()
             };

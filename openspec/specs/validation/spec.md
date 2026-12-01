@@ -30,7 +30,7 @@ location.
 
 ### Requirement: quantified patterns have explicit semantics
 
-The matcher SHALL support `one`, `exists`, and `not` cardinality.
+The matcher SHALL support `one`, `exists`, and `not` mode.
 
 #### Scenario: exists with multiple candidates
 
@@ -203,7 +203,7 @@ absence state.
 #### Scenario: omitted execution options
 
 - GIVEN a valid RuleSet omitting mode, hit policy, rule enabled, and Pattern
-  cardinality
+  mode
 - WHEN `Engine::from_json` is called
 - THEN construction succeeds with the existing defaults
 

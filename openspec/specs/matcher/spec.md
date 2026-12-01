@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define stateless multi-Fact matching, cardinality, Memory indexing, ordered
+Define stateless multi-Fact matching, mode, Memory indexing, ordered
 Alpha/Join predicates, and conservative Beta lookup behavior.
 ## Requirements
 ### Requirement: engine returns matched rules
@@ -82,7 +82,7 @@ Plan Cache or shared by Engine executions.
 
 ### Requirement: existing matcher semantics are preserved
 
-The type index SHALL NOT change pattern order, binding expansion, cardinality,
+The type index SHALL NOT change pattern order, binding expansion, mode,
 hit ordering, or action execution semantics.
 
 #### Scenario: indexed multi-fact join
@@ -135,7 +135,7 @@ previously exposed bindings required by the expression.
 - WHEN `order.userId == user.id` is evaluated
 - THEN only corresponding user and order bindings match
 
-### Requirement: cardinality semantics are preserved
+### Requirement: mode semantics are preserved
 
 Alpha filtering SHALL preserve `one`, `exists`, and `not` semantics, including
 candidate order and quantified-pattern short-circuit behavior.
@@ -143,13 +143,13 @@ candidate order and quantified-pattern short-circuit behavior.
 #### Scenario: Alpha exists condition
 
 - GIVEN multiple facts satisfying a current-binding-only condition
-- WHEN the pattern cardinality is `exists`
+- WHEN the pattern mode is `exists`
 - THEN each incoming partial binding produces at most one outgoing binding
 
 #### Scenario: Alpha not condition
 
 - GIVEN no fact satisfying a current-binding-only condition
-- WHEN the pattern cardinality is `not`
+- WHEN the pattern mode is `not`
 - THEN each incoming partial binding is preserved
 
 ### Requirement: fact-dependent results remain execution-local
@@ -208,7 +208,7 @@ mixed Alpha predicate only if evaluation reaches it.
 ### Requirement: eligible equality joins use an execution-local lookup
 
 The matcher SHALL narrow candidates through an execution-local lookup when a
-cardinality `one` pattern starts with a safely indexable direct path equality
+mode `one` pattern starts with a safely indexable direct path equality
 between the current and one previous binding.
 
 #### Scenario: homogeneous string identifiers
@@ -250,7 +250,7 @@ path safety cannot be proven.
 
 #### Scenario: quantified pattern
 
-- GIVEN an eligible equality predicate with cardinality `exists` or `not`
+- GIVEN an eligible equality predicate with mode `exists` or `not`
 - WHEN the pattern is matched
 - THEN normal ordered quantified matching is used
 
@@ -369,7 +369,7 @@ indexable direct-path Join equality in the maximal leading predicate prefix.
 
 ### Requirement: eligible composite equalities use one execution-local lookup
 
-A cardinality `one` pattern with two or more compiled lookup components SHALL
+A mode `one` pattern with two or more compiled lookup components SHALL
 narrow candidates through an ordered composite key built from supported scalar
 keys.
 
@@ -481,7 +481,7 @@ fallback, or execution ownership.
 ### Requirement: handle conversion preserves scan semantics
 
 The handle-based scan matcher SHALL preserve candidate order, binding order,
-cardinality, short-circuiting, strict errors, hit policy input, and action
+mode, short-circuiting, strict errors, hit policy input, and action
 bindings.
 
 #### Scenario: multi-Fact Join remains ordered
@@ -559,13 +559,13 @@ existing all, first, priority, or unique hit policy.
 
 #### Scenario: priority rules match
 
-- GIVEN supported rules with different salience values match inserted Facts
+- GIVEN supported rules with different rank values match inserted Facts
 - WHEN the candidate snapshot is settled with priority policy
 - THEN it selects the same ordered matches as the scan oracle
 
 ### Requirement: Join propagation uses previous bindings
 
-For a cardinality-one Pattern, a Join predicate SHALL evaluate with the current
+For a mode-one Pattern, a Join predicate SHALL evaluate with the current
 candidate and all bindings from previous Patterns.
 
 #### Scenario: order joins to user
@@ -577,7 +577,7 @@ candidate and all bindings from previous Patterns.
 
 ### Requirement: inserted Facts extend existing paths
 
-For cardinality-one Pattern positions, inserting a Fact SHALL enumerate only
+For mode-one Pattern positions, inserting a Fact SHALL enumerate only
 combinations containing its handle while allowing existing Facts in other
 Pattern positions.
 
@@ -599,12 +599,12 @@ Pattern positions.
 ### Requirement: prefix evaluations are deduplicated
 
 The candidate SHALL create at most one evaluation for one Rule, Pattern
-position, incoming cardinality-one handle prefix, and candidate FactHandle, and
+position, incoming mode-one handle prefix, and candidate FactHandle, and
 at most one terminal Hit for one ordered bound-handle tuple.
 
 #### Scenario: repeated Fact type Patterns
 
-- GIVEN two cardinality-one Patterns use the same Fact type
+- GIVEN two mode-one Patterns use the same Fact type
 - WHEN one inserted Fact can occupy either Pattern position
 - THEN each logical ordered tuple appears once
 - AND no duplicate Hit is emitted
@@ -652,7 +652,7 @@ prefix and downstream Hits unreachable.
 ### Requirement: quantified frontiers are prefix-local
 
 A quantified Join condition SHALL maintain independent ordered frontier state
-for each incoming cardinality-one bound prefix.
+for each incoming mode-one bound prefix.
 
 #### Scenario: orders exist for only one user
 

@@ -15,8 +15,8 @@ are focused references for individual public capabilities.
 | `errors` | Compile-time references and structured action diagnostics |
 | `operators` | Every unary and binary expression operator |
 | `multi_fact` | Multi-Fact matching and composite equality Join lookup |
-| `cardinality` | `exists` and `not` pattern cardinality |
-| `hit_policy` | `all`, `first`, `priority`, and `unique` |
+| `mode` | `exists` and `not` pattern mode |
+| `policy` | `all`, `first`, `priority`, and `unique` |
 | `actions` | `assign`, `event`, and command-producing `invoke` |
 | `cache` | Caller-owned Plan cache and execution isolation |
 | `limits` | Explicit execution resource limits and errors |
@@ -32,6 +32,8 @@ RUSTUP_TOOLCHAIN=stable cargo run --example presence
 RUSTUP_TOOLCHAIN=stable cargo run --example observer
 RUSTUP_TOOLCHAIN=stable cargo run --example errors
 RUSTUP_TOOLCHAIN=stable cargo run --example multi_fact
+RUSTUP_TOOLCHAIN=stable cargo run --example mode
+RUSTUP_TOOLCHAIN=stable cargo run --example policy
 RUSTUP_TOOLCHAIN=stable cargo run --example actions
 ```
 

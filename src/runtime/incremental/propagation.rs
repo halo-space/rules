@@ -1,13 +1,13 @@
 use std::collections::BTreeSet;
 
 use crate::error::Error;
-use crate::model::Cardinality;
+use crate::model::Mode;
 
 use super::super::memory::FactHandle;
 use super::budget::Visits;
-use super::cardinality::{Frontier, Quantifier, Transition, is_alpha_only};
 use super::keys::{Evaluation as CandidateKey, Frontier as FrontierKey};
 use super::layout::{Entry, PathId};
+use super::mode::{Frontier, Quantifier, Transition, is_alpha_only};
 use super::predicate::evaluate_condition;
 use super::store::State;
 
@@ -15,7 +15,7 @@ type PropagationStates = BTreeSet<(PathId, usize, Vec<FactHandle>)>;
 
 impl State<'_> {
     pub(super) fn rebuild_paths(&mut self, paths: &BTreeSet<PathId>) -> Result<(), Error> {
-        let mut visits = Visits::new(self.limits.max_candidate_visits);
+        let mut visits = Visits::new(self.limits.max_visits);
         let mut propagated = PropagationStates::new();
         for path_id in paths {
             #[cfg(test)]
@@ -54,10 +54,10 @@ impl State<'_> {
         let Some(stage) = self.index.paths[path_id.0].patterns.get(pattern_index) else {
             return Ok(());
         };
-        let quantifier = match stage.cardinality {
-            Cardinality::One => return Ok(()),
-            Cardinality::Exists => Quantifier::Exists,
-            Cardinality::Not => Quantifier::Not,
+        let quantifier = match stage.mode {
+            Mode::One => return Ok(()),
+            Mode::Exists => Quantifier::Exists,
+            Mode::Not => Quantifier::Not,
         };
         let key = FrontierKey::new(&self.index.paths[path_id.0], pattern_index, prefix);
         self.store_frontier(path_id, key, Frontier::Open { next_candidate: 0 })?;
@@ -95,11 +95,9 @@ impl State<'_> {
         let Some(stage) = self.index.paths[entry.path.0].patterns.get(pattern_index) else {
             return Ok(());
         };
-        match stage.cardinality {
-            Cardinality::One => {
-                self.walk_one(entry, inserted, pattern_index, prefix, visits, propagated)
-            }
-            Cardinality::Exists | Cardinality::Not => {
+        match stage.mode {
+            Mode::One => self.walk_one(entry, inserted, pattern_index, prefix, visits, propagated),
+            Mode::Exists | Mode::Not => {
                 self.walk_quantified(entry, inserted, pattern_index, prefix, visits, propagated)
             }
         }
@@ -165,10 +163,10 @@ impl State<'_> {
         visits: &mut Visits,
         propagated: &mut PropagationStates,
     ) -> Result<(), Error> {
-        let quantifier = match self.index.paths[entry.path.0].patterns[pattern_index].cardinality {
-            Cardinality::Exists => Quantifier::Exists,
-            Cardinality::Not => Quantifier::Not,
-            Cardinality::One => return Ok(()),
+        let quantifier = match self.index.paths[entry.path.0].patterns[pattern_index].mode {
+            Mode::Exists => Quantifier::Exists,
+            Mode::Not => Quantifier::Not,
+            Mode::One => return Ok(()),
         };
         let transition =
             self.advance_frontier(entry.path, pattern_index, prefix, quantifier, visits)?;

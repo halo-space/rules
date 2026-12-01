@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::error::{Error, ErrorCode};
 use crate::expression;
 use crate::limits::Limits;
-use crate::model::{Cardinality, compiled, typed};
+use crate::model::{Mode, compiled, typed};
 
 use super::validation;
 
@@ -49,14 +49,14 @@ pub(super) fn compile_patterns(
             var_names,
         )?;
 
-        if pattern.cardinality == Cardinality::One {
+        if pattern.mode == Mode::One {
             exposed_bindings.insert(pattern.binding.clone());
         }
 
         patterns.push(compiled::Pattern {
             fact_type: pattern.fact_type.clone(),
             binding: pattern.binding.clone(),
-            cardinality: pattern.cardinality,
+            mode: pattern.mode,
             condition,
         });
     }

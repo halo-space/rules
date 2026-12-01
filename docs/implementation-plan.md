@@ -31,7 +31,7 @@ Decision
 - Stateless Memory。
 - 多事实匹配。
 - Hit policy 排序。
-- hitPolicy：`all`、`first`、`priority`、`unique`。
+- policy：`all`、`first`、`priority`、`unique`。
 - Action：`assign`、`event`、`invoke`。
 - Decision。
 - 调用方持有的有界 Plan 缓存。
@@ -131,6 +131,11 @@ src/
     compiled.rs
     result.rs
     fact.rs
+    mode.rs
+    policy.rs
+  schema.rs
+  schema/
+    version.rs
   expression.rs
   expression/
     ast.rs
@@ -148,7 +153,7 @@ src/
   runtime.rs
   runtime/
     memory.rs
-    matcher.rs
+    match.rs
     hit.rs
     policy.rs
     executor.rs
@@ -221,12 +226,12 @@ Raw 结构直接对应 JSON Rule IR，用于 serde 反序列化。
 
 ```rust
 pub(crate) struct Raw {
-    pub schema_version: String,
+    pub schema: schema::Version,
     pub id: String,
     pub name: Option<String>,
     pub description: Option<String>,
     pub mode: Option<String>,
-    pub hit_policy: Option<String>,
+    pub policy: Option<String>,
     pub imports: Vec<serde_json::Value>,
     pub payloads: Vec<serde_json::Value>,
     pub rules: Vec<raw::Rule>,
@@ -245,12 +250,12 @@ Typed 结构是规范化后的规则集。
 pub(crate) struct Typed {
     pub id: String,
     pub version: Option<String>,
-    pub hit_policy: HitPolicy,
+    pub policy: Policy,
     pub payloads: Vec<typed::Payload>,
     pub rules: Vec<typed::Rule>,
 }
 
-pub(crate) enum HitPolicy {
+pub(crate) enum Policy {
     All,
     First,
     Priority,
@@ -289,7 +294,7 @@ pub(crate) enum Expr {
 pub(crate) struct Compiled {
     pub id: String,
     pub version: Option<String>,
-    pub hit_policy: HitPolicy,
+    pub policy: Policy,
     pub payloads: Vec<compiled::Payload>,
     pub rules: Vec<compiled::Rule>,
 }
@@ -297,7 +302,7 @@ pub(crate) struct Compiled {
 pub(crate) mod compiled {
     pub struct Rule {
         pub id: String,
-        pub salience: i32,
+        pub rank: i32,
         pub sequence: usize,
         pub when: Vec<Pattern>,
         pub actions: Vec<Action>,
@@ -318,7 +323,7 @@ pub(crate) mod compiled {
     pub struct Pattern {
         pub fact_type: String,
         pub binding: String,
-        pub cardinality: Cardinality,
+        pub mode: Mode,
         pub condition: Option<Condition>,
     }
 
@@ -346,7 +351,7 @@ pub(crate) mod compiled {
 pub(crate) struct Plan {
     id: String,
     version: Option<String>,
-    hit_policy: HitPolicy,
+    policy: Policy,
     payloads: Vec<compiled::Payload>,
     rules: Vec<compiled::Rule>,
 }
@@ -376,7 +381,7 @@ pub(crate) struct Context {
     memory: Memory,
     matched: Vec<Matched>,
     events: Vec<Event>,
-    updated_facts: Vec<UpdatedFact>,
+    updates: Vec<UpdatedFact>,
     invocations: Vec<Invocation>,
 }
 
@@ -416,7 +421,7 @@ UnknownActionType
 ActionTargetNotFound
 InvalidFact
 DuplicateFactId
-HitPolicyConflict
+PolicyConflict
 InvalidCacheCapacity
 ResourceLimitExceeded
 ```
@@ -471,7 +476,7 @@ impl Engine {
 2. 遍历规则并执行 matcher，累计 candidate visits 并限制每个 Pattern 后的 partial bindings。
 3. 生成 hits，并在 Policy 前限制所有规则的 aggregate hits。
 4. hit policy 排序和筛选。
-5. 应用 hitPolicy。
+5. 应用 policy。
 6. 执行 actions。
 7. 返回 Decision。
 ```
@@ -519,9 +524,9 @@ fn match_rule(rule: &compiled::Rule, memory: &Memory) -> Result<Vec<Bindings>, E
 5. lookup 不适用时回退有序候选扫描，并始终执行完整谓词序列。
 6. 输出 binding sets。
 7. binding 数量使用 checked growth，并在分配、追加前执行 `max_bindings` 检查。
-8. candidate 检查和 Join lookup 构建跨一次执行累计 `max_candidate_visits`。
+8. candidate 检查和 Join lookup 构建跨一次执行累计 `max_visits`。
 
-当前已实现 `cardinality = one / exists / not`。Alpha 结果和 lookup bucket 只在单条规则的
+当前已实现 `mode = one / exists / not`。Alpha 结果和 lookup bucket 只在单条规则的
 本次匹配中复用，不进入 Memory、Plan 或 Cache。Plan 只保存有序静态 `Lookup` 描述。
 
 表达式 Scope 由表达式模块拥有。Matcher 和 Executor 只把 binding 对应的 Fact 引用注册到
@@ -534,7 +539,7 @@ Scope；路径解析直接读取 Fact envelope/data，只 clone 最终求值结�
 pub(crate) struct Hit {
     pub rule_index: usize,
     pub rule_id: String,
-    pub salience: i32,
+    pub rank: i32,
     pub sequence: usize,
     pub binding_sequence: usize,
     pub bindings: Bindings,
@@ -544,16 +549,16 @@ pub(crate) struct Hit {
 排序：
 
 ```text
-salience desc
+rank desc
 sequence asc
 binding_sequence asc
 ```
 
-hitPolicy：
+policy：
 
 - `all`：全部执行。
 - `first`：取第一条。
-- `priority`：取最高 salience 的所有 hit。
+- `priority`：取最高 rank 的所有 hit。
 - `unique`：超过一条报错。
 
 ## 12. Action 实现顺序
@@ -574,7 +579,7 @@ hitPolicy：
 
 - target 第一段必须是 binding name。
 - 修改 Memory 中对应 fact 的 data。
-- 记录 updatedFacts。
+- 记录 updates。
 
 ### 12.2 event
 
@@ -646,13 +651,13 @@ let engine = Engine::from_json_cached(rule_json, &cache)?;
 缓存 key：
 
 ```text
-ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
+ruleset_id + schema::Version + BLAKE3(canonical_json) + compile_limits
 ```
 
 缓存只保存成功编译后的 `Arc<Plan>`，使用 LRU 淘汰。`Cache` 的 clone 共享同一存储；
 `Engine` 构造完成后不持有 Cache。无效规则、Context、Memory 和 Decision
 不进入缓存。表达式编译限制进入 key，避免严格构建请求复用宽松配置下的 Plan；
-`max_facts`、`max_candidate_visits`、`max_bindings` 和 `max_hits` 不改变 Plan。当前只有
+`max_facts`、`max_visits`、`max_bindings` 和 `max_hits` 不改变 Plan。当前只有
 一种存储实现，因此不引入没有实际替换需求的 Store trait。
 
 ## 15. 测试计划
@@ -689,12 +694,12 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 
 ### 15.4 Hit Policy 测试
 
-- salience 排序。
-- 相同 salience 按 sequence 排序。
-- hitPolicy all。
-- hitPolicy first。
-- hitPolicy priority。
-- hitPolicy unique 冲突。
+- rank 排序。
+- 相同 rank 按 sequence 排序。
+- policy all。
+- policy first。
+- policy priority。
+- policy unique 冲突。
 - activationGroup 互斥后续在完整 Agenda 语义中实现。
 
 ### 15.5 Action 测试
@@ -711,7 +716,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - VIP 折扣规则。
 - 高风险订单规则。
 - 多订单多 hit。
-- 执行结果包含 matched/events/updatedFacts。
+- 执行结果包含 matched/events/updates。
 
 ### 15.7 Matcher benchmark
 
@@ -749,7 +754,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - Memory。
 - Matcher。
 - Hit policy。
-- hitPolicy。
+- policy。
 - 当前 matcher 保持朴素实现，hit policy 对齐 Drools Agenda 的冲突解决语义。
 - 不在 M4 实现 Rete/Phreak；只保留替换 matcher 的边界。
 
@@ -757,7 +762,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 
 - assign / event / invoke。
 - Decision。
-- updatedFacts / events。
+- updates / events。
 
 ### M6：Invocation Command
 
@@ -798,7 +803,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 
 - execution-local Memory 持有 facts 和 fact type index。
 - matcher 只查询对应 type 的候选 fact，并保持输入顺序。
-- 不改变单次匹配、cardinality、hit policy 和 action 语义。
+- 不改变单次匹配、mode、hit policy 和 action 语义。
 
 ### M9.2：Alpha condition filtering
 
@@ -814,7 +819,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - 混合条件中的 Alpha 谓词按候选 fact 惰性复用，保持短路和错误语义。
 - 为 `one` pattern 的首个 current/previous path 等式生成静态 Lookup 描述。
 - 执行时为同类型字符串或布尔键构建有序 bucket。
-- 路径、类型或 cardinality 不满足安全条件时回退有序扫描。
+- 路径、类型或 mode 不满足安全条件时回退有序扫描。
 - 完整谓词仍在 lookup 选出的候选上执行。
 
 ### M9.3.1：Matcher 性能基线
@@ -856,7 +861,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - 已完成 M9.4.1：内部 FactHandle、handle-based scan binding 和 scan oracle 测试基础设施。
 - 已完成 M9.4.2：test-only 单 Pattern Alpha 增量匹配、insert propagation、canonical settle
   和 scan differential；不接入 Engine。
-- 已完成 M9.4.3：test-only 多 Pattern cardinality one、有序 Join propagation、prefix 去重、
+- 已完成 M9.4.3：test-only 多 Pattern mode one、有序 Join propagation、prefix 去重、
   迟到 Fact 扩展和 ScanOracle differential；不接入 Engine。
 - 已完成 M9.4.4：test-only exists/not ordered frontier、首 witness 短路、空 not 输出、
   prefix-local Join 量词和 not 下游逻辑失效；不接入 Engine。
@@ -885,7 +890,7 @@ ruleset_id + schema_version + BLAKE3(canonical_json) + compilation_limits
 - Decision Table compiler。
 - 已完成 M10.1：独立 `flows` crate、JSON DAG 编译、typed component factory、
   relation type 路由、FIFO fan-out、运行隔离、资源限制和 `decision` 适配器。
-- Flow runtime 调用 `rules::Engine`，不进入 `runtime/matcher.rs`。
+- Flow runtime 调用 `rules::Engine`，不进入 `runtime/match.rs`。
 - 后续 Flow 能力：显式并发策略、显式分支聚合、重试和外部组件；各自需要独立
   OpenSpec 和资源/取消语义。
 
@@ -911,5 +916,5 @@ Facts:
 - 成功执行多事实匹配。
 - 生成一条 hit。
 - 执行 assign action。
-- 返回 updatedFacts，订单 discount 为 `0.8`。
+- 返回 updates，订单 discount 为 `0.8`。
 - `Observer` 已记录关键执行阶段，fastrace 作为可选宿主集成继续接入。
