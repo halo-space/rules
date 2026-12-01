@@ -214,7 +214,28 @@ Fact-type index 选中的 path 容器。
 update/retract 都未随无关 path 数量单调增长。剩余约 5 毫秒来自固定的相关 order Join path
 完整传播；该 benchmark 后续用于单独观察 path-local Join lookup 是否降低相关 path 成本。
 
-## 10. Join scope reuse
+## 10. 持久化 path-local lookup
+
+本次优化让已建立的 equality lookup bucket 跨 lifecycle mutation 保持有效。insert、update
+和 retract 只修改变化 Fact 对应的 bucket，key shape 不兼容时关闭该 slot 并回退有序候选扫描。
+lookup、Memory 和 affected-path records 使用同一事务回滚边界。
+
+2026-12-01 使用 `cargo bench --bench lifecycle --features internal-bench -- --quick` 得到：
+
+| Scenario | 100 | 1,000 |
+|---|---:|---:|
+| Cold scan | 140 us | 1.22 ms |
+| Cold incremental | 971 us | 10.09 ms |
+| Incremental update | 942 us | 10.30 ms |
+| Scan recompute after update | 140 us | 1.26 ms |
+| Incremental retract | 929 us | 10.16 ms |
+| Scan recompute after retract | 139 us | 1.22 ms |
+
+bucket 维护没有改变当前增量后端的主要成本，受影响 Join path 的派生记录重建仍占主导。
+无关 Fact 和无关 path 的稳定性继续保持，生产 matcher 仍使用 scan。下一步需要针对
+affected-path propagation 和派生记录创建做更细的增量化，再重新评估后端切换。
+
+## 11. Join scope reuse
 
 2026-11-12 对生产 scan matcher 的 fallback numeric Join 复测，采用当前机器、Criterion
 默认采样配置。每个 incoming binding 现在只构造一次基础 `Scope`，候选 Fact 切换时复用并

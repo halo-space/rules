@@ -1,0 +1,6 @@
+- [x] Add ready and disabled lookup-slot states with reversible bucket updates.
+- [x] Apply insert, update, and retract changes only to built affected-path slots.
+- [x] Integrate lookup changes with Memory and derived-state rollback.
+- [x] Add parity, ordering, unsupported-shape, and rollback tests.
+- [x] Update lifecycle benchmark documentation with new measurements.
+- [x] Run full Rust, benchmark, documentation, and strict OpenSpec validation.

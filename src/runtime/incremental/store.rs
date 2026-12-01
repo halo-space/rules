@@ -7,7 +7,7 @@ use crate::limits::Limits;
 use super::super::memory::{FactHandle, Memory};
 use super::derived::{Records, Usage};
 use super::layout::{Index, PathId};
-use super::lookup::LookupIndex;
+use super::lookup::{LookupIndex, LookupSlot};
 
 #[derive(Debug)]
 pub(crate) struct State<'a> {
@@ -17,7 +17,7 @@ pub(crate) struct State<'a> {
     pub(super) derived: Vec<Records>,
     pub(super) usage: Usage,
     pub(super) limits: Limits,
-    pub(super) lookups: HashMap<(PathId, usize), Option<LookupIndex>>,
+    pub(super) lookups: HashMap<(PathId, usize), LookupSlot>,
     pub(super) payloads: HashMap<String, Value>,
     #[cfg(test)]
     pub(super) rebuilds: Vec<usize>,
@@ -81,19 +81,31 @@ impl<'a> State<'a> {
             let candidates = self
                 .memory
                 .candidate_handles(&path.patterns[pattern_index].fact_type);
-            let index = LookupIndex::build(path, pattern_index, candidates, &self.memory);
-            self.lookups.insert(key, index);
+            let slot = LookupIndex::build(path, pattern_index, candidates, &self.memory)
+                .map_or(LookupSlot::Disabled, LookupSlot::Ready);
+            self.lookups.insert(key, slot);
         }
         let path = &self.index.paths[path_id.0];
         match self.lookups.get(&key)? {
-            Some(index) => index
+            LookupSlot::Ready(index) => index
                 .candidates(path, pattern_index, prefix, &self.memory)
                 .map(<[FactHandle]>::to_vec),
-            None => None,
+            LookupSlot::Disabled => None,
         }
     }
 
-    pub(super) fn invalidate_lookups(&mut self, paths: &std::collections::BTreeSet<PathId>) {
-        self.lookups.retain(|(path, _), _| !paths.contains(path));
+    pub(super) fn lookup_candidates_ref(
+        &self,
+        path_id: PathId,
+        pattern_index: usize,
+        prefix: &[FactHandle],
+    ) -> Option<Vec<FactHandle>> {
+        let path = &self.index.paths[path_id.0];
+        match self.lookups.get(&(path_id, pattern_index))? {
+            LookupSlot::Ready(index) => index
+                .candidates(path, pattern_index, prefix, &self.memory)
+                .map(<[FactHandle]>::to_vec),
+            LookupSlot::Disabled => None,
+        }
     }
 }

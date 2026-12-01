@@ -144,6 +144,166 @@ fn mutation_rebuilds_only_paths_for_the_changed_type() {
 }
 
 #[test]
+fn path_lookup_buckets_follow_insert_update_and_retract() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::load(
+        &index,
+        limits,
+        vec![
+            Fact::new("user", "user-1", json!({})),
+            Fact::new("user", "user-2", json!({})),
+            Fact::new("order", "order-1", json!({ "userId":"user-1" })),
+            Fact::new("order", "order-2", json!({ "userId":"user-1" })),
+        ],
+    )
+    .expect("state should load");
+    let user_1 = *state
+        .identities
+        .get(&("user".to_owned(), "user-1".to_owned()))
+        .expect("user-1 handle should exist");
+    let user_2 = *state
+        .identities
+        .get(&("user".to_owned(), "user-2".to_owned()))
+        .expect("user-2 handle should exist");
+    let order_1 = *state
+        .identities
+        .get(&("order".to_owned(), "order-1".to_owned()))
+        .expect("order-1 handle should exist");
+    let order_2 = *state
+        .identities
+        .get(&("order".to_owned(), "order-2".to_owned()))
+        .expect("order-2 handle should exist");
+
+    assert_eq!(
+        state.lookup_candidates_ref(PathId(0), 1, &[user_1]),
+        Some(vec![order_1, order_2])
+    );
+    state
+        .update(Fact::new("order", "order-2", json!({ "userId":"user-2" })))
+        .expect("order update should succeed");
+    assert_eq!(
+        state.lookup_candidates_ref(PathId(0), 1, &[user_1]),
+        Some(vec![order_1])
+    );
+    assert_eq!(
+        state.lookup_candidates_ref(PathId(0), 1, &[user_2]),
+        Some(vec![order_2])
+    );
+
+    state
+        .retract("order", "order-1")
+        .expect("order retract should succeed");
+    assert_eq!(
+        state.lookup_candidates_ref(PathId(0), 1, &[user_1]),
+        Some(Vec::new())
+    );
+    state
+        .insert(Fact::new("order", "order-3", json!({ "userId":"user-2" })))
+        .expect("order insert should succeed");
+    let order_3 = *state
+        .identities
+        .get(&("order".to_owned(), "order-3".to_owned()))
+        .expect("order-3 handle should exist");
+    assert_eq!(
+        state.lookup_candidates_ref(PathId(0), 1, &[user_2]),
+        Some(vec![order_2, order_3])
+    );
+}
+
+#[test]
+fn incompatible_lookup_key_disables_the_slot_and_preserves_scan_parity() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
+    let index = Index::compile(&plan).expect("index should compile");
+    let facts = vec![
+        Fact::new("user", "user-1", json!({})),
+        Fact::new("order", "order-1", json!({ "userId":"user-1" })),
+    ];
+    let mut state = State::load(&index, limits, facts.clone()).expect("state should load");
+    let user_1 = *state
+        .identities
+        .get(&("user".to_owned(), "user-1".to_owned()))
+        .expect("user-1 handle should exist");
+    assert!(
+        state
+            .lookup_candidates_ref(PathId(0), 1, &[user_1])
+            .is_some()
+    );
+
+    state
+        .update(Fact::new(
+            "order",
+            "order-1",
+            json!({ "userId": { "nested": "user-1" } }),
+        ))
+        .expect("incompatible key update should use scan fallback");
+    assert!(
+        state
+            .lookup_candidates_ref(PathId(0), 1, &[user_1])
+            .is_none()
+    );
+
+    let mut oracle = ScanOracle::new(facts).expect("oracle should load");
+    oracle
+        .apply(FactChange::Update(Fact::new(
+            "order",
+            "order-1",
+            json!({ "userId": { "nested": "user-1" } }),
+        )))
+        .expect("oracle update should succeed");
+    assert_eq!(state.snapshot(), oracle.snapshot(&plan, &limits));
+}
+
+#[test]
+fn failed_lookup_update_restores_buckets() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(MULTI_PATTERN, &limits).expect("rules should compile");
+    let index = Index::compile(&plan).expect("index should compile");
+    let mut state = State::load(
+        &index,
+        limits,
+        vec![
+            Fact::new("user", "user-1", json!({})),
+            Fact::new("user", "user-2", json!({})),
+            Fact::new("order", "order-1", json!({ "userId":"user-1" })),
+        ],
+    )
+    .expect("state should load");
+    let user_1 = *state
+        .identities
+        .get(&("user".to_owned(), "user-1".to_owned()))
+        .expect("user-1 handle should exist");
+    let user_2 = *state
+        .identities
+        .get(&("user".to_owned(), "user-2".to_owned()))
+        .expect("user-2 handle should exist");
+    let order_1 = *state
+        .identities
+        .get(&("order".to_owned(), "order-1".to_owned()))
+        .expect("order-1 handle should exist");
+    let before = state.snapshot().expect("snapshot should settle");
+    state.limits.max_visits = 0;
+
+    let error = state
+        .update(Fact::new("order", "order-1", json!({ "userId":"user-2" })))
+        .expect_err("update should exceed the visit limit");
+    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(
+        state.lookup_candidates_ref(PathId(0), 1, &[user_1]),
+        Some(vec![order_1])
+    );
+    assert_eq!(
+        state.lookup_candidates_ref(PathId(0), 1, &[user_2]),
+        Some(Vec::new())
+    );
+
+    state.limits = limits;
+    assert_eq!(state.snapshot().expect("rollback should settle"), before);
+}
+
+#[test]
 fn unrelated_fact_does_not_rebuild_any_path() {
     let limits = Limits::default();
     let plan = compiler::from_json(TWO_PATHS, &limits).expect("rules should compile");

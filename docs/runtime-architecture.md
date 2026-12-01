@@ -501,9 +501,11 @@ rule path 独立拥有。lifecycle checkpoint 直接移动选中的 path 容器�
 usage 维护共享 live-state limits，不再从 State 级 map 中扫描和筛选记录。Memory update 也会在
 移动旧 Fact 前检查 revision 是否可增长。固定相关 order path、将实际无关派生 paths 从 10 增加
 到 100 时，quick benchmark 约从 5.45 毫秒变为 5.65 毫秒。随后在同一个 path ownership
-边界内增加了 stage-local equality Join lookup：索引在路径重建时失效并按当前 Memory 惰性
-重建；不满足稳定 scalar/composite key 形状的候选集合继续走完整扫描。snapshot 和 lifecycle
-propagation 共用该候选选择语义，`max_visits` 统计实际 predicate candidate。
+边界内让 stage-local equality Join lookup 跨 lifecycle mutation 持久化，insert、update 和
+retract 只维护变化 Fact 对应的 bucket。key shape 不兼容时 slot 关闭并回退有序候选扫描，
+lookup、Memory 和 affected-path records 共享事务回滚。snapshot 和 lifecycle propagation
+共用该候选选择语义，`max_visits` 统计实际 predicate candidate。当前基准显示相关 Join path
+的派生记录重建仍占主导，生产 matcher 继续使用 scan。
 
 ## 7. Hit Policy
 

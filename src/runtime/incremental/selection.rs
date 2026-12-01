@@ -11,7 +11,6 @@ use super::budget::{
 };
 use super::keys::Evaluation as CandidateKey;
 use super::layout::{Path, PathId};
-use super::lookup::LookupIndex;
 use super::mode::{is_alpha_only, quantifier, quantifier_active};
 use super::predicate::{evaluate_condition, missing_handle_error};
 use super::store::State;
@@ -78,8 +77,6 @@ impl State<'_> {
     pub(crate) fn snapshot(&self) -> Result<Matches, Error> {
         let mut hits = Vec::new();
         let mut visits = 0usize;
-        let mut lookups: std::collections::HashMap<(PathId, usize), Option<LookupIndex>> =
-            std::collections::HashMap::new();
 
         for (path_index, path) in self.index.paths.iter().enumerate() {
             let mut prefixes = vec![Vec::new()];
@@ -96,14 +93,9 @@ impl State<'_> {
                         &prefixes,
                         &mut visits,
                     )?,
-                    (Mode::One, false) => self.settle_one(
-                        path_index,
-                        path,
-                        pattern_index,
-                        &prefixes,
-                        &mut lookups,
-                        &mut visits,
-                    )?,
+                    (Mode::One, false) => {
+                        self.settle_one(path_index, path, pattern_index, &prefixes, &mut visits)?
+                    }
                     (Mode::Exists | Mode::Not, true) => self.settle_alpha_quantified(
                         path_index,
                         path,
@@ -116,7 +108,6 @@ impl State<'_> {
                         path,
                         pattern_index,
                         &prefixes,
-                        &mut lookups,
                         &mut visits,
                     )?,
                 };
@@ -193,14 +184,13 @@ impl State<'_> {
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
-        lookups: &mut std::collections::HashMap<(PathId, usize), Option<LookupIndex>>,
         visits: &mut usize,
     ) -> Result<Vec<Vec<FactHandle>>, Error> {
         let stage = &path.patterns[pattern_index];
         let mut next = Vec::new();
         for prefix in prefixes {
             let candidates = self
-                .snapshot_lookup_candidates(path_index, pattern_index, prefix, lookups)
+                .snapshot_lookup_candidates(path_index, pattern_index, prefix)
                 .unwrap_or_else(|| self.memory.candidate_handles(&stage.fact_type).to_vec());
             for candidate in &candidates {
                 visit_candidate(visits, self.limits.max_visits, &path.terminal.rule_id)?;
@@ -274,7 +264,6 @@ impl State<'_> {
         path: &Path,
         pattern_index: usize,
         prefixes: &[Vec<FactHandle>],
-        lookups: &mut std::collections::HashMap<(PathId, usize), Option<LookupIndex>>,
         visits: &mut usize,
     ) -> Result<Vec<Vec<FactHandle>>, Error> {
         let stage = &path.patterns[pattern_index];
@@ -286,7 +275,7 @@ impl State<'_> {
         for prefix in prefixes {
             let mut found = false;
             let candidates = self
-                .snapshot_lookup_candidates(path_index, pattern_index, prefix, lookups)
+                .snapshot_lookup_candidates(path_index, pattern_index, prefix)
                 .unwrap_or_else(|| self.memory.candidate_handles(&stage.fact_type).to_vec());
             for candidate in &candidates {
                 visit_candidate(visits, self.limits.max_visits, &path.terminal.rule_id)?;
@@ -328,22 +317,8 @@ impl State<'_> {
         path_id: usize,
         pattern_index: usize,
         prefix: &[FactHandle],
-        lookups: &mut std::collections::HashMap<(PathId, usize), Option<LookupIndex>>,
     ) -> Option<Vec<FactHandle>> {
-        let path_key = PathId(path_id);
-        let path = &self.index.paths[path_id];
-        let entry = lookups.entry((path_key, pattern_index)).or_insert_with(|| {
-            let candidates = self
-                .memory
-                .candidate_handles(&path.patterns[pattern_index].fact_type);
-            LookupIndex::build(path, pattern_index, candidates, &self.memory)
-        });
-        match entry {
-            Some(index) => index
-                .candidates(path, pattern_index, prefix, &self.memory)
-                .map(<[FactHandle]>::to_vec),
-            None => None,
-        }
+        self.lookup_candidates_ref(PathId(path_id), pattern_index, prefix)
     }
 
     fn alpha_result(

@@ -15,6 +15,38 @@ pub(super) struct LookupIndex {
 }
 
 #[derive(Debug)]
+pub(super) enum LookupSlot {
+    Ready(LookupIndex),
+    Disabled,
+}
+
+#[derive(Debug)]
+pub(super) enum LookupChange {
+    None,
+    #[cfg(test)]
+    Insert {
+        key: Key,
+        handle: FactHandle,
+        was_empty: bool,
+    },
+    Remove {
+        key: Key,
+        handle: FactHandle,
+    },
+    Replace {
+        old_key: Key,
+        new_key: Key,
+        handle: FactHandle,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LookupError {
+    Unsupported,
+    Invariant,
+}
+
+#[derive(Debug)]
 enum State {
     Empty,
     Ready {
@@ -79,29 +111,189 @@ impl LookupIndex {
             }
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn insert(
+        &mut self,
+        handle: FactHandle,
+        fact: &Fact,
+    ) -> Result<LookupChange, LookupError> {
+        let Some(key) = candidate_key(fact, &self.descriptors) else {
+            return Err(LookupError::Unsupported);
+        };
+        match &mut self.state {
+            State::Empty => {
+                let shape = key.shape();
+                let mut buckets = HashMap::new();
+                insert_bucket(&mut buckets, key.clone(), handle)?;
+                self.state = State::Ready { shape, buckets };
+                Ok(LookupChange::Insert {
+                    key,
+                    handle,
+                    was_empty: true,
+                })
+            }
+            State::Ready { shape, buckets } => {
+                if !key.matches_shape(shape) {
+                    return Err(LookupError::Unsupported);
+                }
+                insert_bucket(buckets, key.clone(), handle)?;
+                Ok(LookupChange::Insert {
+                    key,
+                    handle,
+                    was_empty: false,
+                })
+            }
+        }
+    }
+
+    pub(super) fn remove(
+        &mut self,
+        handle: FactHandle,
+        fact: &Fact,
+    ) -> Result<LookupChange, LookupError> {
+        let Some(key) = candidate_key(fact, &self.descriptors) else {
+            return Err(LookupError::Unsupported);
+        };
+        let State::Ready { shape, buckets } = &mut self.state else {
+            return Err(LookupError::Invariant);
+        };
+        if !key.matches_shape(shape) || !remove_bucket(buckets, &key, handle) {
+            return Err(LookupError::Invariant);
+        }
+        Ok(LookupChange::Remove { key, handle })
+    }
+
+    pub(super) fn replace(
+        &mut self,
+        handle: FactHandle,
+        old_fact: &Fact,
+        new_fact: &Fact,
+    ) -> Result<LookupChange, LookupError> {
+        let Some(old_key) = candidate_key(old_fact, &self.descriptors) else {
+            return Err(LookupError::Unsupported);
+        };
+        let Some(new_key) = candidate_key(new_fact, &self.descriptors) else {
+            return Err(LookupError::Unsupported);
+        };
+        if old_key == new_key {
+            return Ok(LookupChange::None);
+        }
+        let State::Ready { shape, buckets } = &mut self.state else {
+            return Err(LookupError::Invariant);
+        };
+        if !old_key.matches_shape(shape) || !new_key.matches_shape(shape) {
+            return Err(LookupError::Unsupported);
+        }
+        if !remove_bucket(buckets, &old_key, handle) {
+            return Err(LookupError::Invariant);
+        }
+        if let Err(error) = insert_bucket(buckets, new_key.clone(), handle) {
+            let _ = insert_bucket(buckets, old_key.clone(), handle);
+            return Err(error);
+        }
+        Ok(LookupChange::Replace {
+            old_key,
+            new_key,
+            handle,
+        })
+    }
+
+    pub(super) fn undo(&mut self, change: LookupChange) -> Result<(), LookupError> {
+        match change {
+            LookupChange::None => Ok(()),
+            #[cfg(test)]
+            LookupChange::Insert {
+                key,
+                handle,
+                was_empty,
+            } => {
+                let State::Ready { buckets, .. } = &mut self.state else {
+                    return Err(LookupError::Invariant);
+                };
+                if !remove_bucket(buckets, &key, handle) {
+                    return Err(LookupError::Invariant);
+                }
+                if was_empty && buckets.is_empty() {
+                    self.state = State::Empty;
+                }
+                Ok(())
+            }
+            LookupChange::Remove { key, handle } => {
+                let State::Ready { buckets, .. } = &mut self.state else {
+                    return Err(LookupError::Invariant);
+                };
+                insert_bucket(buckets, key, handle)
+            }
+            LookupChange::Replace {
+                old_key,
+                new_key,
+                handle,
+            } => {
+                let State::Ready { buckets, .. } = &mut self.state else {
+                    return Err(LookupError::Invariant);
+                };
+                if !remove_bucket(buckets, &new_key, handle) {
+                    return Err(LookupError::Invariant);
+                }
+                insert_bucket(buckets, old_key, handle)
+            }
+        }
+    }
+}
+
+fn insert_bucket(
+    buckets: &mut HashMap<Key, Vec<FactHandle>>,
+    key: Key,
+    handle: FactHandle,
+) -> Result<(), LookupError> {
+    let bucket = buckets.entry(key).or_default();
+    let Err(position) = bucket.binary_search(&handle) else {
+        return Err(LookupError::Invariant);
+    };
+    bucket.insert(position, handle);
+    Ok(())
+}
+
+fn remove_bucket(
+    buckets: &mut HashMap<Key, Vec<FactHandle>>,
+    key: &Key,
+    handle: FactHandle,
+) -> bool {
+    let Some(bucket) = buckets.get_mut(key) else {
+        return false;
+    };
+    let Ok(position) = bucket.binary_search(&handle) else {
+        return false;
+    };
+    bucket.remove(position);
+    if bucket.is_empty() {
+        buckets.remove(key);
+    }
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Key {
+pub(super) enum Key {
     Scalar(Atom),
     Composite(Vec<Atom>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Shape {
+pub(super) enum Shape {
     Scalar(Kind),
     Composite(Vec<Kind>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     String,
     Bool,
     Number,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Atom {
+pub(super) enum Atom {
     String(String),
     Bool(bool),
     Number(NumberKey),

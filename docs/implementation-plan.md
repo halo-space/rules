@@ -877,10 +877,12 @@ ruleset_id + schema::Version + BLAKE3(canonical_json) + compile_limits
 - 已完成 M9.4.10：公共业务结果统一为 `Decision`，内部实验实现统一使用 incremental、Index、
   State 和 Records 的上下文命名，移除容易误导的旧实验术语。
 - 已完成 path-local Join lookup：增量 State 按 path/stage 惰性建立 equality buckets，生命周期
-  重建时失效，snapshot 与 propagation 共用候选选择和 fallback 语义。
+  mutation 只维护变化 Fact 对应的 bucket，key shape 不兼容时回退有序候选扫描，snapshot 与
+  propagation 共用候选选择和 fallback 语义。
 - 已完成重复 prefix propagation 消除：一次 path rebuild 内对已消费插入位置的下游
   `(path, Pattern position, prefix)` 只传播一次。
-- 下一步：重新测量更高重复类型负载；生产 matcher 继续保持 scan 实现。
+- 下一步：针对 affected-path propagation 和派生记录创建继续增量化并重新测量；生产 matcher
+  继续保持 scan 实现。
 - 增量匹配。
 - 根据业务负载评估 path-local index、增量失效和传播调度，不预设外部引擎架构。
 

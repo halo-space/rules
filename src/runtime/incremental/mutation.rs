@@ -8,6 +8,7 @@ use super::super::input::{validate_fact, validate_fact_bytes};
 use super::super::memory::{FactHandle, ReplaceError, Stored};
 use super::derived::Checkpoint;
 use super::layout::PathId;
+use super::lookup::{LookupChange, LookupError, LookupIndex, LookupSlot};
 use super::store::State;
 
 enum Undo {
@@ -24,6 +25,35 @@ enum Undo {
         identity: (String, String),
         handle: FactHandle,
         previous: Stored,
+    },
+}
+
+enum LookupUndo {
+    Change {
+        key: (PathId, usize),
+        change: LookupChange,
+    },
+    Disabled {
+        key: (PathId, usize),
+        index: LookupIndex,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum LookupMutation<'a> {
+    #[cfg(test)]
+    Insert {
+        handle: FactHandle,
+        fact: &'a Fact,
+    },
+    Replace {
+        handle: FactHandle,
+        old_fact: &'a Fact,
+        new_fact: &'a Fact,
+    },
+    Remove {
+        handle: FactHandle,
+        fact: &'a Fact,
     },
 }
 
@@ -81,6 +111,7 @@ impl<'a> State<'a> {
         validate_fact(&fact)?;
         validate_fact_bytes(&fact, self.limits.max_fact_bytes)?;
         let identity = (fact.fact_type.clone(), fact.id.clone());
+        let fact_type = fact.fact_type.clone();
         if self.identities.contains_key(&identity) {
             return Err(Error::new(
                 ErrorCode::DuplicateFactId,
@@ -92,7 +123,32 @@ impl<'a> State<'a> {
         let previous = self.take_records(&paths)?;
         let handle = self.memory.insert(fact);
         self.identities.insert(identity.clone(), handle);
-        self.rebuild_or_rollback(&paths, previous, Undo::Insert { identity, handle })
+        let Some(current) = self.memory.fact(handle).cloned() else {
+            let _empty = self.swap_records(previous)?;
+            self.rollback(Undo::Insert { identity, handle })?;
+            return Err(invariant("inserted Fact handle is not live"));
+        };
+        let lookup_changes = match self.update_lookups(
+            &paths,
+            &fact_type,
+            LookupMutation::Insert {
+                handle,
+                fact: &current,
+            },
+        ) {
+            Ok(changes) => changes,
+            Err(error) => {
+                let _empty = self.swap_records(previous)?;
+                self.rollback(Undo::Insert { identity, handle })?;
+                return Err(error);
+            }
+        };
+        self.rebuild_or_rollback(
+            &paths,
+            previous,
+            Undo::Insert { identity, handle },
+            lookup_changes,
+        )
     }
 
     pub(crate) fn update(&mut self, fact: Fact) -> Result<(), Error> {
@@ -118,7 +174,37 @@ impl<'a> State<'a> {
                 return Err(revision_limit_error());
             }
         };
-        self.rebuild_or_rollback(&paths, previous_records, Undo::Update { handle, previous })
+        let Some(current) = self.memory.fact(handle).cloned() else {
+            let _empty = self.swap_records(previous_records)?;
+            if !self.memory.restore_replaced(handle, previous) {
+                return Err(invariant("update rollback failed"));
+            }
+            return Err(invariant("updated Fact handle is not live"));
+        };
+        let lookup_changes = match self.update_lookups(
+            &paths,
+            &identity.0,
+            LookupMutation::Replace {
+                handle,
+                old_fact: &previous.fact,
+                new_fact: &current,
+            },
+        ) {
+            Ok(changes) => changes,
+            Err(error) => {
+                let _empty = self.swap_records(previous_records)?;
+                if !self.memory.restore_replaced(handle, previous) {
+                    return Err(invariant("update rollback failed"));
+                }
+                return Err(error);
+            }
+        };
+        self.rebuild_or_rollback(
+            &paths,
+            previous_records,
+            Undo::Update { handle, previous },
+            lookup_changes,
+        )
     }
 
     pub(crate) fn retract(&mut self, fact_type: &str, id: &str) -> Result<(), Error> {
@@ -136,6 +222,24 @@ impl<'a> State<'a> {
             let _empty = self.swap_records(previous_records)?;
             return Err(invariant("retract target handle is not live"));
         };
+        let lookup_changes = match self.update_lookups(
+            &paths,
+            fact_type,
+            LookupMutation::Remove {
+                handle,
+                fact: &previous.fact,
+            },
+        ) {
+            Ok(changes) => changes,
+            Err(error) => {
+                let _empty = self.swap_records(previous_records)?;
+                if !self.memory.restore(handle, previous) {
+                    return Err(invariant("retract rollback failed"));
+                }
+                self.identities.insert(identity, handle);
+                return Err(error);
+            }
+        };
         self.rebuild_or_rollback(
             &paths,
             previous_records,
@@ -144,6 +248,7 @@ impl<'a> State<'a> {
                 handle,
                 previous,
             },
+            lookup_changes,
         )
     }
 
@@ -152,13 +257,92 @@ impl<'a> State<'a> {
         paths: &BTreeSet<PathId>,
         previous: Checkpoint,
         undo: Undo,
+        lookup_changes: Vec<LookupUndo>,
     ) -> Result<(), Error> {
-        self.invalidate_lookups(paths);
         if let Err(error) = self.rebuild_paths(paths) {
             let _discarded = self.swap_records(previous)?;
-            self.rollback(undo)?;
-            self.invalidate_lookups(paths);
+            let memory_result = self.rollback(undo);
+            let lookup_result = self.rollback_lookups(lookup_changes);
+            memory_result?;
+            lookup_result?;
             return Err(error);
+        }
+        Ok(())
+    }
+
+    fn update_lookups(
+        &mut self,
+        paths: &BTreeSet<PathId>,
+        fact_type: &str,
+        mutation: LookupMutation<'_>,
+    ) -> Result<Vec<LookupUndo>, Error> {
+        let mut changes = Vec::new();
+        for path_id in paths {
+            let pattern_count = self.index.paths[path_id.0].patterns.len();
+            for pattern_index in 0..pattern_count {
+                if self.index.paths[path_id.0].patterns[pattern_index].fact_type != fact_type {
+                    continue;
+                }
+                let key = (*path_id, pattern_index);
+                let applied = match self.lookups.get_mut(&key) {
+                    Some(LookupSlot::Ready(index)) => match mutation {
+                        #[cfg(test)]
+                        LookupMutation::Insert { handle, fact } => index.insert(handle, fact),
+                        LookupMutation::Replace {
+                            handle,
+                            old_fact,
+                            new_fact,
+                        } => index.replace(handle, old_fact, new_fact),
+                        LookupMutation::Remove { handle, fact } => index.remove(handle, fact),
+                    },
+                    Some(LookupSlot::Disabled) => Ok(LookupChange::None),
+                    None => continue,
+                };
+                match applied {
+                    Ok(LookupChange::None) => {}
+                    Ok(change) => changes.push(LookupUndo::Change { key, change }),
+                    Err(LookupError::Unsupported) => {
+                        let Some(LookupSlot::Ready(index)) =
+                            self.lookups.insert(key, LookupSlot::Disabled)
+                        else {
+                            let rollback = self.rollback_lookups(changes);
+                            rollback?;
+                            return Err(invariant("lookup slot changed during disable"));
+                        };
+                        changes.push(LookupUndo::Disabled { key, index });
+                    }
+                    Err(LookupError::Invariant) => {
+                        let rollback = self.rollback_lookups(changes);
+                        rollback?;
+                        return Err(invariant("lookup index state is inconsistent"));
+                    }
+                }
+            }
+        }
+        Ok(changes)
+    }
+
+    fn rollback_lookups(&mut self, changes: Vec<LookupUndo>) -> Result<(), Error> {
+        for change in changes.into_iter().rev() {
+            match change {
+                LookupUndo::Change { key, change } => {
+                    let Some(LookupSlot::Ready(index)) = self.lookups.get_mut(&key) else {
+                        return Err(invariant("lookup rollback slot is not ready"));
+                    };
+                    if index.undo(change).is_err() {
+                        return Err(invariant("lookup rollback change failed"));
+                    }
+                }
+                LookupUndo::Disabled { key, index } => {
+                    let Some(slot) = self.lookups.get_mut(&key) else {
+                        return Err(invariant("lookup rollback slot is missing"));
+                    };
+                    if !matches!(slot, LookupSlot::Disabled) {
+                        return Err(invariant("lookup rollback slot is not disabled"));
+                    }
+                    *slot = LookupSlot::Ready(index);
+                }
+            }
         }
         Ok(())
     }
