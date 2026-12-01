@@ -58,13 +58,9 @@ pub(super) fn scope<'a>(
         })?;
         scope.insert_fact(binding.clone(), fact);
     }
-    insert_vars(&mut scope, vars)?;
-    Ok(scope)
-}
-
-pub(super) fn insert_vars(scope: &mut Scope<'_>, vars: &[compiled::Var]) -> Result<(), Error> {
     let required = vars.iter().map(|var| var.name.clone()).collect::<Vec<_>>();
-    bind_vars(scope, vars, &required).map(|_| ())
+    bind_vars(&mut scope, vars, &required)?;
+    Ok(scope)
 }
 
 pub(super) fn bind_vars(

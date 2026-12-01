@@ -1,0 +1,6 @@
+- [x] Split compiler pipeline implementation from the compiler module boundary.
+- [x] Split engine construction, execution, and fact conversion modules.
+- [x] Split matcher scanning and runtime payload evaluation modules.
+- [x] Update module declarations and tests without compatibility aliases.
+- [x] Rename remaining example entrypoints to concise capability names.
+- [x] Run formatting, tests, clippy, docs, OpenSpec validation, and diff checks.

@@ -6,7 +6,7 @@ use crate::error::Error;
 use crate::expression::{NumberKey, number_key};
 use crate::model::{Fact, compiled::Lookup};
 
-use super::MatchBudget;
+use super::budget::MatchBudget;
 use crate::runtime::hit::Bindings;
 use crate::runtime::memory::{FactHandle, Memory};
 

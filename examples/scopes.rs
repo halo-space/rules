@@ -6,7 +6,7 @@ use serde_json::json;
 const RULES: &str = r#"
 {
   "schemaVersion": "1.0",
-  "id": "parameter_rules",
+  "id": "scope_rules",
   "payloads": [
     {"name": "vipMinimum", "value": 10000}
   ],

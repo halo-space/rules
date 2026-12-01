@@ -109,7 +109,7 @@ fn vars_are_available_to_patterns_and_actions() {
 }
 
 #[test]
-fn local_parameter_dependency_chains_are_evaluated_in_declaration_order() {
+fn var_dependency_chains_are_evaluated_in_declaration_order() {
     let input = r#"
     {
       "schemaVersion": "1.0",

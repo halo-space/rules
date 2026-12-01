@@ -6,7 +6,7 @@ use serde_json::json;
 const RULES: &str = r#"
 {
   "schemaVersion": "1.0",
-  "id": "multi_fact_rules",
+  "id": "join_rules",
   "rules": [
     {
       "id": "large_tenant_order",

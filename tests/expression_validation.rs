@@ -179,7 +179,7 @@ fn unknown_functions_and_invalid_arity_fail_compilation() {
 }
 
 #[test]
-fn local_parameter_cannot_reference_a_future_pattern_binding() {
+fn var_cannot_reference_a_future_pattern_binding() {
     let input = r#"
     {
       "schemaVersion": "1.0",

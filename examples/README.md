@@ -9,12 +9,12 @@ are focused references for individual public capabilities.
 | `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Decision consumption |
 | `basic` | `Engine::from_json`, `Fact`, and `Engine::execute` |
 | `expression` | Arithmetic, membership, and built-in pure functions |
-| `parameters` | payloads, vars, and action output |
+| `scopes` | payloads, vars, and action output |
 | `presence` | Safe paths plus the difference between missing and null |
 | `observer` | Execution lifecycle events for metrics and tracing |
 | `errors` | Compile-time references and structured action diagnostics |
 | `operators` | Every unary and binary expression operator |
-| `multi_fact` | Multi-Fact matching and composite equality Join lookup |
+| `joins` | Multi-Fact matching and composite equality Join lookup |
 | `mode` | `exists` and `not` pattern mode |
 | `policy` | `all`, `first`, `priority`, and `unique` |
 | `actions` | `assign`, `event`, and command-producing `invoke` |
@@ -27,11 +27,11 @@ Run one example from the repository root:
 RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
 RUSTUP_TOOLCHAIN=stable cargo run --example basic
 RUSTUP_TOOLCHAIN=stable cargo run --example operators
-RUSTUP_TOOLCHAIN=stable cargo run --example parameters
+RUSTUP_TOOLCHAIN=stable cargo run --example scopes
 RUSTUP_TOOLCHAIN=stable cargo run --example presence
 RUSTUP_TOOLCHAIN=stable cargo run --example observer
 RUSTUP_TOOLCHAIN=stable cargo run --example errors
-RUSTUP_TOOLCHAIN=stable cargo run --example multi_fact
+RUSTUP_TOOLCHAIN=stable cargo run --example joins
 RUSTUP_TOOLCHAIN=stable cargo run --example mode
 RUSTUP_TOOLCHAIN=stable cargo run --example policy
 RUSTUP_TOOLCHAIN=stable cargo run --example actions

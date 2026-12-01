@@ -2,7 +2,7 @@ use rules::{Engine, Fact};
 use serde_json::json;
 
 #[test]
-fn indexed_candidates_preserve_multi_fact_binding_order() {
+fn indexed_candidates_preserve_binding_order() {
     let input = r#"
     {
       "schemaVersion": "1.0",

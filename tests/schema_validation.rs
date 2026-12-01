@@ -353,7 +353,7 @@ fn reference_to_later_pattern_is_rejected() {
 }
 
 #[test]
-fn previous_pattern_can_be_used_for_multi_fact_join() {
+fn previous_pattern_can_be_used_for_join() {
     let input = r#"
     {
       "schemaVersion": "1.0",

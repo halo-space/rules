@@ -83,11 +83,11 @@ Runnable examples live in [`examples/`](examples/README.md):
 RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
 RUSTUP_TOOLCHAIN=stable cargo run --example basic
 RUSTUP_TOOLCHAIN=stable cargo run --example expression
-RUSTUP_TOOLCHAIN=stable cargo run --example parameters
+RUSTUP_TOOLCHAIN=stable cargo run --example scopes
 RUSTUP_TOOLCHAIN=stable cargo run --example presence
 RUSTUP_TOOLCHAIN=stable cargo run --example observer
 RUSTUP_TOOLCHAIN=stable cargo run --example errors
-RUSTUP_TOOLCHAIN=stable cargo run --example multi_fact
+RUSTUP_TOOLCHAIN=stable cargo run --example joins
 RUSTUP_TOOLCHAIN=stable cargo run --example mode
 RUSTUP_TOOLCHAIN=stable cargo run --example policy
 RUSTUP_TOOLCHAIN=stable cargo run --example actions
