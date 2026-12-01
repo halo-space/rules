@@ -3,6 +3,10 @@ name = "rules"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97.0"
+description = "A bounded JSON rule engine with expression matching, policies, and actions."
+license = "MIT"
+repository = "https://github.com/halo-space/rules"
+readme = "README.md"
 
 [workspace]
 members = ["flows"]
