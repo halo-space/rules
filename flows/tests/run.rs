@@ -227,6 +227,20 @@ fn pending_and_step_limits_fail_without_output() {
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("fan-out should exceed pending limit");
     assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.node(), Some("a"));
+    assert_eq!(error.step(), Some(1));
+
+    let initial_pending = Limits {
+        max_pending: 0,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, initial_pending)
+        .expect("initial pending limit belongs to execution");
+    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        .expect_err("zero pending limit should fail before entry");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.node(), Some("a"));
+    assert_eq!(error.step(), Some(1));
 
     let steps = Limits {
         max_steps: 2,
@@ -237,6 +251,20 @@ fn pending_and_step_limits_fail_without_output() {
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("third step should exceed limit");
     assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.node(), Some("c"));
+    assert_eq!(error.step(), Some(3));
+
+    let initial_steps = Limits {
+        max_steps: 0,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, initial_steps)
+        .expect("initial step limit belongs to execution");
+    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        .expect_err("zero step limit should fail before entry");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.node(), Some("a"));
+    assert_eq!(error.step(), Some(1));
 
     let completions = Limits {
         max_completions: 1,
@@ -247,6 +275,22 @@ fn pending_and_step_limits_fail_without_output() {
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("second completion should exceed limit");
     assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+
+    let explicit = Limits {
+        max_completions: 0,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(
+        r#"{"id":"explicit","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"complete","name":"a"}}]}"#,
+        &registry,
+        explicit,
+    )
+    .expect("explicit completion limit belongs to execution");
+    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        .expect_err("explicit completion should exceed zero limit");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.node(), Some("a"));
+    assert_eq!(error.step(), Some(1));
 }
 
 #[test]

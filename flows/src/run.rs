@@ -64,7 +64,9 @@ impl Runner {
         message: Message,
         options: Options,
     ) -> Result<Output, Error> {
-        checked_add("pending branches", 0, 1, self.plan.limits.max_pending)?;
+        let entry = &self.plan.nodes[self.plan.entry];
+        checked_add("pending branches", 0, 1, self.plan.limits.max_pending)
+            .map_err(|error| error.with_context(&entry.id, Some(1)))?;
         let mut pending = VecDeque::from([Work {
             node: self.plan.entry,
             message,
@@ -76,7 +78,8 @@ impl Runner {
             let next_step = steps.saturating_add(1);
             let node = &self.plan.nodes[work.node];
             options.check(&node.id, next_step)?;
-            steps = checked_add("executed steps", steps, 1, self.plan.limits.max_steps)?;
+            steps = checked_add("executed steps", steps, 1, self.plan.limits.max_steps)
+                .map_err(|error| error.with_context(&node.id, Some(next_step)))?;
             let execution_context = FlowContext::new(&context, &options, &node.id, steps);
             let outcome = node
                 .component
@@ -94,7 +97,8 @@ impl Runner {
                             message,
                         },
                         self.plan.limits.max_completions,
-                    )?;
+                    )
+                    .map_err(|error| error.with_context(&node.id, Some(steps)))?;
                 }
                 Outcome::Emit(emissions) => {
                     if emissions.is_empty() {
@@ -164,10 +168,23 @@ fn dispatch(
         targets.len(),
         plan.limits.max_pending,
     )?;
-    for target in targets {
+    let target_count = targets.len();
+    let mut message = Some(message);
+    let ownership_error = || {
+        Error::new(
+            ErrorCode::ComponentExecution,
+            "fan-out message ownership was lost",
+        )
+    };
+    for (index, target) in targets.into_iter().enumerate() {
+        let message = if index + 1 == target_count {
+            message.take().ok_or_else(ownership_error)?
+        } else {
+            message.clone().ok_or_else(ownership_error)?
+        };
         pending.push_back(Work {
             node: target,
-            message: message.clone(),
+            message,
         });
     }
     Ok(())

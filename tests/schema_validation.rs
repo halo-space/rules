@@ -137,6 +137,10 @@ fn optional_non_null_fields_reject_explicit_null() {
         cases.push((format!("Pattern.{field}"), input));
     }
 
+    let mut payload_type = minimal_rule_ir();
+    payload_type["payloads"] = json!([{ "name": "minimum", "type": null, "value": 1 }]);
+    cases.push(("Payload.type".to_owned(), payload_type));
+
     let mut event = minimal_rule_ir();
     event["rules"][0]["then"] = json!([{ "type": "event", "event": "Created", "payload": null }]);
     cases.push(("Event.payload".to_owned(), event));

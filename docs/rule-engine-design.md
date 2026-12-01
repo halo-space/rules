@@ -695,18 +695,16 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 
 ### 阶段四：流程编排
 
-- JSON Flow。
-- 节点插件。
-- 分支条件。
-- 重试。
-- 并发。
-- 规则节点集成。
+- 已完成 M10.1：独立 `flows` crate、JSON DAG、注册式组件、relation type 路由、FIFO
+  fan-out、运行隔离、资源限制、截止时间/取消控制和规则节点集成。
+- 后续增加显式分支条件、重试、并发、持久化和外部组件。
 
 说明：
 
 - RuleGo 作为流程/节点编排参考，不进入规则 matcher 核心。
 - 规则引擎只作为流程节点能力被调用，例如 `rules/execute`。
-- 流程层负责节点、边、relation type、路由、重试和并发。
+- 当前流程层负责节点、边、relation type、FIFO 路由、运行控制和资源边界。重试、并发
+  和聚合需要独立的执行语义后再引入。
 
 ### 阶段五：高级推理
 
@@ -724,14 +722,14 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 | Drools | Working Memory、Pattern Matching、Agenda、rank、policy、后续 Rete/Phreak 优化 | 规则运行时 |
 | Microsoft RulesEngine | JSON 化规则、表达式规则、执行结果树、轻量 API | JSON Rule IR / Decision / Engine API |
 | gengine | DSL 到 AST、运行时加载、rank | DSL parser / Expression |
-| RuleGo | JSON 规则链、节点编排、relation type 路由 | 未来 Flow runtime |
+| RuleGo | JSON 规则链、节点编排、relation type 路由 | `flows` crate |
 
 明确边界：
 
 - `runtime/match.rs` 只负责 rule condition matching。
 - `runtime/policy.rs` 负责 hit 排序和 policy 冲突解决。
 - `runtime/executor.rs` 负责 action 执行。
-- 流程编排未来单独建 flow runtime，不和 matcher 混在一起。
+- 流程编排由独立 `flows` crate 承担，不和 matcher 混在一起。
 
 ## 17. 设计原则
 

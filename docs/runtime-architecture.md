@@ -127,27 +127,18 @@ Engine 的职责：
 - 编译表达式和执行 Matcher 时应用有限资源预算；默认入口使用 `Limits::default()`。
 - 返回业务可读的 `Decision`。
 
-`Limits` 属于宿主运行配置，不属于 Canonical JSON Rule IR，也不写入 Plan：
+`Limits` 属于宿主运行配置，不属于 Canonical JSON Rule IR，也不写入 Plan。它同时约束
+编译输入和一次执行的增长，包含 Rule JSON 字节数、规则/Pattern/Action/payload/vars 数量、
+表达式解析预算、Fact 数量和大小、matcher 访问量、binding/hit 数量、增量运行时状态、
+事件/命令/更新数量以及最终 Decision 字节数。
 
-```rust
-pub struct Limits {
-    pub max_expression_bytes: usize,
-    pub max_expression_tokens: usize,
-    pub max_expression_depth: usize,
-    pub max_expression_nodes: usize,
-    pub max_facts: usize,
-    pub max_visits: usize,
-    pub max_bindings: usize,
-    pub max_hits: usize,
-}
-```
+表达式限制逐表达式执行，覆盖 Pattern、vars、assign、event payload 和 invoke args。规则
+聚合限制在表达式编译前检查，执行限制在构建 Memory、匹配和 action 输出时检查。
 
-表达式限制逐表达式执行，覆盖 Pattern、assign、event payload 和 invoke args。当前规则定义
-作为受控配置，不限制 Rule JSON 总字节、rule 数量或总 AST 节点数。
-
-`max_facts` 在构建 Memory 前限制一次输入的 Fact 数量；`max_visits` 跨本次执行的
+`max_facts` 和 `max_fact_bytes` 在构建 Memory 前限制一次输入；`max_visits` 跨本次执行的
 全部规则累计 matcher 检查 candidate 和构建 Join lookup 的次数。`max_bindings` 限制单条
 规则每个 Pattern 后的中间 binding 集合，`max_hits` 限制 Policy 之前所有规则的聚合 Hit。
+`max_events`、`max_commands`、`max_updates` 和 `max_decision_bytes` 约束 action 输出。
 超限返回 `ResourceLimitExceeded`，不截断 Decision。
 
 当前默认执行值为 `max_facts = 1_000_000`、`max_visits = 10_000_000`、
@@ -292,7 +283,7 @@ Memory 是一次执行中的 fact 容器，对应经典规则引擎中的 Workin
 
 ```text
 facts: Fact[]
-facts_by_type: map<string, usize[]>
+facts_by_type: map<string, FactHandle[]>
 ```
 
 内部 `Memory` 在创建 Context 时一次性构建索引，并保持同类型 fact 的输入顺序。
@@ -329,7 +320,7 @@ Hit
 处理：
 
 - JSON 格式校验。
-- JSON Schema 校验。
+- 严格 JSON 结构校验，包含重复 key 和未知字段检查。
 - schemaVersion 校验。
 
 输出：Raw。
@@ -697,7 +688,7 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
 
 - Engine 默认和显式 Limits 构建入口，以及 Engine::execute。
 - JSON Rule IR 加载。
-- JSON Schema 校验。
+- 严格 JSON 结构和语义校验。
 - Raw / Typed / Compiled / Plan 内部管线；Typed 已完成结构枚举化，Compiled
   持有表达式与模板 AST，Plan 是运行时入口结构。
 - 表达式 AST 编译。
@@ -707,7 +698,10 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
 - assign / event / invoke action executor。
 - Decision。
 - Plan 缓存。
-- 逐表达式编译以及 facts、candidate visits、中间 bindings 和 aggregate hits 的有限预算。
+- 逐表达式编译以及 Rule JSON、facts、candidate visits、中间 bindings、aggregate hits 和
+  action 输出的有限预算。
+- 独立 `flows` crate 提供不可变 Plan、注册式 Component、FIFO 路由、fan-out、运行隔离、
+  取消/截止时间控制和 decision 适配器。
 
 暂不实现：
 
@@ -717,4 +711,4 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
 - Stateful Memory。
 - Rete/Alpha-Beta 网络。
 - 自研详细 Trace 结构。
-- 复杂 action error policy。
+- 并发分支、隐式 Join、重试、持久化、插件、热更新和复杂 action error policy。

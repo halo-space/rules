@@ -41,7 +41,7 @@ pub(crate) struct Raw {
 pub(crate) struct Payload {
     pub name: String,
     #[serde(rename = "type")]
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub type_name: Option<String>,
     #[serde(default, deserialize_with = "non_null")]
     pub value: Option<Value>,
