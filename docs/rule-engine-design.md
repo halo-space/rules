@@ -683,6 +683,9 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
   aggregate dependency/revision overflow 保持原子失败，并补齐真实无关 path 测量。
 - 已完成 M9.4.10：业务结果使用 `Decision`，内部实验实现使用 incremental、Index、State、
   Records 的上下文命名，移除容易误导的旧实验术语。
+- 已完成入口传播去重：affected-path rebuild 每条 path 只从 Pattern 位置 `0` 启动完整
+  propagation，连续 leading `not` 在入口前沿 active 时从下一个位置继续一次空前缀传播，
+  保持量词、错误顺序、资源限制和事务回滚语义。
 - 后续：range lookup。
 - 增量匹配。
 - 按实际负载设计 path-local index、增量失效和传播调度。

@@ -1,0 +1,5 @@
+- [x] Add entry-only complete path rebuild propagation.
+- [x] Verify multi-Pattern, leading `not`, quantifier, error, and limit parity.
+- [x] Verify lookup, Memory, and derived-state rollback after rebuild failure.
+- [x] Update lifecycle benchmark and architecture documentation.
+- [x] Run full Rust, benchmark, documentation, and strict OpenSpec validation.

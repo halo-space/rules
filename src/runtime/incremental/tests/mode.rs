@@ -162,6 +162,25 @@ fn consecutive_empty_not_frontiers_reach_later_one_pattern() {
 }
 
 #[test]
+fn leading_not_cold_load_reaches_later_one_pattern() {
+    let limits = Limits::default();
+    let plan = compiler::from_json(CONSECUTIVE_NOT, &limits).expect("rules should compile");
+    let index = Index::compile(&plan).expect("rules should build an index");
+    let facts = vec![
+        Fact::new("user", "user-1", json!({ "banned": false })),
+        Fact::new("product", "product-1", json!({})),
+    ];
+    let state = State::load(&index, limits, facts.clone()).expect("state should initialize");
+    let oracle = ScanOracle::new(facts).expect("fixture should be valid");
+
+    assert_eq!(
+        state.snapshot(),
+        oracle.snapshot(&plan, &limits),
+        "leading not should propagate an empty prefix during cold load"
+    );
+}
+
+#[test]
 fn quantified_error_stops_frontier_and_preserves_join_short_circuiting() {
     assert_differential(
         QUANTIFIED_ERROR,

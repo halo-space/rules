@@ -881,8 +881,11 @@ ruleset_id + schema::Version + BLAKE3(canonical_json) + compile_limits
   propagation 共用候选选择和 fallback 语义。
 - 已完成重复 prefix propagation 消除：一次 path rebuild 内对已消费插入位置的下游
   `(path, Pattern position, prefix)` 只传播一次。
-- 下一步：针对 affected-path propagation 和派生记录创建继续增量化并重新测量；生产 matcher
-  继续保持 scan 实现。
+- 已完成入口传播去重：affected-path rebuild 每条 path 只从 Pattern 位置 `0` 启动完整
+  propagation，连续 leading `not` 在入口前沿 active 时从下一个位置继续一次空前缀传播，
+  保持量词、错误顺序、资源限制和事务回滚语义；100 / 1,000 Facts 的 cold incremental
+  quick benchmark 为 264 us / 2.46 ms，affected update 为 238 us / 2.29 ms。
+- 下一步：继续针对派生记录生命周期和真实负载评估增量后端，生产 matcher 继续保持 scan 实现。
 - 增量匹配。
 - 根据业务负载评估 path-local index、增量失效和传播调度，不预设外部引擎架构。
 

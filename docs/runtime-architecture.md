@@ -507,6 +507,13 @@ lookup、Memory 和 affected-path records 共享事务回滚。snapshot 和 life
 共用该候选选择语义，`max_visits` 统计实际 predicate candidate。当前基准显示相关 Join path
 的派生记录重建仍占主导，生产 matcher 继续使用 scan。
 
+M9.4.11 将 affected-path rebuild 的完整传播收敛到每条 path 的入口 Pattern。Pattern 位置 `0`
+的候选只启动一次完整有序 walk，后续位置通过同一条 walk 生成 evaluation、frontier、依赖和
+终端前缀，移除按每个 Pattern 位置重复启动的完整传播。连续 leading `not` 会先完成入口前沿，
+再从仍 active 的下一个位置传播一次空前缀，保留空 Fact、量词短路、错误顺序、资源限制和
+事务回滚语义。2026-12-01 quick benchmark 中，100 / 1,000 Facts 的 cold incremental 为
+264 us / 2.46 ms，affected update 为 238 us / 2.29 ms，生产 matcher 仍保持 scan。
+
 ## 7. Hit Policy
 
 Policy 输入是 Hits。

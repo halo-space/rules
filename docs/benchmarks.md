@@ -232,10 +232,34 @@ lookup、Memory 和 affected-path records 使用同一事务回滚边界。
 | Scan recompute after retract | 139 us | 1.22 ms |
 
 bucket 维护没有改变当前增量后端的主要成本，受影响 Join path 的派生记录重建仍占主导。
-无关 Fact 和无关 path 的稳定性继续保持，生产 matcher 仍使用 scan。下一步需要针对
-affected-path propagation 和派生记录创建做更细的增量化，再重新评估后端切换。
+无关 Fact 和无关 path 的稳定性继续保持，生产 matcher 仍使用 scan。随后对 affected-path
+propagation 的入口传播去重继续进行了单独测量。
 
-## 11. Join scope reuse
+## 11. 入口传播去重
+
+affected-path rebuild 现在每条 path 只从 Pattern 位置 `0` 启动一次完整传播。后续
+Pattern 由同一条有序 walk 继续处理，避免以前按每个 Pattern 位置重复建立完整入口。连续
+leading `not` 保持同样的量词语义：入口前沿先按候选顺序结算，前沿仍 active 时只从下一个
+位置继续一次空前缀传播。
+
+2026-12-01 使用同一台机器、同一组 `cargo bench --bench lifecycle --features internal-bench
+-- --quick` 参数得到：
+
+| Scenario | 100 | 1,000 |
+|---|---:|---:|
+| Cold scan | 137 us | 1.19 ms |
+| Cold incremental | 264 us | 2.46 ms |
+| Incremental update | 238 us | 2.29 ms |
+| Scan recompute after update | 138 us | 1.20 ms |
+| Incremental retract | 232 us | 2.26 ms |
+| Scan recompute after retract | 140 us | 1.19 ms |
+
+相对上一节持久化 lookup 的结果，cold incremental 在 100 / 1,000 Facts 约改善 3.7x / 4.1x，
+update 约改善 4.0x / 4.5x，retract 约改善 4.0x / 4.5x。scan recompute 基本保持不变，
+说明收益来自增量 affected-path propagation。该 matcher 仍是 test-only，生产路径继续使用
+scan，后续仍需针对派生记录生命周期和真实负载评估是否切换后端。
+
+## 12. Join scope reuse
 
 2026-11-12 对生产 scan matcher 的 fallback numeric Join 复测，采用当前机器、Criterion
 默认采样配置。每个 incoming binding 现在只构造一次基础 `Scope`，候选 Fact 切换时复用并

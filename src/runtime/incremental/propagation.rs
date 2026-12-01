@@ -22,24 +22,24 @@ impl State<'_> {
             {
                 self.rebuilds[path_id.0] += 1;
             }
+            let entry = Entry {
+                path: *path_id,
+                pattern_index: 0,
+            };
             self.seed_path(*path_id, 0, &[])?;
-            let pattern_count = self.index.paths[path_id.0].patterns.len();
-            for pattern_index in 0..pattern_count {
-                let fact_type = self.index.paths[path_id.0].patterns[pattern_index]
-                    .fact_type
-                    .clone();
-                let candidates = self.memory.candidate_handles(&fact_type).to_vec();
-                for candidate in candidates {
-                    self.visit_entry(
-                        Entry {
-                            path: *path_id,
-                            pattern_index,
-                        },
-                        candidate,
-                        &mut visits,
-                        &mut propagated,
-                    )?;
-                }
+            let fact_type = self.index.paths[path_id.0].patterns[0].fact_type.clone();
+            let candidates = self.memory.candidate_handles(&fact_type).to_vec();
+            for candidate in candidates {
+                self.visit_entry(entry, candidate, &mut visits, &mut propagated)?;
+            }
+            if self.index.paths[path_id.0].patterns[0].mode == Mode::Not
+                && self.derived[path_id.0]
+                    .frontiers
+                    .get(&FrontierKey::new(&self.index.paths[path_id.0], 0, &[]))
+                    .is_some_and(|frontier| frontier.active(Quantifier::Not))
+            {
+                let mut prefix = Vec::new();
+                self.walk(entry, None, 1, &mut prefix, &mut visits, &mut propagated)?;
             }
         }
         Ok(())
@@ -75,13 +75,13 @@ impl State<'_> {
         propagated: &mut PropagationStates,
     ) -> Result<(), Error> {
         let mut prefix = Vec::with_capacity(self.index.paths[entry.path.0].patterns.len());
-        self.walk(entry, inserted, 0, &mut prefix, visits, propagated)
+        self.walk(entry, Some(inserted), 0, &mut prefix, visits, propagated)
     }
 
     fn walk(
         &mut self,
         entry: Entry,
-        inserted: FactHandle,
+        inserted: Option<FactHandle>,
         pattern_index: usize,
         prefix: &mut Vec<FactHandle>,
         visits: &mut Visits,
@@ -106,7 +106,7 @@ impl State<'_> {
     fn walk_one(
         &mut self,
         entry: Entry,
-        inserted: FactHandle,
+        inserted: Option<FactHandle>,
         pattern_index: usize,
         prefix: &mut Vec<FactHandle>,
         visits: &mut Visits,
@@ -116,6 +116,9 @@ impl State<'_> {
             .fact_type
             .clone();
         let candidates = if pattern_index == entry.pattern_index {
+            let Some(inserted) = inserted else {
+                return Ok(());
+            };
             match self.lookup_candidates(entry.path, pattern_index, prefix) {
                 Some(candidates) if candidates.contains(&inserted) => vec![inserted],
                 Some(_) => Vec::new(),
@@ -157,7 +160,7 @@ impl State<'_> {
     fn walk_quantified(
         &mut self,
         entry: Entry,
-        inserted: FactHandle,
+        inserted: Option<FactHandle>,
         pattern_index: usize,
         prefix: &mut Vec<FactHandle>,
         visits: &mut Visits,
