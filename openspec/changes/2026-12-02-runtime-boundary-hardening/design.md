@@ -22,13 +22,21 @@ The old `ExecutionStats` name is removed without an alias. The root crate
 re-exports `Stats`, and the `stats` module exposes the same type for callers
 that prefer an explicit module path.
 
+Observer lifecycle values belong to the `observer` module and use
+`observer::Event`. Error location values belong to the `error` module and use
+`error::Location` and `error::Phase`. The root crate keeps the primary `Error`
+and `ErrorCode` entry points while namespace-owned detail types stay with
+their owning modules.
+
 ## Transport and correlation
 
 `Fact` and `Decision` remain the rules boundary values. Flow messages carry a
 JSON payload and caller-owned metadata. The next implementation phase adds
-stable serialization coverage for Flow boundary values and documents a
-metadata convention for request, tenant, and correlation identifiers. The
-framework does not generate business IDs or persist them.
+stable serialization coverage for `Message`, `Context`, `Route`, `Completion`,
+and `Output`. Completion values use a tagged JSON shape, and route
+deserialization reuses route validation. The metadata convention for request,
+tenant, and correlation identifiers remains caller-owned. The framework does
+not generate business IDs or persist them.
 
 ## Observability
 

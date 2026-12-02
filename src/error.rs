@@ -6,19 +6,19 @@ pub struct Error {
     message: String,
     path: Option<String>,
     rule_id: Option<String>,
-    location: Option<ErrorLocation>,
+    location: Option<Location>,
 }
 
 /// Stable phase and path information attached to a compiler or runtime error.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ErrorLocation {
-    phase: ErrorPhase,
+pub struct Location {
+    phase: Phase,
     path: String,
 }
 
 /// Execution phase that produced an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorPhase {
+pub enum Phase {
     /// Rule parsing and compilation.
     Compile,
     /// Fact matching and expression evaluation.
@@ -31,10 +31,10 @@ pub enum ErrorPhase {
     Limit,
 }
 
-impl ErrorLocation {
+impl Location {
     /// Returns the phase that produced the error.
     #[must_use]
-    pub const fn phase(&self) -> ErrorPhase {
+    pub const fn phase(&self) -> Phase {
         self.phase
     }
 
@@ -71,8 +71,8 @@ impl Error {
 
     /// Attaches a structured phase and path to this error.
     #[must_use]
-    pub fn with_location(mut self, phase: ErrorPhase, path: impl Into<String>) -> Self {
-        self.location = Some(ErrorLocation {
+    pub fn with_location(mut self, phase: Phase, path: impl Into<String>) -> Self {
+        self.location = Some(Location {
             phase,
             path: path.into(),
         });
@@ -101,7 +101,7 @@ impl Error {
 
     /// Returns structured location metadata when available.
     #[must_use]
-    pub const fn location(&self) -> Option<&ErrorLocation> {
+    pub const fn location(&self) -> Option<&Location> {
         self.location.as_ref()
     }
 }

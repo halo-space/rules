@@ -1,6 +1,7 @@
 use std::error::Error;
 
-use rules::{Collector, Engine, ExecutionEvent, Fact};
+use rules::observer::Event;
+use rules::{Collector, Engine, Fact};
 use serde_json::json;
 
 const RULES: &str = r#"
@@ -34,19 +35,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(decision.events.len(), 1);
     assert!(matches!(
         collector.events().first(),
-        Some(ExecutionEvent::Start {
+        Some(Event::Start {
             rule_set_id,
             fact_count: 1
         }) if rule_set_id == "observed_rules"
     ));
     assert!(
-        collector.events().iter().any(
-            |event| matches!(event, ExecutionEvent::Hit { rule_id } if rule_id == "mark_review")
-        )
+        collector
+            .events()
+            .iter()
+            .any(|event| matches!(event, Event::Hit { rule_id } if rule_id == "mark_review"))
     );
     assert!(collector.events().iter().any(|event| matches!(
         event,
-        ExecutionEvent::Action {
+        Event::Action {
             rule_id,
             action_index: 0
         } if rule_id == "mark_review"
@@ -55,7 +57,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         collector
             .events()
             .iter()
-            .any(|event| matches!(event, ExecutionEvent::Complete { .. }))
+            .any(|event| matches!(event, Event::Complete { .. }))
     );
 
     println!("observer events: {:?}", collector.events());

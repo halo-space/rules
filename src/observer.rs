@@ -2,7 +2,7 @@ use crate::{Error, Stats};
 
 /// A deterministic execution event emitted by [`Collector`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExecutionEvent {
+pub enum Event {
     /// Execution started with a Fact count.
     Start {
         rule_set_id: String,
@@ -24,7 +24,7 @@ pub enum ExecutionEvent {
 /// Built-in observer that stores deterministic events in memory.
 #[derive(Debug, Default)]
 pub struct Collector {
-    events: Vec<ExecutionEvent>,
+    events: Vec<Event>,
 }
 
 impl Collector {
@@ -36,36 +36,36 @@ impl Collector {
 
     /// Returns collected events.
     #[must_use]
-    pub fn events(&self) -> &[ExecutionEvent] {
+    pub fn events(&self) -> &[Event] {
         &self.events
     }
 }
 
 impl Observer for Collector {
     fn on_start(&mut self, rule_set_id: &str, fact_count: usize) {
-        self.events.push(ExecutionEvent::Start {
+        self.events.push(Event::Start {
             rule_set_id: rule_set_id.to_owned(),
             fact_count,
         });
     }
     fn on_hit(&mut self, rule_id: &str) {
-        self.events.push(ExecutionEvent::Hit {
+        self.events.push(Event::Hit {
             rule_id: rule_id.to_owned(),
         });
     }
     fn on_action(&mut self, rule_id: &str, action_index: usize) {
-        self.events.push(ExecutionEvent::Action {
+        self.events.push(Event::Action {
             rule_id: rule_id.to_owned(),
             action_index,
         });
     }
     fn on_error(&mut self, error: &Error) {
-        self.events.push(ExecutionEvent::Error {
+        self.events.push(Event::Error {
             message: error.to_string(),
         });
     }
     fn on_complete(&mut self, stats: &Stats) {
-        self.events.push(ExecutionEvent::Complete { stats: *stats });
+        self.events.push(Event::Complete { stats: *stats });
     }
 }
 

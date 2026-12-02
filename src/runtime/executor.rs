@@ -1,4 +1,4 @@
-use crate::error::{Error, ErrorCode, ErrorPhase};
+use crate::error::{Error, ErrorCode, Phase};
 use crate::model::compiled;
 use crate::observer::Observer;
 
@@ -34,7 +34,7 @@ pub(crate) fn execute_hits(
                 error
                     .with_rule_id(hit.rule_id.clone())
                     .with_path(path.clone())
-                    .with_location(ErrorPhase::Action, path)
+                    .with_location(Phase::Action, path)
             })?;
             ctx.stats_mut().actions += 1;
             if let Some(observer) = observer.as_deref_mut() {

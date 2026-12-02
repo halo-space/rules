@@ -1,4 +1,4 @@
-use crate::error::{Error, ErrorCode, ErrorPhase};
+use crate::error::{Error, ErrorCode, Phase};
 
 /// Resource boundaries applied while compiling and executing rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,7 +83,7 @@ pub(crate) fn resource_limit_error(resource: &str, maximum: usize, attempted: us
         ErrorCode::ResourceLimitExceeded,
         format!("{resource} limit exceeded: maximum {maximum}, attempted {attempted}"),
     )
-    .with_location(ErrorPhase::Limit, resource)
+    .with_location(Phase::Limit, resource)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

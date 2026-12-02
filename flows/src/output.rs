@@ -1,8 +1,10 @@
 use crate::{Message, Route};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum Completion {
-    Explicit {
+    Complete {
         node: String,
         message: Message,
     },
@@ -17,19 +19,20 @@ impl Completion {
     #[must_use]
     pub fn node(&self) -> &str {
         match self {
-            Self::Explicit { node, .. } | Self::Unhandled { node, .. } => node,
+            Self::Complete { node, .. } | Self::Unhandled { node, .. } => node,
         }
     }
 
     #[must_use]
     pub const fn message(&self) -> &Message {
         match self {
-            Self::Explicit { message, .. } | Self::Unhandled { message, .. } => message,
+            Self::Complete { message, .. } | Self::Unhandled { message, .. } => message,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Output {
     id: String,
     steps: usize,

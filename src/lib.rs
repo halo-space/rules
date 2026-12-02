@@ -3,11 +3,11 @@
 mod cache;
 mod compiler;
 mod engine;
-mod error;
+pub mod error;
 mod expression;
 mod limits;
 mod model;
-mod observer;
+pub mod observer;
 mod runtime;
 pub mod schema;
 pub mod stats;
@@ -20,10 +20,10 @@ pub mod benchmark;
 
 pub use cache::Cache;
 pub use engine::{Engine, IntoFacts, evaluate, evaluate_with_limits};
-pub use error::{Error, ErrorCode, ErrorLocation, ErrorPhase};
+pub use error::{Error, ErrorCode};
 pub use limits::Limits;
 pub use model::{Decision, Event, Fact, FactRef, Invocation, Matched, UpdatedFact};
-pub use observer::{Collector, ExecutionEvent, Observer};
+pub use observer::{Collector, Observer};
 pub use stats::Stats;
 #[cfg(feature = "tracing")]
 pub use tracing_observer::TracingObserver;

@@ -1,6 +1,7 @@
 use std::error::Error;
 
-use rules::{Engine, ErrorCode, ErrorPhase, Fact};
+use rules::error::Phase;
+use rules::{Engine, ErrorCode, Fact};
 use serde_json::json;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -38,7 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .expect_err("invalid intermediate paths must fail during the action");
     assert_eq!(action_error.code(), &ErrorCode::ActionTargetNotFound);
     let location = action_error.location().expect("action location is present");
-    assert_eq!(location.phase(), ErrorPhase::Action);
+    assert_eq!(location.phase(), Phase::Action);
     assert_eq!(location.path(), "rules[0].then[0]");
 
     println!("compile error: {compile_error}");

@@ -80,10 +80,10 @@ impl Runner {
             options.check(&node.id, next_step)?;
             steps = checked_add("executed steps", steps, 1, self.plan.limits.max_steps)
                 .map_err(|error| error.with_context(&node.id, Some(next_step)))?;
-            let execution_context = FlowContext::new(&context, &options, &node.id, steps);
+            let flow_context = FlowContext::new(&context, &options, &node.id, steps);
             let outcome = node
                 .component
-                .execute(&execution_context, work.message)
+                .execute(&flow_context, work.message)
                 .await
                 .map_err(|error| error.with_context(&node.id, Some(steps)))?;
             options.check(&node.id, steps)?;
@@ -92,7 +92,7 @@ impl Runner {
                 Outcome::Complete(message) => {
                     push_completion(
                         &mut completions,
-                        Completion::Explicit {
+                        Completion::Complete {
                             node: node.id.clone(),
                             message,
                         },

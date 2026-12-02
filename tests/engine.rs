@@ -166,7 +166,7 @@ fn action_errors_include_structured_location() {
         .expect_err("assigning below a scalar should fail");
 
     let location = error.location().expect("location should be present");
-    assert_eq!(location.phase(), rules::ErrorPhase::Action);
+    assert_eq!(location.phase(), rules::error::Phase::Action);
     assert_eq!(location.path(), "rules[0].then[1]");
 }
 

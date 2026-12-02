@@ -4,10 +4,12 @@
 - [x] Rename `ExecutionStats` to `Stats` without a compatibility alias.
 - [x] Update public exports, observers, runtime context, tests, examples, and
       documentation to use `Stats`.
-- [ ] Define stable Rule `Decision` and Flow message/output contracts.
-- [ ] Add serialization coverage for Flow boundary values where transport
+- [x] Remove redundant public prefixes and keep observer and error detail types
+      under their owning modules.
+- [x] Define stable Rule `Decision` and Flow message/output contracts.
+- [x] Add serialization coverage for Flow boundary values where transport
       requires it.
-- [ ] Preserve deterministic ordering, metadata propagation, resource limits,
+- [x] Preserve deterministic ordering, metadata propagation, resource limits,
       and complete-result-or-error behavior.
 
 ## P1

@@ -22,6 +22,11 @@ Components receive `flow::Context`. Caller-owned business variables remain in
 the root `Context`, while run controls are provided through `run::Options` and
 `run::Cancellation`.
 
+`Message`, `Context`, `Route`, `Completion`, and `Output` provide Serde
+representations for host-owned transport. Route deserialization keeps the same
+non-empty, trimmed-label validation as `Route::new`. The framework preserves
+caller metadata and does not persist or deliver messages.
+
 `Runner::run_with_options` accepts an optional `run::Options` deadline and
 cooperative `run::Cancellation`. Controls are checked before and after each
 component; a running component is allowed to finish, but no later node is

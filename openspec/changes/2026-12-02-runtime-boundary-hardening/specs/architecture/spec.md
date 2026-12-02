@@ -35,3 +35,21 @@ rule outputs, route emissions, completions, and execution counters.
 - **THEN** the framework produces the same ordered result or the same typed
   error
 - **AND** idempotency and retry storage remain host responsibilities
+
+### Requirement: Flow boundary values are transportable
+
+`Message`, `Context`, `Route`, `Completion`, and `Output` SHALL provide stable
+Serde representations. Deserializing a `Route` SHALL enforce the same label
+invariant as constructing one in Rust.
+
+#### Scenario: a Flow output crosses a process boundary
+
+- **WHEN** a host serializes a completed `Output` and deserializes it later
+- **THEN** the output, completions, messages, metadata, and route labels retain
+  their values
+
+#### Scenario: an invalid route is received
+
+- **WHEN** a host deserializes a route with an empty or surrounding-whitespace
+  label
+- **THEN** deserialization fails before the route can enter a run
