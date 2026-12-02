@@ -25,9 +25,9 @@
 
 ## Deferred
 
-- [ ] Do not add framework-owned persistence, durable checkpoints, or storage
-      adapters.
-- [ ] Do not add generic retries, distributed scheduling, dynamic plugins, hot
-      reload, or concurrent branches without a concrete host requirement.
-- [ ] Do not expose the internal incremental matcher as a public persistent
-      runtime.
+- Framework-owned persistence, durable checkpoints, and storage adapters remain
+  deferred.
+- Generic retries, distributed scheduling, dynamic plugins, hot reload, and
+  concurrent branches remain deferred until a concrete host requirement exists.
+- The internal incremental matcher remains a private test capability rather
+  than a public persistent runtime.
