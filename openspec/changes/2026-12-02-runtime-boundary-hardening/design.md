@@ -1,0 +1,48 @@
+# Design
+
+## Scope ownership
+
+`halo-rules` owns bounded, stateless rule compilation and execution. `flows`
+owns bounded in-memory DAG compilation and FIFO component orchestration. Both
+crates return values and typed errors. They do not open databases, publish
+messages, call storage services, or retain workflow state between runs.
+
+The host owns persistence, delivery, retries, idempotency, and recovery. The
+framework preserves caller metadata and deterministic output order so the host
+can implement those policies without framework-specific storage types.
+
+## Public module boundaries
+
+Decision result structures remain in the result model. Execution counters move
+to a dedicated `stats` module and use the concise public type `Stats`. The
+runtime context may update `Stats`, while the stats module owns only the
+counter representation and its serialization contract.
+
+The old `ExecutionStats` name is removed without an alias. The root crate
+re-exports `Stats`, and the `stats` module exposes the same type for callers
+that prefer an explicit module path.
+
+## Transport and correlation
+
+`Fact` and `Decision` remain the rules boundary values. Flow messages carry a
+JSON payload and caller-owned metadata. The next implementation phase adds
+stable serialization coverage for Flow boundary values and documents a
+metadata convention for request, tenant, and correlation identifiers. The
+framework does not generate business IDs or persist them.
+
+## Observability
+
+Rule counters, observer callbacks, Flow node/step context, and typed errors
+remain execution-local. Follow-up work may add structured Flow counters and
+diagnostic summaries without putting tracing backends or business audit
+storage into either crate.
+
+## Delivery order
+
+1. Finish the `Stats` module split and update all public and internal names.
+2. Freeze and test Rule and Flow transport contracts.
+3. Add correlation and observability guidance with focused integration tests.
+4. Complete crate metadata, external-consumer checks, CI, and scenario
+   examples. Decide whether `flows` should be published separately.
+5. Reconsider concurrency, retries, or recovery only after a concrete host
+   workflow requires them.

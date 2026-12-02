@@ -1,0 +1,37 @@
+## ADDED Requirements
+
+### Requirement: execution counters have a single owner
+
+The rules crate SHALL define the public `Stats` type in a dedicated `stats`
+module. Result models and runtime contexts MAY contain or update `Stats`, but
+they SHALL NOT own its type definition.
+
+#### Scenario: stats are returned with a decision
+
+- **WHEN** a rule execution completes successfully
+- **THEN** `Decision.stats` contains a `Stats` value
+- **AND** the counters use the concise field names defined by the public
+  contract
+
+### Requirement: framework runs remain in memory
+
+The rules and flow crates SHALL NOT own persistence for facts, messages,
+workflow checkpoints, events, commands, or business data.
+
+#### Scenario: a host runs a flow
+
+- **WHEN** a component returns a message or a flow fails
+- **THEN** the framework returns the value or typed error to the host
+- **AND** it does not persist or deliver the value itself
+
+### Requirement: boundary output is deterministic
+
+The framework SHALL preserve caller metadata and deterministic ordering for
+rule outputs, route emissions, completions, and execution counters.
+
+#### Scenario: a host retries a run
+
+- **WHEN** the host invokes the same plan with the same input and configuration
+- **THEN** the framework produces the same ordered result or the same typed
+  error
+- **AND** idempotency and retry storage remain host responsibilities

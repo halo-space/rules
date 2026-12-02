@@ -1,4 +1,4 @@
-use rules::{Engine, Error, ErrorCode, ExecutionStats, Fact, Observer, evaluate};
+use rules::{Engine, Error, ErrorCode, Fact, Observer, Stats, evaluate};
 use serde_json::json;
 
 const RULE_JSON: &str = r#"
@@ -173,7 +173,7 @@ fn action_errors_include_structured_location() {
 #[derive(Default)]
 struct RecordingObserver {
     events: Vec<String>,
-    complete: Option<ExecutionStats>,
+    complete: Option<Stats>,
 }
 
 impl Observer for RecordingObserver {
@@ -194,7 +194,7 @@ impl Observer for RecordingObserver {
         self.events.push("error".to_owned());
     }
 
-    fn on_complete(&mut self, stats: &ExecutionStats) {
+    fn on_complete(&mut self, stats: &Stats) {
         self.events.push("complete".to_owned());
         self.complete = Some(*stats);
     }

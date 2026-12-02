@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::Stats;
 use crate::limits::{Limits, resource_limit_error};
-use crate::model::{Decision, Event, ExecutionStats, Fact, Invocation, Matched, UpdatedFact};
+use crate::model::{Decision, Event, Fact, Invocation, Matched, UpdatedFact};
 
 use super::memory::{FactHandle, Memory};
 
@@ -18,7 +19,7 @@ pub(crate) struct Context {
     events: Vec<Event>,
     updates: Vec<UpdatedFact>,
     invocations: Vec<Invocation>,
-    stats: ExecutionStats,
+    stats: Stats,
     limits: Limits,
     payloads: HashMap<String, Value>,
 }
@@ -31,7 +32,7 @@ impl Context {
             events: Vec::new(),
             updates: Vec::new(),
             invocations: Vec::new(),
-            stats: ExecutionStats::default(),
+            stats: Stats::default(),
             limits,
             payloads,
         }
@@ -53,7 +54,7 @@ impl Context {
         self.matched.push(matched);
     }
 
-    pub(crate) fn stats_mut(&mut self) -> &mut ExecutionStats {
+    pub(crate) fn stats_mut(&mut self) -> &mut Stats {
         &mut self.stats
     }
 

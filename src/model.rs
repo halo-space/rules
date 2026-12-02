@@ -8,7 +8,7 @@ mod result;
 pub(crate) mod typed;
 
 pub use fact::Fact;
-pub use result::{Decision, Event, ExecutionStats, FactRef, Invocation, Matched, UpdatedFact};
+pub use result::{Decision, Event, FactRef, Invocation, Matched, UpdatedFact};
 
 pub(crate) use compiled::Compiled;
 pub(crate) use mode::Mode;

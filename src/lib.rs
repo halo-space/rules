@@ -10,6 +10,7 @@ mod model;
 mod observer;
 mod runtime;
 pub mod schema;
+pub mod stats;
 #[cfg(feature = "tracing")]
 mod tracing_observer;
 
@@ -21,7 +22,8 @@ pub use cache::Cache;
 pub use engine::{Engine, IntoFacts, evaluate, evaluate_with_limits};
 pub use error::{Error, ErrorCode, ErrorLocation, ErrorPhase};
 pub use limits::Limits;
-pub use model::{Decision, Event, ExecutionStats, Fact, FactRef, Invocation, Matched, UpdatedFact};
+pub use model::{Decision, Event, Fact, FactRef, Invocation, Matched, UpdatedFact};
 pub use observer::{Collector, ExecutionEvent, Observer};
+pub use stats::Stats;
 #[cfg(feature = "tracing")]
 pub use tracing_observer::TracingObserver;

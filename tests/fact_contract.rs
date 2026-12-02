@@ -89,6 +89,7 @@ fn decision_json_matches_public_contract() {
     assert!(value.get("updates").is_some());
     assert!(value.get("invocations").is_some());
     assert!(value.get("facts").is_some());
+    assert_eq!(value["stats"]["selectedHits"], json!(1));
     assert!(value.get("rulesetId").is_none());
     assert!(value.get("success").is_none());
 }

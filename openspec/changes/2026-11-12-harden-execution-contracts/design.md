@@ -31,10 +31,10 @@ is returned.
 
 ## Statistics
 
-`Decision` exposes deterministic `ExecutionStats` containing rules considered,
-patterns evaluated, candidate visits, bindings produced, hits produced,
-selected hits, actions executed, events produced, invocations produced, and
-updated facts. Counters are execution-local and do not affect matching order.
+`Decision` exposes deterministic `Stats` containing `rules`, `patterns`,
+`visits`, `bindings`, `hits`, `selected_hits`, `actions`, `events`,
+`commands`, and `updates`. Counters are execution-local and do not affect
+matching order.
 
 ## Error behavior
 

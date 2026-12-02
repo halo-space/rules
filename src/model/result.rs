@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::Fact;
+use crate::Stats;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,33 +17,7 @@ pub struct Decision {
     pub invocations: Vec<Invocation>,
     pub facts: Vec<Fact>,
     /// Deterministic counters collected during this execution.
-    pub stats: ExecutionStats,
-}
-
-/// Deterministic counters collected during one rule execution.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExecutionStats {
-    /// Number of enabled rules considered by the matcher.
-    pub rules: usize,
-    /// Number of patterns in the considered rules.
-    pub patterns: usize,
-    /// Number of candidate facts evaluated by the matcher.
-    pub visits: usize,
-    /// Number of intermediate bindings materialized.
-    pub bindings: usize,
-    /// Number of hits produced before hit policy filtering.
-    pub hits: usize,
-    /// Number of hits selected by hit policy.
-    pub selected_hits: usize,
-    /// Number of actions completed successfully.
-    pub actions: usize,
-    /// Number of events produced.
-    pub events: usize,
-    /// Number of commands produced.
-    pub commands: usize,
-    /// Number of fact updates recorded.
-    pub updates: usize,
+    pub stats: Stats,
 }
 
 impl Decision {
@@ -55,7 +30,7 @@ impl Decision {
         updates: Vec<UpdatedFact>,
         invocations: Vec<Invocation>,
         facts: Vec<Fact>,
-        stats: ExecutionStats,
+        stats: Stats,
     ) -> Self {
         Self {
             id,

@@ -1,0 +1,30 @@
+## P0
+
+- [x] Split execution counters into the dedicated `stats` module.
+- [x] Rename `ExecutionStats` to `Stats` without a compatibility alias.
+- [x] Update public exports, observers, runtime context, tests, examples, and
+      documentation to use `Stats`.
+- [ ] Define stable Rule `Decision` and Flow message/output contracts.
+- [ ] Add serialization coverage for Flow boundary values where transport
+      requires it.
+- [ ] Preserve deterministic ordering, metadata propagation, resource limits,
+      and complete-result-or-error behavior.
+
+## P1
+
+- [ ] Document correlation and idempotency responsibilities for hosts.
+- [ ] Add structured Flow execution counters and focused integration coverage.
+- [ ] Add end-to-end examples for policy routing, event processing, and a
+      document-to-vector pipeline using caller-owned components.
+- [ ] Add external-consumer and release CI checks for `halo-rules`.
+- [ ] Decide whether to publish `flows` as a separate crate and complete its
+      metadata if the answer is yes.
+
+## Deferred
+
+- [ ] Do not add framework-owned persistence, durable checkpoints, or storage
+      adapters.
+- [ ] Do not add generic retries, distributed scheduling, dynamic plugins, hot
+      reload, or concurrent branches without a concrete host requirement.
+- [ ] Do not expose the internal incremental matcher as a public persistent
+      runtime.

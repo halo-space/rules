@@ -1,6 +1,6 @@
 #![cfg(feature = "tracing")]
 
-use crate::{Error, ExecutionStats, Observer};
+use crate::{Error, Observer, Stats};
 
 /// Observer adapter that emits structured events through the `tracing` crate.
 #[derive(Debug, Default)]
@@ -19,7 +19,7 @@ impl Observer for TracingObserver {
     fn on_error(&mut self, error: &Error) {
         tracing::error!(code = ?error.code(), message = %error, "rules execution failed");
     }
-    fn on_complete(&mut self, stats: &ExecutionStats) {
+    fn on_complete(&mut self, stats: &Stats) {
         tracing::info!(?stats, "rules execution completed");
     }
 }

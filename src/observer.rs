@@ -1,4 +1,4 @@
-use crate::{Error, ExecutionStats};
+use crate::{Error, Stats};
 
 /// A deterministic execution event emitted by [`Collector`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub enum ExecutionEvent {
     /// Execution failed.
     Error { message: String },
     /// Execution completed.
-    Complete { stats: ExecutionStats },
+    Complete { stats: Stats },
 }
 
 /// Built-in observer that stores deterministic events in memory.
@@ -64,7 +64,7 @@ impl Observer for Collector {
             message: error.to_string(),
         });
     }
-    fn on_complete(&mut self, stats: &ExecutionStats) {
+    fn on_complete(&mut self, stats: &Stats) {
         self.events.push(ExecutionEvent::Complete { stats: *stats });
     }
 }
@@ -84,5 +84,5 @@ pub trait Observer {
     fn on_error(&mut self, _error: &Error) {}
 
     /// Called after a complete Decision passes output limits.
-    fn on_complete(&mut self, _stats: &ExecutionStats) {}
+    fn on_complete(&mut self, _stats: &Stats) {}
 }
