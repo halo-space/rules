@@ -1,4 +1,4 @@
-use crate::{Message, Route};
+use crate::{Message, Route, Stats};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,15 +35,15 @@ impl Completion {
 #[serde(rename_all = "camelCase")]
 pub struct Output {
     id: String,
-    steps: usize,
+    stats: Stats,
     completions: Vec<Completion>,
 }
 
 impl Output {
-    pub(crate) const fn new(id: String, steps: usize, completions: Vec<Completion>) -> Self {
+    pub(crate) const fn new(id: String, stats: Stats, completions: Vec<Completion>) -> Self {
         Self {
             id,
-            steps,
+            stats,
             completions,
         }
     }
@@ -55,7 +55,12 @@ impl Output {
 
     #[must_use]
     pub const fn steps(&self) -> usize {
-        self.steps
+        self.stats.steps
+    }
+
+    #[must_use]
+    pub const fn stats(&self) -> &Stats {
+        &self.stats
     }
 
     #[must_use]

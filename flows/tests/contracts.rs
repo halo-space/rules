@@ -20,7 +20,11 @@ fn boundary_values_round_trip() {
     let completion_value = serde_json::to_value(&completion).expect("completion should serialize");
     let output_value = json!({
         "id": "documents",
-        "steps": 3,
+        "stats": {
+            "steps": 1,
+            "emits": 1,
+            "completions": 1,
+        },
         "completions": [completion_value],
     });
 

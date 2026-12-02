@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::error::{Error, ErrorCode};
 use crate::flow::Context as FlowContext;
 use crate::limits::checked_add;
-use crate::{Completion, Context, Message, Outcome, Output, Plan, Route};
+use crate::{Completion, Context, Message, Outcome, Output, Plan, Route, Stats};
 
 mod cancellation;
 mod options;
@@ -72,21 +72,21 @@ impl Runner {
             message,
         }]);
         let mut completions = Vec::new();
-        let mut steps = 0_usize;
+        let mut stats = Stats::default();
 
         while let Some(work) = pending.pop_front() {
-            let next_step = steps.saturating_add(1);
+            let next_step = stats.steps.saturating_add(1);
             let node = &self.plan.nodes[work.node];
             options.check(&node.id, next_step)?;
-            steps = checked_add("executed steps", steps, 1, self.plan.limits.max_steps)
+            stats.steps = checked_add("executed steps", stats.steps, 1, self.plan.limits.max_steps)
                 .map_err(|error| error.with_context(&node.id, Some(next_step)))?;
-            let flow_context = FlowContext::new(&context, &options, &node.id, steps);
+            let flow_context = FlowContext::new(&context, &options, &node.id, stats.steps);
             let outcome = node
                 .component
                 .execute(&flow_context, work.message)
                 .await
-                .map_err(|error| error.with_context(&node.id, Some(steps)))?;
-            options.check(&node.id, steps)?;
+                .map_err(|error| error.with_context(&node.id, Some(stats.steps)))?;
+            options.check(&node.id, stats.steps)?;
 
             match outcome {
                 Outcome::Complete(message) => {
@@ -98,7 +98,8 @@ impl Runner {
                         },
                         self.plan.limits.max_completions,
                     )
-                    .map_err(|error| error.with_context(&node.id, Some(steps)))?;
+                    .map_err(|error| error.with_context(&node.id, Some(stats.steps)))?;
+                    stats.completions = completions.len();
                 }
                 Outcome::Emit(emissions) => {
                     if emissions.is_empty() {
@@ -106,8 +107,9 @@ impl Runner {
                             ErrorCode::ComponentExecution,
                             "component emitted no routes",
                         )
-                        .with_context(&node.id, Some(steps)));
+                        .with_context(&node.id, Some(stats.steps)));
                     }
+                    let count = emissions.len();
                     for emission in emissions {
                         let (route, message) = emission.into_parts();
                         if !node.routes.contains(&route) {
@@ -115,7 +117,7 @@ impl Runner {
                                 ErrorCode::UnsupportedRoute,
                                 format!("component emitted undeclared route '{route}'"),
                             )
-                            .with_context(&node.id, Some(steps)));
+                            .with_context(&node.id, Some(stats.steps)));
                         }
                         dispatch(
                             &self.plan,
@@ -126,13 +128,16 @@ impl Runner {
                             &mut pending,
                             &mut completions,
                         )
-                        .map_err(|error| error.with_context(&node.id, Some(steps)))?;
+                        .map_err(|error| error.with_context(&node.id, Some(stats.steps)))?;
                     }
+                    stats.completions = completions.len();
+                    stats.emits = checked_add("emissions", stats.emits, count, usize::MAX)
+                        .map_err(|error| error.with_context(&node.id, Some(stats.steps)))?;
                 }
             }
         }
 
-        Ok(Output::new(self.plan.id.clone(), steps, completions))
+        Ok(Output::new(self.plan.id.clone(), stats, completions))
     }
 }
 

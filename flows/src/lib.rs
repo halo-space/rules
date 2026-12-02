@@ -17,6 +17,7 @@ mod plan;
 mod registry;
 mod route;
 pub mod run;
+pub mod stats;
 
 pub use component::{BoxFuture, Component, Factory};
 pub use context::Context;
@@ -30,3 +31,4 @@ pub use plan::Plan;
 pub use registry::Registry;
 pub use route::Route;
 pub use run::Runner;
+pub use stats::Stats;

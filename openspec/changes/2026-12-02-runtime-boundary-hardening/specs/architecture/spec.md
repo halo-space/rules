@@ -53,3 +53,16 @@ invariant as constructing one in Rust.
 - **WHEN** a host deserializes a route with an empty or surrounding-whitespace
   label
 - **THEN** deserialization fails before the route can enter a run
+
+### Requirement: Flow counters have a single owner
+
+The `flows` crate SHALL define its public `Stats` type in the dedicated
+`stats` module. `Output` SHALL contain the value, and `Runner` SHALL update it
+without duplicating counter state in the output model.
+
+#### Scenario: a run completes with branches
+
+- **WHEN** a Flow executes component steps, emits routes, and completes
+  branches
+- **THEN** `Output.stats` reports `steps`, `emits`, and `completions`
+- **AND** the values are deterministic and match the returned completions

@@ -14,13 +14,14 @@
 
 ## P1
 
-- [ ] Document correlation and idempotency responsibilities for hosts.
-- [ ] Add structured Flow execution counters and focused integration coverage.
-- [ ] Add end-to-end examples for policy routing, event processing, and a
+- [x] Document correlation and idempotency responsibilities for hosts.
+- [x] Add structured Flow execution counters and focused integration coverage.
+- [x] Add end-to-end examples for policy routing, event processing, and a
       document-to-vector pipeline using caller-owned components.
-- [ ] Add external-consumer and release CI checks for `halo-rules`.
-- [ ] Decide whether to publish `flows` as a separate crate and complete its
-      metadata if the answer is yes.
+- [x] Add external-consumer and release CI checks for `halo-rules`.
+- [x] Decide to keep `flows` workspace-only for the current release. Reopen
+      separate publication after the `halo-rules` registry release and a Flow
+      API release decision.
 
 ## Deferred
 

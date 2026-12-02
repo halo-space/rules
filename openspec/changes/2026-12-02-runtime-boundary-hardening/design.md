@@ -45,6 +45,16 @@ remain execution-local. Follow-up work may add structured Flow counters and
 diagnostic summaries without putting tracing backends or business audit
 storage into either crate.
 
+Flow counters belong to a dedicated `flows::stats::Stats` value. `Output`
+contains that value, while `Runner` only updates it during scheduling. The
+counter set remains small and deterministic with `steps`, `emits`, and
+`completions`.
+
+Hosts should pass opaque request, tenant, trace, and idempotency values through
+`Message` metadata. The runtime preserves those values across routes. Hosts
+decide whether a component error is retryable and where idempotency records or
+workflow checkpoints live.
+
 ## Delivery order
 
 1. Finish the `Stats` module split and update all public and internal names.

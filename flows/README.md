@@ -27,6 +27,15 @@ representations for host-owned transport. Route deserialization keeps the same
 non-empty, trimmed-label validation as `Route::new`. The framework preserves
 caller metadata and does not persist or deliver messages.
 
+Hosts may use `request`, `tenant`, `trace`, and `idempotency` metadata keys for
+their own correlation policy. The runtime treats metadata as opaque and keeps
+it on every emitted message. Retry decisions, idempotency records, and
+workflow checkpoints remain host responsibilities.
+
+`Output.stats` contains deterministic Flow counters. `steps` counts component
+executions, `emits` counts route emissions, and `completions` counts terminal
+branches.
+
 `Runner::run_with_options` accepts an optional `run::Options` deadline and
 cooperative `run::Cancellation`. Controls are checked before and after each
 component; a running component is allowed to finish, but no later node is
@@ -46,7 +55,19 @@ configured stages execute.
 
 ```bash
 RUSTUP_TOOLCHAIN=stable cargo run -p flows --example pipeline
+RUSTUP_TOOLCHAIN=stable cargo run -p flows --example document
+RUSTUP_TOOLCHAIN=stable cargo run -p flows --example events
 ```
+
+The examples cover separate host-owned use cases:
+
+- `decision` evaluates an inline Rule IR and routes a policy match to a review
+  component or an approval component.
+- `events` evaluates an incoming order event and routes matched and unmatched
+  events to different sinks.
+- `document` models PDF parsing, chunking, embedding, and vector storage as
+  four caller-owned components. The framework only schedules the stages and
+  carries metadata between them.
 
 The `controls` example shows immutable run context, per-invocation metadata,
 cooperative cancellation, and structured node/step errors.

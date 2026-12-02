@@ -138,6 +138,9 @@ fn fan_out_executes_in_edge_order() {
         ["a", "b", "c"]
     );
     assert_eq!(output.steps(), 3);
+    assert_eq!(output.stats().steps, 3);
+    assert_eq!(output.stats().emits, 1);
+    assert_eq!(output.stats().completions, 2);
     assert_eq!(output.completions().len(), 2);
     assert_eq!(output.completions()[0].node(), "b");
     assert_eq!(output.completions()[1].node(), "c");

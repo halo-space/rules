@@ -3,6 +3,13 @@
 A Rust workspace with a Fact-based decision engine and a separate lightweight
 DAG orchestration runtime.
 
+The published package is `halo-rules`; the library target remains `rules`.
+
+```toml
+[dependencies]
+rules = { package = "halo-rules", version = "0.2" }
+```
+
 Current baseline:
 
 - Rust 1.97.0
