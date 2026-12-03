@@ -525,7 +525,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
 
-执行失败通过 `Result<Decision, Error>` 返回，不在成功的 Decision 中混入 `success/errors`。详细执行链路不放入 Decision，后续统一通过 `fast/fastrace` 采集。
+执行失败通过 `Result<Decision, Error>` 返回，不在成功的 Decision 中混入 `success/errors`。详细执行链路不放入 Decision，通过 `Observer` 和可选的 `tracing` 适配器采集。
 
 ## 14. 当前 ErrorCode
 

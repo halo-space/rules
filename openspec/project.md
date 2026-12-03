@@ -10,7 +10,8 @@ validated.
 ## Technical Baseline
 
 - Language: Rust
-- Toolchain: 1.97.0
+- Minimum Rust: 1.97.0
+- Development toolchain: stable Rust 1.100.0
 - Edition: 2024
 - Crate shape: library crate first
 - First supported input: JSON Rule IR
@@ -28,7 +29,8 @@ validated.
 - `Engine` is the reusable runtime object.
 - Plan caching is explicit and caller-owned; the runtime has no global cache.
 - `Decision` is the business-facing execution result.
-- Observability uses `fast/fastrace`; rule decision does not carry full traces.
+- Observability uses the synchronous `Observer` contract and the optional
+  `tracing` adapter; rule decisions do not carry full traces.
 - Runtime follows the classic rules-engine split: working memory, matcher,
   hit policy, executor. This maps to the conflict-resolution part of Agenda
   semantics in engines such as Drools.

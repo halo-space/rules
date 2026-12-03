@@ -67,6 +67,9 @@ impl Runner {
         let entry = &self.plan.nodes[self.plan.entry];
         checked_add("pending branches", 0, 1, self.plan.limits.max_pending)
             .map_err(|error| error.with_context(&entry.id, Some(1)))?;
+        message
+            .check_size(self.plan.limits.max_message_bytes)
+            .map_err(|error| error.with_context(&entry.id, Some(1)))?;
         let mut pending = VecDeque::from([Work {
             node: self.plan.entry,
             message,
@@ -90,6 +93,9 @@ impl Runner {
 
             match outcome {
                 Outcome::Complete(message) => {
+                    message
+                        .check_size(self.plan.limits.max_message_bytes)
+                        .map_err(|error| error.with_context(&node.id, Some(stats.steps)))?;
                     push_completion(
                         &mut completions,
                         Completion::Complete {
@@ -119,6 +125,9 @@ impl Runner {
                             )
                             .with_context(&node.id, Some(stats.steps)));
                         }
+                        message
+                            .check_size(self.plan.limits.max_message_bytes)
+                            .map_err(|error| error.with_context(&node.id, Some(stats.steps)))?;
                         dispatch(
                             &self.plan,
                             work.node,

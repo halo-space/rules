@@ -4,6 +4,8 @@ use crate::error::{Error, limit};
 pub struct Limits {
     /// Maximum UTF-8 bytes accepted in one JSON flow definition.
     pub max_definition_bytes: usize,
+    /// Maximum serialized UTF-8 bytes in one message payload and metadata.
+    pub max_message_bytes: usize,
     pub max_nodes: usize,
     pub max_edges: usize,
     pub max_pending: usize,
@@ -15,6 +17,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_definition_bytes: 4 * 1024 * 1024,
+            max_message_bytes: 4 * 1024 * 1024,
             max_nodes: 1_024,
             max_edges: 4_096,
             max_pending: 10_000,

@@ -30,7 +30,8 @@ Decision
 - 强类型结构和 Expression AST 是运行时格式。
 - `Engine` 是对外入口，持有可复用的执行计划。
 - `Plan` 是高频执行时复用的只读对象，可由调用方持有的 `Cache` 跨 Engine 共享。
-- 链路追踪不在规则引擎中自研，关键阶段通过 `fast/fastrace` 埋点。
+- 链路追踪不在规则引擎中自研，关键阶段通过 `Observer` 回调交给宿主；启用
+  `tracing` feature 时使用 `TracingObserver` 适配器。
 
 对外主 API：
 
@@ -613,8 +614,8 @@ Action Executor 负责执行 then actions。
 
 ## 10. 链路追踪
 
-规则引擎不自研 Trace 结构，后续统一使用 `fast/fastrace` 做链路追踪。当前版本通过
-`Observer` 提供同步生命周期事件，`TracingObserver` 负责适配 tracing。
+规则引擎不自研 Trace 结构。当前版本通过 `Observer` 提供同步生命周期事件，
+`TracingObserver` 在启用 `tracing` feature 时负责适配 tracing。
 
 建议在以下阶段埋点：
 
@@ -648,7 +649,7 @@ rules.execute.finish
 说明：
 
 - Decision 保留业务必要结果。
-- 调试、性能分析、链路定位交给 fastrace。
+- 调试、性能分析、链路定位交给宿主的 Observer 或 tracing 系统。
 - 不在规则结果中塞入完整表达式求值过程，避免结果过重。
 
 ## 11. 缓存策略
@@ -719,7 +720,8 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
   action 输出的有限预算。
 - 独立 `flows` crate 提供不可变 Plan、注册式 Component、FIFO 路由、fan-out、运行隔离、
   取消/截止时间控制和 decision 适配器。Flow 定义在解析前受 `max_definition_bytes` 限制，
-  所有层级的重复 JSON key 都拒绝，避免组件配置依赖解析器的覆盖行为。
+  消息的 payload 和 metadata 受 `max_message_bytes` 限制，所有层级的重复 JSON key
+  都拒绝，避免组件配置依赖解析器的覆盖行为。
 
 暂不实现：
 

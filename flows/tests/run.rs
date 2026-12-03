@@ -27,6 +27,7 @@ enum Behavior {
     Complete,
     Empty,
     Context(String),
+    Grow(usize),
 }
 
 #[derive(Deserialize)]
@@ -47,6 +48,10 @@ enum Config {
     Context {
         name: String,
         variable: String,
+    },
+    Grow {
+        name: String,
+        bytes: usize,
     },
 }
 
@@ -69,6 +74,7 @@ impl Factory for Build {
                 (name, vec![Route::new(declared)?], Behavior::Empty)
             }
             Config::Context { name, variable } => (name, Vec::new(), Behavior::Context(variable)),
+            Config::Grow { name, bytes } => (name, Vec::new(), Behavior::Grow(bytes)),
         };
         Ok(Arc::new(Step {
             name,
@@ -98,6 +104,9 @@ impl Component for Step {
                     let payload = context.get(variable).cloned().unwrap_or(Value::Null);
                     Ok(Outcome::Complete(Message::new(payload)))
                 }
+                Behavior::Grow(bytes) => Ok(Outcome::Complete(Message::new(json!({
+                    "value": "x".repeat(*bytes),
+                })))),
             }
         })
     }
@@ -294,6 +303,109 @@ fn pending_and_step_limits_fail_without_output() {
     assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
+}
+
+#[test]
+fn message_limit_rejects_oversized_input_before_component() {
+    let visits = Arc::new(Mutex::new(Vec::new()));
+    let limits = Limits {
+        max_message_bytes: 32,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(FAN_OUT, &registry(Arc::clone(&visits)), limits)
+        .expect("plan should compile");
+    let error = pollster::block_on(Runner::new(plan).run(Message::new(json!({
+        "value": "this message is too large",
+    }))))
+    .expect_err("oversized entry message should fail");
+
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.node(), Some("a"));
+    assert_eq!(error.step(), Some(1));
+    assert!(
+        visits
+            .lock()
+            .expect("visit log lock should be available")
+            .is_empty()
+    );
+}
+
+#[test]
+fn message_limit_rejects_component_growth() {
+    let registry = registry(Arc::new(Mutex::new(Vec::new())));
+    let plan = Plan::from_json_with_limits(
+        r#"{
+            "id":"grow",
+            "entry":"a",
+            "nodes":[{"id":"a","kind":"test","config":{"action":"grow","name":"a","bytes":128}}]
+        }"#,
+        &registry,
+        Limits {
+            max_message_bytes: 64,
+            ..Limits::default()
+        },
+    )
+    .expect("plan should compile");
+    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        .expect_err("oversized component output should fail");
+
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.node(), Some("a"));
+    assert_eq!(error.step(), Some(1));
+}
+
+#[test]
+fn message_limit_accepts_the_exact_serialized_boundary() {
+    let message = Message::new(json!({"value": "x"}));
+    let bytes = serde_json::to_vec(&message)
+        .expect("message should serialize")
+        .len();
+    let plan = Plan::from_json_with_limits(
+        r#"{
+            "id":"exact_message",
+            "entry":"a",
+            "nodes":[{"id":"a","kind":"test","config":{"action":"complete","name":"a"}}]
+        }"#,
+        &registry(Arc::new(Mutex::new(Vec::new()))),
+        Limits {
+            max_message_bytes: bytes,
+            ..Limits::default()
+        },
+    )
+    .expect("plan should compile");
+
+    let output = pollster::block_on(Runner::new(plan).run(message))
+        .expect("exact message boundary should pass");
+    assert_eq!(output.completions().len(), 1);
+}
+
+#[test]
+fn message_limit_includes_metadata() {
+    let payload = Message::new(json!({"value": "x"}));
+    let payload_bytes = serde_json::to_vec(&payload)
+        .expect("message should serialize")
+        .len();
+    let message = Message::with_metadata(
+        json!({"value": "x"}),
+        BTreeMap::from([("trace".to_owned(), json!("metadata that exceeds the limit"))]),
+    );
+    let plan = Plan::from_json_with_limits(
+        r#"{
+            "id":"metadata_message",
+            "entry":"a",
+            "nodes":[{"id":"a","kind":"test","config":{"action":"complete","name":"a"}}]
+        }"#,
+        &registry(Arc::new(Mutex::new(Vec::new()))),
+        Limits {
+            max_message_bytes: payload_bytes,
+            ..Limits::default()
+        },
+    )
+    .expect("plan should compile");
+
+    let error = pollster::block_on(Runner::new(plan).run(message))
+        .expect_err("metadata should participate in the size limit");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
 }
 
 #[test]

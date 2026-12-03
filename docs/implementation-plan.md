@@ -35,7 +35,7 @@ Decision
 - Action：`assign`、`event`、`invoke`。
 - Decision。
 - 调用方持有的有界 Plan 缓存。
-- `fast/fastrace` 埋点预留。
+- `Observer` 生命周期回调和可选 `tracing` 适配器。
 
 暂不实现：
 
@@ -158,9 +158,8 @@ src/
     policy.rs
     executor.rs
     context.rs
-  observability.rs
-  observability/
-    fastrace.rs
+  observer.rs
+  tracing_observer.rs
   cache.rs
   tests/
 ```
@@ -391,7 +390,7 @@ pub(crate) struct Memory {
 }
 ```
 
-fastrace context/span 通过 observability 模块接入，避免核心类型强依赖具体 tracing 实现。
+Observer 生命周期回调通过独立模块接入，避免核心类型强依赖具体 tracing 实现。
 
 ## 6. 错误类型
 
@@ -622,22 +621,21 @@ policy：
 
 ## 13. Observability
 
-不自研详细 Trace，接入 `fast/fastrace`。
+不自研详细 Trace，使用 `Observer`，并通过可选 `tracing` 适配器接入宿主观测系统。
 
-建议封装一个内部 trait，避免核心逻辑直接散落 fastrace 调用：
+建议通过 Observer trait 统一生命周期回调，避免核心逻辑直接散落 tracing 调用：
 
 ```rust
 pub trait Observer {
-    fn on_compile_start(&self, rule_set_id: &str);
-    fn on_compile_finish(&self, rule_set_id: &str);
-    fn on_execute_start(&self, rule_set_id: &str, fact_count: usize);
-    fn on_rule_matched(&self, rule_id: &str, hit_count: usize);
-    fn on_action_execute(&self, rule_id: &str, action_type: &str);
-    fn on_execute_finish(&self, rule_set_id: &str);
+    fn on_start(&mut self, rule_set_id: &str, fact_count: usize);
+    fn on_hit(&mut self, rule_id: &str);
+    fn on_action(&mut self, rule_id: &str, action_index: usize);
+    fn on_error(&mut self, error: &rules::Error);
+    fn on_complete(&mut self, stats: &rules::Stats);
 }
 ```
 
-默认实现可以是 no-op，fastrace 实现在 `observability/fastrace.rs`。
+默认实现可以是 no-op，tracing 适配器位于 `tracing_observer.rs`。
 
 ## 14. 缓存
 
@@ -926,4 +924,4 @@ Facts:
 - 生成一条 hit。
 - 执行 assign action。
 - 返回 updates，订单 discount 为 `0.8`。
-- `Observer` 已记录关键执行阶段，fastrace 作为可选宿主集成继续接入。
+- `Observer` 已记录关键执行阶段，tracing 作为可选宿主集成继续接入。

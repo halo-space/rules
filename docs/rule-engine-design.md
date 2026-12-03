@@ -151,7 +151,7 @@ Action 是规则命中后执行的动作。第一阶段只支持受控动作，�
 │ - Decision                                │
 │ - Updated Facts                           │
 │ - Events                                  │
-│ - fastrace spans                          │
+│ - Observer / tracing events                │
 └──────────────────────────────────────────┘
 ```
 
@@ -507,7 +507,7 @@ Hit 包含：
 
 ## 13. Decision 和链路追踪
 
-规则执行结果保留业务必要输出；详细链路、性能和调试信息后续通过 `fast/fastrace` 采集，不在规则引擎中自研完整 Trace 结构。
+规则执行结果保留业务必要输出；详细链路、性能和调试信息通过 `Observer` 和可选的 `tracing` 适配器采集，不在规则引擎中自研完整 Trace 结构。
 
 Decision 示例：
 
@@ -538,9 +538,9 @@ Decision 示例：
 }
 ```
 
-失败通过 `Result<Decision, Error>` 返回；当前 Decision 不包含失败条件诊断，详细诊断后续交给 fastrace。
+失败通过 `Result<Decision, Error>` 返回；当前 Decision 不包含失败条件诊断，详细诊断交给 Observer 或 tracing 系统。
 
-后续 fastrace 埋点需要覆盖：
+Observer 或 tracing 埋点需要覆盖：
 
 - 哪些规则被评估。
 - 哪些规则命中。
@@ -637,7 +637,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - 可视化编辑器。
 - 决策表 Excel 导入器。
 - 复杂流程编排运行时。
-- 更完整的 fastrace 集成能力。
+- 更完整的 tracing 集成能力。
 
 ## 16. 演进路线
 
@@ -650,7 +650,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - Hit policy 排序。
 - assign / event / invoke action。
 - 调用方持有的 Plan 缓存。
-- 业务结果可解释，详细链路追踪后续交给 fastrace。
+- 业务结果可解释，详细链路追踪交给 Observer 或 tracing 系统。
 
 ### 阶段二：规则治理和决策表
 
@@ -745,7 +745,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - 规则负责判断和推导，流程负责步骤和动作。
 - 表达式能力受控，默认不允许任意代码执行。
 - 多事实匹配是一等能力。
-- 执行结果保留业务解释信息，执行链路在 observer 接入后通过 fastrace 观测。
+- 执行结果保留业务解释信息，执行链路通过 observer 接入的 tracing 系统观测。
 - 先做 stateless，再做 stateful。
 - 先做 type index 和 Alpha 过滤，再优化 Join，最后评估网络化。
 - 扩展点必须显式注册，避免隐式调用宿主能力。

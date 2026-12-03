@@ -433,7 +433,7 @@ order.amount / 0
 错误码：`ExpressionEvaluation`
 
 当前返回 `code`、`message`、`ruleId`，Action 执行错误还包含 `path`。expression、AST
-node 和 bindings 摘要后续通过结构化诊断或 fastrace 采集，不放入当前业务错误对象。
+node 和 bindings 摘要后续通过结构化诊断或 Observer/tracing 采集，不放入当前业务错误对象。
 
 ### 14.3 缺失字段
 
@@ -474,7 +474,8 @@ deadline。当前表达式没有循环、高阶遍历和动态函数，不使用
 
 ## 16. 可观测性
 
-表达式执行不自研完整 Trace 结构，统一通过 `fast/fastrace` 和必要的诊断信息观测。
+表达式执行不自研完整 Trace 结构，统一通过 `Observer`、可选的 `tracing`
+适配器和必要的诊断信息观测。
 
 建议在表达式编译和执行失败时记录：
 

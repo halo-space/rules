@@ -1,0 +1,5 @@
+- [x] Add `Limits.max_message_bytes` with a finite default.
+- [x] Add serialized message-size validation at run entry and result boundaries.
+- [x] Add ingress, component-growth, exact-boundary, and metadata tests.
+- [x] Update Flow documentation and examples where the limits contract is described.
+- [x] Run formatting, tests, Clippy, docs, OpenSpec validation, and diff checks.
