@@ -86,7 +86,7 @@ pub(crate) fn resource_limit_error(resource: &str, maximum: usize, attempted: us
     .with_location(Phase::Limit, resource)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct CompileLimits {
     pub(crate) rule_bytes: usize,
     pub(crate) rules: usize,

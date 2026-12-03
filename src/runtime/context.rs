@@ -50,12 +50,16 @@ impl Context {
         &self.memory
     }
 
-    pub(crate) fn push_matched(&mut self, matched: Matched) {
+    pub(crate) fn push_matched(&mut self, matched: Matched) -> Result<(), crate::Error> {
+        let count = checked_increment(self.matched.len(), usize::MAX, "selected hits")?;
         self.matched.push(matched);
+        self.stats.selected_hits = count;
+        Ok(())
     }
 
-    pub(crate) fn stats_mut(&mut self) -> &mut Stats {
-        &mut self.stats
+    pub(crate) fn record_action(&mut self) -> Result<(), crate::Error> {
+        self.stats.actions = checked_increment(self.stats.actions, usize::MAX, "actions")?;
+        Ok(())
     }
 
     pub(crate) fn set_match_stats(
@@ -74,41 +78,24 @@ impl Context {
     }
 
     pub(crate) fn push_event(&mut self, event: Event) -> Result<(), crate::Error> {
-        if self.events.len() >= self.limits.max_events {
-            return Err(resource_limit_error(
-                "events",
-                self.limits.max_events,
-                self.events.len() + 1,
-            ));
-        }
+        let count = checked_increment(self.events.len(), self.limits.max_events, "events")?;
         self.events.push(event);
-        self.stats.events += 1;
+        self.stats.events = count;
         Ok(())
     }
 
     pub(crate) fn push_update(&mut self, update: UpdatedFact) -> Result<(), crate::Error> {
-        if self.updates.len() >= self.limits.max_updates {
-            return Err(resource_limit_error(
-                "updates",
-                self.limits.max_updates,
-                self.updates.len() + 1,
-            ));
-        }
+        let count = checked_increment(self.updates.len(), self.limits.max_updates, "updates")?;
         self.updates.push(update);
-        self.stats.updates += 1;
+        self.stats.updates = count;
         Ok(())
     }
 
     pub(crate) fn push_invocation(&mut self, invocation: Invocation) -> Result<(), crate::Error> {
-        if self.invocations.len() >= self.limits.max_commands {
-            return Err(resource_limit_error(
-                "commands",
-                self.limits.max_commands,
-                self.invocations.len() + 1,
-            ));
-        }
+        let count =
+            checked_increment(self.invocations.len(), self.limits.max_commands, "commands")?;
         self.invocations.push(invocation);
-        self.stats.commands += 1;
+        self.stats.commands = count;
         Ok(())
     }
 
@@ -123,5 +110,41 @@ impl Context {
             self.memory.into_facts(),
             self.stats,
         )
+    }
+}
+
+fn checked_increment(
+    current: usize,
+    maximum: usize,
+    resource: &str,
+) -> Result<usize, crate::Error> {
+    let attempted = current
+        .checked_add(1)
+        .ok_or_else(|| resource_limit_error(resource, maximum, usize::MAX))?;
+    if attempted > maximum {
+        return Err(resource_limit_error(resource, maximum, attempted));
+    }
+    Ok(attempted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_increment;
+    use crate::ErrorCode;
+
+    #[test]
+    fn counter_overflow_returns_resource_error() {
+        let error = checked_increment(usize::MAX, usize::MAX, "events")
+            .expect_err("counter overflow should be rejected");
+
+        assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    }
+
+    #[test]
+    fn counter_limit_is_checked_before_mutation() {
+        let error = checked_increment(1, 1, "updates")
+            .expect_err("one past the counter limit should be rejected");
+
+        assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
     }
 }

@@ -1,0 +1,4 @@
+- [x] Add checked runtime counter helpers and replace direct increments.
+- [x] Add recency-clock rebasing with deterministic key ordering.
+- [x] Add overflow and clock-exhaustion regression tests.
+- [x] Run formatting, tests, Clippy, docs, OpenSpec validation, and diff checks.

@@ -120,8 +120,31 @@ struct State {
 
 impl State {
     fn tick(&mut self) -> u64 {
+        if self.clock == u64::MAX {
+            self.rebase();
+        }
         self.clock = self.clock.saturating_add(1);
         self.clock
+    }
+
+    fn rebase(&mut self) {
+        let mut order = self
+            .entries
+            .iter()
+            .map(|(key, entry)| (key.clone(), entry.used_at))
+            .collect::<Vec<_>>();
+        order.sort_unstable_by(|left, right| {
+            left.1.cmp(&right.1).then_with(|| left.0.cmp(&right.0))
+        });
+
+        self.clock = 0;
+        for (index, (key, _)) in order.into_iter().enumerate() {
+            let used_at = (index as u64).saturating_add(1);
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.used_at = used_at;
+            }
+            self.clock = used_at;
+        }
     }
 }
 
@@ -131,7 +154,7 @@ struct Entry {
     used_at: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Key {
     rule_set_id: String,
     schema: String,
@@ -205,6 +228,37 @@ mod tests {
 
         assert!(cache.get(&key_a).is_some());
         assert!(cache.get(&key_b).is_none());
+        assert!(cache.get(&key_c).is_some());
+    }
+
+    #[test]
+    fn clock_rebase_preserves_lru_and_tie_order() {
+        let cache = Cache::new(2).expect("cache should be valid");
+        let (key_a, plan_a) = compiled_entry("a");
+        let (key_b, plan_b) = compiled_entry("b");
+        let (key_c, plan_c) = compiled_entry("c");
+
+        cache.insert_or_get(key_a.clone(), plan_a);
+        cache.insert_or_get(key_b.clone(), plan_b);
+        {
+            let mut state = cache.state.lock().expect("cache state should be available");
+            state.clock = u64::MAX;
+            state
+                .entries
+                .get_mut(&key_a)
+                .expect("first entry should exist")
+                .used_at = u64::MAX;
+            state
+                .entries
+                .get_mut(&key_b)
+                .expect("second entry should exist")
+                .used_at = u64::MAX;
+        }
+
+        cache.insert_or_get(key_c.clone(), plan_c);
+
+        assert!(cache.get(&key_a).is_none());
+        assert!(cache.get(&key_b).is_some());
         assert!(cache.get(&key_c).is_some());
     }
 

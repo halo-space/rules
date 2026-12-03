@@ -25,8 +25,7 @@ pub(crate) fn execute_hits(
             .with_rule_id(hit.rule_id.clone())
         })?;
         let matched = bindings::matched(hit, ctx.memory())?;
-        ctx.push_matched(matched);
-        ctx.stats_mut().selected_hits += 1;
+        ctx.push_matched(matched)?;
 
         for (action_index, action) in rule.actions.iter().enumerate() {
             let path = format!("rules[{}].then[{action_index}]", rule.sequence);
@@ -36,7 +35,7 @@ pub(crate) fn execute_hits(
                     .with_path(path.clone())
                     .with_location(Phase::Action, path)
             })?;
-            ctx.stats_mut().actions += 1;
+            ctx.record_action()?;
             if let Some(observer) = observer.as_deref_mut() {
                 observer.on_action(&hit.rule_id, action_index);
             }
