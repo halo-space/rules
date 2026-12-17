@@ -1,4 +1,6 @@
+use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use crate::model::{Plan, Policy, compiled};
 
@@ -21,7 +23,7 @@ pub(crate) struct Index {
     pub(super) entries: HashMap<String, Vec<Entry>>,
     pub(super) paths: Vec<Path>,
     pub(super) policy: Policy,
-    pub(super) payloads: Vec<compiled::Payload>,
+    pub(super) payloads: Arc<HashMap<String, Value>>,
 }
 
 #[derive(Debug)]
@@ -92,7 +94,7 @@ impl Index {
             entries,
             paths,
             policy: plan.policy(),
-            payloads: plan.payloads().to_vec(),
+            payloads: Arc::clone(plan.payloads()),
         })
     }
 

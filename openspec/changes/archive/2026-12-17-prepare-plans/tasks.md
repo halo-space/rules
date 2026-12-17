@@ -1,0 +1,6 @@
+- [x] Record a baseline on the existing P0/P1 workspace.
+- [x] Prepare payloads and enforce compile limits and cache separation.
+- [x] Separate matching, expression scope, action and compiler responsibilities.
+- [x] Compile routes, validate strict exits and separate graph checks and dispatch.
+- [x] Share the JSON parser and verify isolated packages.
+- [x] Run regressions, benchmarks, workspace checks and document the results.

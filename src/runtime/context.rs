@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -7,32 +8,37 @@ use crate::limits::{Limits, resource_limit_error};
 use crate::model::{Decision, Event, Fact, Invocation, Matched, UpdatedFact};
 
 use super::memory::{FactHandle, Memory};
-
-mod payload;
-
-pub(crate) use payload::eval_payloads;
+use crate::size::Budget;
 
 #[derive(Debug)]
 pub(crate) struct Context {
     memory: Memory,
+    pub(super) calls: crate::expression::Calls,
     matched: Vec<Matched>,
     events: Vec<Event>,
     updates: Vec<UpdatedFact>,
     invocations: Vec<Invocation>,
     stats: Stats,
+    staged: Budget,
     limits: Limits,
-    payloads: HashMap<String, Value>,
+    payloads: Arc<HashMap<String, Value>>,
 }
 
 impl Context {
-    pub(crate) fn new(facts: Vec<Fact>, limits: Limits, payloads: HashMap<String, Value>) -> Self {
+    pub(crate) fn new(
+        facts: Vec<Fact>,
+        limits: Limits,
+        payloads: Arc<HashMap<String, Value>>,
+    ) -> Self {
         Self {
             memory: Memory::new(facts),
+            calls: crate::expression::Calls::new(&limits),
             matched: Vec::new(),
             events: Vec::new(),
             updates: Vec::new(),
             invocations: Vec::new(),
             stats: Stats::default(),
+            staged: Budget::new("decision bytes", limits.max_decision_bytes),
             limits,
             payloads,
         }
@@ -52,6 +58,7 @@ impl Context {
 
     pub(crate) fn push_matched(&mut self, matched: Matched) -> Result<(), crate::Error> {
         let count = checked_increment(self.matched.len(), usize::MAX, "selected hits")?;
+        self.staged.charge(&matched)?;
         self.matched.push(matched);
         self.stats.selected_hits = count;
         Ok(())
@@ -79,6 +86,7 @@ impl Context {
 
     pub(crate) fn push_event(&mut self, event: Event) -> Result<(), crate::Error> {
         let count = checked_increment(self.events.len(), self.limits.max_events, "events")?;
+        self.staged.charge(&event)?;
         self.events.push(event);
         self.stats.events = count;
         Ok(())
@@ -86,6 +94,7 @@ impl Context {
 
     pub(crate) fn push_update(&mut self, update: UpdatedFact) -> Result<(), crate::Error> {
         let count = checked_increment(self.updates.len(), self.limits.max_updates, "updates")?;
+        self.staged.charge(&update)?;
         self.updates.push(update);
         self.stats.updates = count;
         Ok(())
@@ -94,13 +103,18 @@ impl Context {
     pub(crate) fn push_invocation(&mut self, invocation: Invocation) -> Result<(), crate::Error> {
         let count =
             checked_increment(self.invocations.len(), self.limits.max_commands, "commands")?;
+        self.staged.charge(&invocation)?;
         self.invocations.push(invocation);
         self.stats.commands = count;
         Ok(())
     }
 
-    pub(crate) fn into_decision(self, id: String, version: Option<String>) -> Decision {
-        Decision::from_parts(
+    pub(crate) fn into_decision(
+        self,
+        id: String,
+        version: Option<String>,
+    ) -> Result<Decision, crate::Error> {
+        let decision = Decision::from_parts(
             id,
             version,
             self.matched,
@@ -109,7 +123,11 @@ impl Context {
             self.invocations,
             self.memory.into_facts(),
             self.stats,
-        )
+        );
+        // Final facts can shrink during assign. Include them and JSON framing
+        // once all writes are complete, without double charging staged items.
+        Budget::new("decision bytes", self.limits.max_decision_bytes).charge(&decision)?;
+        Ok(decision)
     }
 }
 

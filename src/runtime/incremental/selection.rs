@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use crate::error::{Error, ErrorCode};
 use crate::model::{FactRef, Matched, Mode};
 
+use super::super::condition;
 use super::super::hit::{Bindings, Hit};
 use super::super::memory::FactHandle;
 use super::super::policy::apply_policy;
@@ -92,9 +93,9 @@ impl State<'_> {
                         pattern_index,
                         &prefixes,
                         &mut visits,
-                    )?,
+                    ),
                     (Mode::One, false) => {
-                        self.settle_one(path_index, path, pattern_index, &prefixes, &mut visits)?
+                        self.settle_one(path_index, path, pattern_index, &prefixes, &mut visits)
                     }
                     (Mode::Exists | Mode::Not, true) => self.settle_alpha_quantified(
                         path_index,
@@ -102,15 +103,16 @@ impl State<'_> {
                         pattern_index,
                         &prefixes,
                         &mut visits,
-                    )?,
+                    ),
                     (Mode::Exists | Mode::Not, false) => self.settle_quantified(
                         path_index,
                         path,
                         pattern_index,
                         &prefixes,
                         &mut visits,
-                    )?,
-                };
+                    ),
+                }
+                .map_err(|error| condition::locate(error, path.terminal.sequence, pattern_index))?;
             }
 
             reserve_bounded(&mut hits, prefixes.len(), self.limits.max_hits, "hits")
@@ -340,7 +342,7 @@ impl State<'_> {
                     &[],
                     handle,
                     &self.memory,
-                    &self.payloads,
+                    &self.index.payloads,
                 )
             })
     }

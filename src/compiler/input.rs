@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Error, ErrorCode, Phase};
 use crate::limits::{Limits, resource_limit_error};
 use crate::model::Raw;
 
@@ -14,30 +14,88 @@ pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
         return Err(Error::new(
             ErrorCode::InvalidSchema,
             format!("unsupported schema version: {}", raw.schema.as_str()),
-        ));
+        )
+        .at(Phase::Compile, "schemaVersion"));
     }
 
     if raw.id.trim().is_empty() {
-        return Err(Error::new(ErrorCode::InvalidSchema, "rule set id is empty"));
+        return Err(
+            Error::new(ErrorCode::InvalidSchema, "rule set id is empty").at(Phase::Compile, "id")
+        );
     }
 
     if raw.mode.as_deref().unwrap_or("stateless") != "stateless" {
-        return Err(Error::new(
-            ErrorCode::InvalidSchema,
-            "only stateless mode is supported",
-        ));
+        return Err(
+            Error::new(ErrorCode::InvalidSchema, "only stateless mode is supported")
+                .at(Phase::Compile, "mode"),
+        );
     }
 
     if !raw.imports.is_empty() {
-        return Err(Error::new(
-            ErrorCode::InvalidSchema,
-            "imports are not supported yet",
+        return Err(
+            Error::new(ErrorCode::InvalidSchema, "imports are not supported yet")
+                .at(Phase::Compile, "imports"),
+        );
+    }
+
+    check_counts(raw, limits)?;
+
+    let mut rule_ids = HashSet::new();
+    for (index, rule) in raw.rules.iter().enumerate() {
+        if rule.id.trim().is_empty() {
+            return Err(Error::new(ErrorCode::InvalidSchema, "rule id is empty")
+                .at(Phase::Compile, format!("rules[{index}].id")));
+        }
+        if !rule_ids.insert(&rule.id) {
+            return Err(Error::new(
+                ErrorCode::DuplicateRuleId,
+                format!("duplicate rule id: {}", rule.id),
+            )
+            .with_rule_id(rule.id.clone())
+            .at(Phase::Compile, format!("rules[{index}].id")));
+        }
+    }
+
+    for (index, rule) in raw.rules.iter().enumerate() {
+        if rule.when.is_empty() {
+            return Err(Error::new(
+                ErrorCode::InvalidSchema,
+                format!("rule `{}` must contain at least one pattern", rule.id),
+            )
+            .with_rule_id(rule.id.clone())
+            .at(Phase::Compile, format!("rules[{index}].when")));
+        }
+        if rule.vars.len() > limits.max_vars {
+            return Err(
+                resource_limit_error("vars", limits.max_vars, rule.vars.len())
+                    .with_rule_id(rule.id.clone()),
+            );
+        }
+        if rule.agenda_group.is_some()
+            || rule.activation_group.is_some()
+            || rule.no_loop == Some(true)
+        {
+            return Err(Error::new(
+                ErrorCode::InvalidSchema,
+                format!("rule `{}` uses unsupported runtime options", rule.id),
+            )
+            .with_rule_id(rule.id.clone())
+            .at(Phase::Compile, format!("rules[{index}]")));
+        }
+    }
+
+    Ok(())
+}
+
+fn check_counts(raw: &Raw, limits: &Limits) -> Result<(), Error> {
+    if raw.payloads.len() > limits.max_payloads {
+        return Err(resource_limit_error(
+            "payloads",
+            limits.max_payloads,
+            raw.payloads.len(),
         ));
     }
 
-    validate_payloads(raw, limits)?;
-
-    let mut rule_ids = HashSet::new();
     if raw.rules.len() > limits.max_rules {
         return Err(resource_limit_error(
             "rules",
@@ -68,155 +126,6 @@ pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
             limits.max_actions,
             action_count,
         ));
-    }
-    for rule in &raw.rules {
-        if rule.id.trim().is_empty() {
-            return Err(Error::new(ErrorCode::InvalidSchema, "rule id is empty"));
-        }
-        if !rule_ids.insert(&rule.id) {
-            return Err(Error::new(
-                ErrorCode::DuplicateRuleId,
-                format!("duplicate rule id: {}", rule.id),
-            )
-            .with_rule_id(rule.id.clone()));
-        }
-    }
-
-    for rule in &raw.rules {
-        if rule.when.is_empty() {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!("rule `{}` must contain at least one pattern", rule.id),
-            )
-            .with_rule_id(rule.id.clone()));
-        }
-        validate_vars(rule, raw, limits)?;
-        if rule.agenda_group.is_some()
-            || rule.activation_group.is_some()
-            || rule.no_loop == Some(true)
-        {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!("rule `{}` uses unsupported runtime options", rule.id),
-            )
-            .with_rule_id(rule.id.clone()));
-        }
-    }
-
-    Ok(())
-}
-
-fn validate_vars(rule: &crate::model::raw::Rule, raw: &Raw, limits: &Limits) -> Result<(), Error> {
-    if rule.vars.len() > limits.max_vars {
-        return Err(
-            resource_limit_error("vars", limits.max_vars, rule.vars.len())
-                .with_rule_id(rule.id.clone()),
-        );
-    }
-    let payload_names = raw
-        .payloads
-        .iter()
-        .map(|payload| payload.name.as_str())
-        .collect::<HashSet<_>>();
-    let mut names = HashSet::new();
-    for var in &rule.vars {
-        if !crate::expression::is_identifier(&var.name) {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!("invalid var name `{}`", var.name),
-            )
-            .with_rule_id(rule.id.clone()));
-        }
-        if payload_names.contains(var.name.as_str()) || !names.insert(var.name.as_str()) {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!("var name conflicts or is duplicated: {}", var.name),
-            )
-            .with_rule_id(rule.id.clone()));
-        }
-        if var.expression.trim().is_empty() {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!("var `{}` has an empty expression", var.name),
-            )
-            .with_rule_id(rule.id.clone()));
-        }
-    }
-    Ok(())
-}
-
-fn validate_payloads(raw: &Raw, limits: &Limits) -> Result<(), Error> {
-    if raw.payloads.len() > limits.max_payloads {
-        return Err(resource_limit_error(
-            "payloads",
-            limits.max_payloads,
-            raw.payloads.len(),
-        ));
-    }
-    let mut names = HashSet::new();
-    for payload in &raw.payloads {
-        if !crate::expression::is_identifier(&payload.name) {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!("invalid payload name `{}`", payload.name),
-            ));
-        }
-        if !names.insert(&payload.name) {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!("duplicate payload name: {}", payload.name),
-            ));
-        }
-        if payload.value.is_some() == payload.expression.is_some() {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!(
-                    "payload `{}` must provide exactly one of value or expression",
-                    payload.name
-                ),
-            ));
-        }
-        if let Some(type_name) = &payload.type_name
-            && !matches!(
-                type_name.as_str(),
-                "string" | "number" | "boolean" | "object" | "array" | "null"
-            )
-        {
-            return Err(Error::new(
-                ErrorCode::InvalidSchema,
-                format!("unknown payload type `{type_name}`"),
-            ));
-        }
-    }
-
-    let all_names = raw
-        .payloads
-        .iter()
-        .map(|payload| payload.name.as_str())
-        .collect::<HashSet<_>>();
-    for payload in &raw.payloads {
-        if let Some(expression) = payload.expression.as_deref() {
-            let expr = crate::expression::parse(expression, limits)?;
-            let references = crate::expression::references(&expr);
-            let earlier = raw
-                .payloads
-                .iter()
-                .take_while(|candidate| candidate.name != payload.name)
-                .map(|candidate| candidate.name.as_str())
-                .collect::<HashSet<_>>();
-            if references
-                .iter()
-                .any(|name| !all_names.contains(name.as_str()) || !earlier.contains(name.as_str()))
-            {
-                return Err(Error::new(
-                    ErrorCode::UnknownPatternReference,
-                    format!(
-                        "payload `{}` references an undeclared or later payload",
-                        payload.name
-                    ),
-                ));
-            }
-        }
     }
     Ok(())
 }

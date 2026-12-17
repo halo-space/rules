@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::cache::Cache;
-use crate::compiler;
+use crate::compiler::{self, Compiler};
 use crate::error::Error;
 use crate::limits::Limits;
 use crate::model::Plan;
@@ -9,6 +9,15 @@ use crate::model::Plan;
 use super::Engine;
 
 impl Engine {
+    /// Validates a definition with built-in functions and default limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same first compilation error as [`Self::from_json`].
+    pub fn validate(input: impl AsRef<str>) -> Result<(), Error> {
+        Compiler::new().validate(input)
+    }
+
     /// Builds an engine from JSON Rule IR.
     ///
     /// # Errors
@@ -26,11 +35,7 @@ impl Engine {
     /// Returns an error when the input is invalid, compilation fails, or a
     /// compilation resource limit is exceeded.
     pub fn from_json_with_limits(input: impl AsRef<str>, limits: Limits) -> Result<Self, Error> {
-        let input = input.as_ref();
-        check_rule_bytes(input, &limits)?;
-        let plan = compiler::from_json(input, &limits)?;
-
-        Ok(Self::from_plan(Arc::new(plan), limits))
+        Compiler::with_limits(limits).compile(input)
     }
 
     /// Builds an engine from JSON Rule IR and reuses a cached Plan when present.
@@ -53,30 +58,18 @@ impl Engine {
         cache: &Cache,
         limits: Limits,
     ) -> Result<Self, Error> {
-        let input = input.as_ref();
-        check_rule_bytes(input, &limits)?;
-        let value = compiler::parse_json(input)?;
+        let compiler = Compiler::with_limits(limits);
+        let value = compiler.decode(input.as_ref())?;
         let key = Cache::build_key(&value, limits.compilation());
         if let Some(plan) = cache.get(&key) {
             return Ok(Self::from_plan(plan, limits));
         }
 
-        let plan = Arc::new(compiler::from_value(value, &limits)?);
+        let plan = Arc::new(compiler::from_value(value, &compiler)?);
         Ok(Self::from_plan(cache.insert_or_get(key, plan), limits))
     }
 
-    fn from_plan(plan: Arc<Plan>, limits: Limits) -> Self {
+    pub(crate) fn from_plan(plan: Arc<Plan>, limits: Limits) -> Self {
         Self { plan, limits }
     }
-}
-
-fn check_rule_bytes(input: &str, limits: &Limits) -> Result<(), Error> {
-    if input.len() > limits.max_rule_bytes {
-        return Err(crate::limits::resource_limit_error(
-            "rule bytes",
-            limits.max_rule_bytes,
-            input.len(),
-        ));
-    }
-    Ok(())
 }

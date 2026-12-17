@@ -1,11 +1,16 @@
 mod analysis;
 mod ast;
 mod builtins;
+mod calls;
 mod equality;
 mod eval;
+mod function;
+mod items;
 mod lexer;
 mod number;
 mod parser;
+mod path;
+mod scope;
 mod value;
 
 #[cfg(test)]
@@ -15,14 +20,16 @@ mod number_tests;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use analysis::{equality_paths, references, split_conjunction};
+pub(crate) use analysis::{equality_paths, references, split_conjunction, visit};
 pub(crate) use ast::{Expr, Segment};
-pub(crate) use eval::{Scope, evaluate};
+pub(crate) use calls::Calls;
+pub(crate) use eval::{evaluate, prepare};
+pub(crate) use function::Functions;
 pub(crate) use number::{NumberKey, number_key};
+pub(crate) use scope::Scope;
+pub(crate) use value::type_name;
 
-pub(crate) fn parse(input: &str, limits: &crate::Limits) -> Result<Expr, crate::Error> {
-    parser::parse(input, limits)
-}
+pub(crate) use parser::parse;
 
 pub(crate) fn is_identifier(value: &str) -> bool {
     lexer::is_identifier(value)

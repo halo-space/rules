@@ -1,11 +1,12 @@
 use serde_json::Value;
 
-use super::ast::{BinaryOp, Builtin, Expr, Path, Segment, UnaryOp};
+use super::Functions;
+use super::ast::{BinaryOp, Expr, Path, Segment, UnaryOp};
 use super::lexer::{Token, TokenKind, lex};
 use crate::error::{Error, ErrorCode};
 use crate::limits::Limits;
 
-pub(crate) fn parse(input: &str, limits: &Limits) -> Result<Expr, Error> {
+pub(crate) fn parse(input: &str, limits: &Limits, functions: &Functions) -> Result<Expr, Error> {
     if input.len() > limits.max_expression_bytes {
         return Err(limit_error(
             "expression bytes",
@@ -15,7 +16,7 @@ pub(crate) fn parse(input: &str, limits: &Limits) -> Result<Expr, Error> {
     }
 
     let tokens = lex(input, limits.max_expression_tokens)?;
-    let mut parser = Parser::new(tokens, limits);
+    let mut parser = Parser::new(tokens, limits, functions);
     parser.parse()
 }
 
@@ -24,7 +25,8 @@ struct Parsed {
     depth: usize,
 }
 
-struct Parser {
+struct Parser<'a> {
+    functions: &'a Functions,
     tokens: Vec<Token>,
     current: usize,
     nesting: usize,
@@ -33,9 +35,10 @@ struct Parser {
     max_nodes: usize,
 }
 
-impl Parser {
-    fn new(tokens: Vec<Token>, limits: &Limits) -> Self {
+impl<'a> Parser<'a> {
+    fn new(tokens: Vec<Token>, limits: &Limits, functions: &'a Functions) -> Self {
         Self {
+            functions,
             tokens,
             current: 0,
             nesting: 0,
@@ -224,6 +227,9 @@ impl Parser {
                 continue;
             }
             if self.matches(&TokenKind::Dot) {
+                if safe_next && self.check(&TokenKind::LeftBracket) {
+                    continue;
+                }
                 match self.advance().kind {
                     TokenKind::Identifier(field) => {
                         fields.push(Segment::Field(field));
@@ -263,8 +269,10 @@ impl Parser {
         }
 
         if self.matches(&TokenKind::LeftParen) {
-            if indexed {
-                return Err(parse_error("function names cannot contain index access"));
+            if indexed || optional.iter().any(|safe| *safe) {
+                return Err(parse_error(
+                    "function names cannot contain optional or index access",
+                ));
             }
             let name = std::iter::once(root)
                 .chain(fields.iter().map(|field| match field {
@@ -273,7 +281,9 @@ impl Parser {
                 }))
                 .collect::<Vec<_>>()
                 .join(".");
-            let function = Builtin::parse(&name)
+            let function = self
+                .functions
+                .resolve(&name)
                 .ok_or_else(|| parse_error(format!("unknown function `{name}`")))?;
             let args = self.nested(|parser| parser.parse_items(&TokenKind::RightParen))?;
             if args.len() != function.arity() {

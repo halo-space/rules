@@ -4,7 +4,17 @@ use crate::error::Error;
 use crate::expression::{Scope, evaluate};
 use crate::model::compiled;
 
-pub(super) fn render(template: &compiled::Template, scope: &Scope<'_>) -> Result<Value, Error> {
+pub(super) fn object(
+    template: Option<&compiled::Template>,
+    scope: &Scope<'_>,
+) -> Result<Value, Error> {
+    match template {
+        Some(template) => render(template, scope),
+        None => Ok(Value::Object(serde_json::Map::new())),
+    }
+}
+
+fn render(template: &compiled::Template, scope: &Scope<'_>) -> Result<Value, Error> {
     match template {
         compiled::Template::Value(value) => Ok(value.clone()),
         compiled::Template::Expression(expr) => evaluate(expr, scope),

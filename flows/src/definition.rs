@@ -6,6 +6,8 @@ use serde_json::Value;
 pub(crate) struct Definition {
     pub id: String,
     pub entry: String,
+    #[serde(default)]
+    pub strict: bool,
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub edges: Vec<Edge>,
@@ -18,6 +20,14 @@ pub(crate) struct Node {
     pub kind: String,
     #[serde(default)]
     pub config: Value,
+    #[serde(default)]
+    pub unhandled: Vec<String>,
+    #[serde(default, deserialize_with = "sources")]
+    pub join: Option<Vec<String>>,
+}
+
+fn sources<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize)]

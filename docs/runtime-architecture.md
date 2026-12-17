@@ -98,6 +98,8 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn validate(input: impl AsRef<str>) -> Result<(), Error>;
+
     pub fn from_json(input: impl AsRef<str>) -> Result<Self, Error>;
 
     pub fn from_json_with_limits(
@@ -116,6 +118,10 @@ impl Engine {
         limits: Limits,
     ) -> Result<Self, Error>;
 
+    pub fn inspect(&self) -> inspect::Plan<'_>;
+
+    pub fn explain(&self, facts: impl IntoFacts) -> Result<explain::Report<'_>, Error>;
+
     pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error>;
 }
 ```
@@ -123,7 +129,7 @@ impl Engine {
 Engine 的职责：
 
 - 从 JSON Rule IR 构建内部 `Plan`，或显式复用 Cache 中的 Plan。
-- 持有只读 Plan；表达式只调用内置纯函数，invoke 只产生命令。
+- 持有只读 Plan。表达式只调用编译时确定的纯函数，invoke 只产生命令。
 - 每次执行创建独立的 `Context` 和 `Memory`。
 - 编译表达式和执行 Matcher 时应用有限资源预算；默认入口使用 `Limits::default()`。
 - 返回业务可读的 `Decision`。
@@ -139,8 +145,10 @@ Engine 的职责：
 `max_facts` 和 `max_fact_bytes` 在构建 Memory 前限制一次输入；`max_visits` 跨本次执行的
 全部规则累计 matcher 检查 candidate 和构建 Join lookup 的次数。`max_bindings` 限制单条
 规则每个 Pattern 后的中间 binding 集合，`max_hits` 限制 Policy 之前所有规则的聚合 Hit。
-`max_events`、`max_commands`、`max_updates` 和 `max_decision_bytes` 约束 action 输出。
-超限返回 `ResourceLimitExceeded`，不截断 Decision。
+`Stats.bindings` 累加各个已执行 Pattern 的输出数量，包括被后续条件淘汰的中间绑定。
+`max_events`、`max_commands` 和 `max_updates` 分别限制动作输出的条数。引擎在追加匹配、事件、
+命令和更新前累计检查 `max_decision_bytes`，动作结束后连同最终 Facts 和统计信息精确核对整个
+Decision 的紧凑 JSON 大小。超限返回 `ResourceLimitExceeded`，不返回部分结果。
 
 当前默认执行值为 `max_facts = 1_000_000`、`max_visits = 10_000_000`、
 `max_bindings = 100_000`、`max_hits = 100_000`；宿主可以按部署资源显式覆盖。
@@ -214,11 +222,14 @@ Compiled 是表达式已经编译后的规则集。
 - Pattern.where 的顶层 `&&` 已拆成保持源码顺序的 Alpha / Join predicates。
 - 条件开头连续且可安全优化的 path equality 已提取为有序静态 Lookup 描述。
 - Action.value 已变成 Expression AST 或模板 AST。
+- `assign` 目标已拆成绑定、字段和下标。执行时按这些步骤写入并检查实际容器和数组边界。
 - 可以进行表达式依赖字段提取。
 
-payloads 会进入 Compiled，并在每次执行开始按声明顺序计算后注入 Pattern 和 Action Scope。
-vars 会按声明顺序编译。Pattern 只求值当前条件实际依赖的 vars，Action Scope
-求值全部 vars。编译器会拒绝使用位置不可见的后续 Pattern binding。
+`compiler/payloads` 按声明顺序校验和计算静态值，直接保存到 Plan。执行上下文与增量匹配索引
+通过 `Arc` 共享只读结果。各候选和动作的 Scope 借用这张表，无需复制所有键或值。
+`vars` 按声明顺序编译。条件与动作只计算实际访问的变量，短路跳过的分支不会触发变量求值。
+每个候选和每个动作都有独立的缓存，保证后续动作可见前序 `assign` 写入。编译器校验变量依赖链上
+每个绑定在使用处的可见性。
 
 ### 3.6 Plan
 
@@ -357,7 +368,7 @@ pattern.mode = one
 - pattern 不引用后面尚未绑定的变量。
 - assign target 必须指向已绑定 fact。
 - invoke name 非空，args 中的表达式只能引用当前及前序 binding。
-- 函数必须是表达式引擎内置纯函数；未知函数和参数数量错误在表达式编译阶段返回错误。
+- 函数由内置集合和当前 Compiler 的注册表解析。未知函数和参数数量错误在表达式编译阶段返回错误。
 
 ### 4.4 Compile Expressions
 
@@ -370,8 +381,8 @@ pattern.mode = one
 - 拆分顶层 `&&`，并根据 binding 引用逐个分类 Alpha / Join predicate。
 - 从条件开头连续的 direct path equality 提取有序 Lookup 描述，遇到其他谓词停止。
 
-`Var.expression` 和 `Payload.expression` 也在该阶段编译为 AST；Var 的
-引用校验允许 payloads、规则绑定和此前声明的 vars。
+`Var.expression` 编译为 AST，可以引用 `payloads`、可见的规则绑定和此前声明的变量。
+`Payload.expression` 在构建 Typed 时求值。Plan 保存结果和直接依赖，不保留静态表达式 AST。
 
 输出：Compiled。
 
@@ -385,6 +396,14 @@ pattern.mode = one
 - 不保存 Context、Memory、fact 相关 Alpha 求值结果或 lookup bucket。
 
 输出：Plan。
+
+### 4.6 校验与依赖查看
+
+`Engine::validate` 和 `Compiler::validate` 复用构建入口的解析、校验和静态值求值，返回首个错误。禁用规则也参与校验。它们适合编辑器和发布前检查。需要继续执行时直接构建引擎，避免重复编译和调用静态函数。
+
+`Engine::inspect` 返回借用当前引擎的 `inspect::Plan`。按声明顺序列出静态值、启用规则的变量、模式和动作，禁用规则单独保留原始下标、ID 和排序值。每个 `deps` 都列出直接读取的路径和调用的函数名，按字典序去重。静态依赖包括短路分支和未使用的变量。赋值目标、事件名和命令名由对应动作提供。查看计划不会执行回调或返回配置中的字面量。
+
+`Compiler` 在编译期绑定自定义函数。函数实现由宿主提供，具体限制见[函数调用预算](expression-language.md#62-调用预算)。默认缓存只接收内置函数计划，避免同名函数跨宿主复用。
 
 ## 5. 执行流程
 
@@ -402,6 +421,23 @@ pattern.mode = one
 
 Matcher 基于执行开始时的 facts 一次性生成 hits，不因 `assign` 重新匹配。Action
 阶段按选定 hit 的顺序读取和修改当前 facts，因此后续 Action 可见前序修改。
+
+### 5.1 解释一次决策
+
+`Engine::explain(facts)` 在正常执行路径上收集 `explain::Report`。每条规则按原始下标占一行，`patterns` 仅记录实际到达的模式。`candidates` 是该类型的事实总数，`bindings` 是当前模式处理后剩余的绑定数。具体选中的事实 ID 可从 `report.decision.matched` 查看。
+
+| `reason` 的 JSON 值 | 含义 |
+|---|---|
+| `disabled` | 规则禁用，没有进行匹配 |
+| `noFacts` | 当前模式需要的事实类型不存在 |
+| `noMatch` | 有该类型的事实，条件或关联没有保留绑定 |
+| `excluded` | `not` 模式找到了排除项 |
+| `policy` | 策略淘汰了部分或全部命中，可比较 `hits` 和 `selected` |
+| `null` | 所有命中均被选中 |
+
+`not` 在没有对应类型事实时会保留已有绑定。最后到达的模式若产出零个绑定，后续模式不会执行。`first` 可能保留同一条规则的第一个命中并淘汰其余命中。`unique` 冲突和其他执行失败直接返回错误。
+
+普通执行与 Observer 路径均不分配解释记录。解释和依赖视图可序列化。解释额外存储由 `max_rules` 和 `max_patterns` 限制，每次候选访问都不会复制事实。原有 `max_decision_bytes` 约束 `report.decision`，额外的解释行按规则和模式数量控制。示例见 [explain.rs](../examples/explain.rs)。
 
 ## 6. 多事实匹配
 
@@ -609,6 +645,7 @@ Action Executor 负责执行 then actions。
 | `updates` | assign 修改过的 facts |
 | `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
+| `stats` | 本次执行的匹配、策略筛选和动作计数 |
 
 失败通过 `Result<Decision, Error>` 返回，Decision 只表示成功执行后的业务结果。
 
@@ -667,7 +704,7 @@ Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表�
 只保存成功编译后的 `Arc<Plan>`。Cache clone 共享存储，但 Engine 构建后不持有 Cache。
 并发 miss 可以在锁外重复编译，写入时统一返回先进入缓存的 Plan。
 
-四项表达式编译限制进入 cache key，防止宽松配置下的 Plan 绕过后续严格构建请求。
+所有编译限制都进入缓存键，包括 `max_payload_bytes` 和 `max_expression_depth`。
 `max_facts`、`max_visits`、`max_bindings` 和 `max_hits` 不改变 Plan，由每个
 Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 
@@ -700,6 +737,21 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
 - Decision 不跨执行共享。
 - invoke 不在规则内核执行副作用，因此不引入宿主 handler 的并发约束。
 
+### 12.1 批量执行与汇聚
+
+- `Engine::batch` 按需迭代，每项沿用 `execute` 的校验和预算。一组相关 Fact 放在同一项。
+  单次执行仍使用扫描匹配。增量接口的评估见[基准结果](benchmarks.md#16-p5-批量执行与增量匹配)。
+- `run/batch` 按输入顺序返回独立的 Flow 结果。每条消息使用空业务上下文，共用取消和截止时间。
+  最多同时处理一个窗口的消息，每条消息内部串行。单项失败后可继续读取，丢弃流时释放未完成的任务。
+- `run/session` 管理单次运行的步骤、调用和结果分发。`run/group` 只负责并发轮询、暂存和恢复步骤顺序。
+  `Options::with_concurrency` 默认宽度为 1，`max_concurrency` 默认上限为 16。
+  同组任务全部结束后按 FIFO 处理，失败时停止后续组。整组暂存超限优先报告在组首，否则按逻辑顺序报告错误。
+  取消和截止时间在调用前、分发前检查，长耗时组件可主动调用 `ctx.check()`。副作用由宿主管理。
+- `compile/joins` 将至少两个不同的直接上游映射到指定位置，校验来源集合与入边一致。
+  `run/joins` 按运行收集消息，按声明顺序组织 payload 数组并保留相同的 metadata。
+  重复消息、metadata 冲突和部分到达后队列耗尽均报错，完全未到达时跳过该节点。
+  未声明 `join` 时，每条消息分别触发下游。
+
 ## 13. MVP 范围
 
 第一阶段实现：
@@ -720,8 +772,14 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
   action 输出的有限预算。
 - 独立 `flows` crate 提供不可变 Plan、注册式 Component、FIFO 路由、fan-out、运行隔离、
   取消/截止时间控制和 decision 适配器。Flow 定义在解析前受 `max_definition_bytes` 限制，
-  消息的 payload 和 metadata 受 `max_message_bytes` 限制，所有层级的重复 JSON key
-  都拒绝，避免组件配置依赖解析器的覆盖行为。
+  单条消息的 payload 和 metadata 受 `max_message_bytes` 限制。`max_buffer_bytes` 默认 32 MiB，
+  限制排队、执行中、等待汇聚和已完成消息的序列化总大小。扇出前先检查全部副本，按逻辑顺序处理
+  结果时释放该输入的额度。等待汇聚的每条消息占用一个待执行名额，合并后重新校验单条和总量限制。
+  并发组额外使用最多一份 `max_buffer_bytes` 暂存返回消息。批量执行的预算按窗口内各次运行独立计算。
+  规则和流程通过 `rules::json::parse` 拒绝各层级重复 JSON 键。
+- Flow 的 `compile/graph` 验证图结构和重复连线，`compile/routes` 为每个节点建立按路由分组的有序目标列表。
+  `strict` 默认关闭。开启后每条已声明的路由必须有下游或显式列入节点的 `unhandled`。
+  `run/dispatch` 解析组件输出，`run/buffer` 管理队列、完成结果和字节预算。
 
 暂不实现：
 
@@ -731,4 +789,4 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
 - Stateful Memory。
 - Rete/Alpha-Beta 网络。
 - 自研详细 Trace 结构。
-- 并发分支、隐式 Join、重试、持久化、插件、热更新和复杂 action error policy。
+- 隐式 Join、重试、持久化、插件、热更新和复杂 action error policy。

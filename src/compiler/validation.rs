@@ -31,31 +31,6 @@ pub(super) fn reference_names(
     Ok(())
 }
 
-pub(super) fn assign_target(
-    target: &str,
-    bindings: &HashSet<String>,
-    rule_id: &str,
-) -> Result<(), Error> {
-    let mut parts = target.split('.');
-    let binding = parts.next().unwrap_or_default();
-    let path = parts.collect::<Vec<_>>();
-    let targets_envelope = matches!(path.first().copied(), Some("id" | "type"));
-    let data_path = path.strip_prefix(&["data"]).unwrap_or(&path);
-
-    if !bindings.contains(binding)
-        || data_path.is_empty()
-        || path.iter().any(|segment| segment.is_empty())
-        || targets_envelope
-    {
-        return Err(Error::new(
-            ErrorCode::ActionTargetNotFound,
-            format!("invalid assign target `{target}`"),
-        )
-        .with_rule_id(rule_id.to_owned()));
-    }
-    Ok(())
-}
-
 pub(super) fn object(value: Option<&Value>, name: &str, rule_id: &str) -> Result<(), Error> {
     if value.is_some_and(|value| !value.is_object()) {
         return Err(schema(format!("{name} must be an object"), rule_id));

@@ -26,7 +26,7 @@ impl Factory for Build {
             ));
         }
         Ok(Arc::new(Complete {
-            routes: vec![Route::new("next").expect("test route is valid")],
+            routes: vec![Route::new("next")?, Route::new("alternate")?],
         }))
     }
 }
@@ -198,7 +198,7 @@ fn duplicate_json_keys_are_rejected_before_factories_build() {
             "id",
         ),
         (
-            r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test","config":{"value":1,"value":2}}]}"#,
+            r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test","config":{"value":1,"v\u0061lue":2}}]}"#,
             "value",
         ),
     ];
@@ -273,4 +273,34 @@ fn factory_errors_include_the_node() {
 
     assert_eq!(error.code(), ErrorCode::InvalidConfiguration);
     assert!(error.message().contains("node 'bad'"));
+}
+
+#[test]
+fn duplicate_edges_fail_before_building_components() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let input = r#"{
+        "id":"duplicate","entry":"a",
+        "nodes":[{"id":"a","kind":"test"},{"id":"b","kind":"test"}],
+        "edges":[
+            {"from":"a","to":"b","route":"next"},
+            {"from":"a","to":"b","route":"next"}
+        ]
+    }"#;
+    let error = Plan::from_json(input, &registry(Arc::clone(&count))).expect_err("duplicate edge");
+    assert_eq!(error.code(), ErrorCode::InvalidDefinition);
+    assert_eq!(error.node(), Some("a"));
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn different_routes_can_reach_the_same_target() {
+    let input = r#"{
+        "id":"shared","entry":"a",
+        "nodes":[{"id":"a","kind":"test"},{"id":"b","kind":"test"}],
+        "edges":[
+            {"from":"a","to":"b","route":"next"},
+            {"from":"a","to":"b","route":"alternate"}
+        ]
+    }"#;
+    Plan::from_json(input, &registry(Arc::new(AtomicUsize::new(0)))).expect("distinct routes");
 }

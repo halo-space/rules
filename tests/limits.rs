@@ -470,3 +470,120 @@ fn facts(count: usize) -> Vec<Fact> {
         })
         .collect()
 }
+
+#[test]
+fn decision_limit_counts_final_json_after_assign() {
+    let input = json!({"schemaVersion":"1.0","id":"size","rules":[{
+        "id":"reduce","when":[{"type":"order","as":"o"}],
+        "then":[
+            {"type":"assign","target":"o.text","value":"o.short"},
+            {"type":"event","event":"changed","payload":{"text":"{{o.text}}"}},
+            {"type":"invoke","name":"send","args":{"text":"{{o.text}}"}}
+        ]
+    }]})
+    .to_string();
+    let fact = Fact::new(
+        "order",
+        "a",
+        json!({"text":"x".repeat(4096),"short":"\"\n\\界"}),
+    );
+    let execute = |max_decision_bytes| {
+        Engine::from_json_with_limits(
+            &input,
+            Limits {
+                max_decision_bytes,
+                ..Limits::default()
+            },
+        )
+        .expect("valid actions")
+        .execute(fact.clone())
+    };
+    let expected = execute(usize::MAX).expect("unlimited decision");
+    let bytes = serde_json::to_vec(&expected)
+        .expect("serialized decision")
+        .len();
+    assert!(bytes < 4096);
+    assert_eq!(execute(bytes).expect("inclusive boundary"), expected);
+    let error = execute(bytes - 1).expect_err("one byte over");
+    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(
+        error.location().unwrap().phase(),
+        rules::error::Phase::Limit
+    );
+}
+
+#[test]
+fn staged_outputs_stop_actions_before_completion() {
+    use rules::observer::Event;
+
+    let content = "x".repeat(512);
+    for action in [
+        json!({"type":"event","event":"notice","payload":{"text":content}}),
+        json!({"type":"invoke","name":"send","args":{"text":content}}),
+        json!({"type":"assign","target":"o.copy","value":"o.text"}),
+    ] {
+        let input = json!({"schemaVersion":"1.0","id":"size","rules":[{
+            "id":"repeat","when":[{"type":"order","as":"o"}],"then":vec![action;16]
+        }]})
+        .to_string();
+        let engine = Engine::from_json_with_limits(
+            input,
+            Limits {
+                max_decision_bytes: 1024,
+                ..Limits::default()
+            },
+        )
+        .expect("valid repeated actions");
+        let mut observer = rules::Collector::new();
+        let fact = Fact::new("order", "a", json!({"text":content}));
+        let error = engine
+            .execute_with_observer(fact, &mut observer)
+            .expect_err("two items exceed the budget");
+        assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+        assert_eq!(error.rule_id(), Some("repeat"));
+        assert_eq!(error.path(), Some("rules[0].then[1]"));
+        assert_eq!(error.location().unwrap().path(), "decision bytes");
+        assert!(matches!(
+            observer.events(),
+            [
+                Event::Start { .. },
+                Event::Hit { .. },
+                Event::Action {
+                    action_index: 0,
+                    ..
+                },
+                Event::Error { .. }
+            ]
+        ));
+    }
+}
+
+#[test]
+fn oversized_match_stops_before_its_actions() {
+    use rules::observer::Event;
+    let input = json!({"schemaVersion":"1.0","id":"size","rules":[{
+        "id":"check","when":[{"type":"order","as":"o"}],
+        "then":[{"type":"assign","target":"o.result","value":"1 / 0"}]
+    }]});
+    let engine = Engine::from_json_with_limits(
+        input.to_string(),
+        Limits {
+            max_decision_bytes: 128,
+            ..Limits::default()
+        },
+    )
+    .expect("valid rule");
+    let mut observer = rules::Collector::new();
+    let error = engine
+        .execute_with_observer(
+            Fact::new("order", "x".repeat(128), json!({})),
+            &mut observer,
+        )
+        .expect_err("match alone exceeds budget");
+    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.rule_id(), Some("check"));
+    assert!(matches!(
+        observer.events(),
+        [Event::Start { .. }, Event::Hit { .. }, Event::Error { .. }]
+    ));
+}

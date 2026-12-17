@@ -12,7 +12,7 @@ pub(super) fn eval_error(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::ExpressionEvaluation, message)
 }
 
-pub(super) fn type_name(value: &Value) -> &'static str {
+pub(crate) fn type_name(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",

@@ -126,6 +126,7 @@ payload['risk-level']
 
 - 数组下标必须是非负整数，下标越界返回 `null`。
 - map/object key 使用字符串下标，key 不存在返回 `null`。
+- `order['risk-level']` 与 `order.data['risk-level']` 读取同一个业务字段。根键 `id`、`type` 和 `data` 指向 Fact 信封，业务同名字段通过 `order.data['id']` 等路径访问。
 - 对数组使用字符串 key，或对对象使用数字下标，返回表达式错误。
 - `exists`、`is_missing` 和 `is_null` 会区分越界/缺失和显式 `null`。
 
@@ -215,7 +216,7 @@ product.category not in ['forbidden']
 
 ## 6. 函数调用
 
-当前只允许规则引擎内置的纯函数，不提供动态注册或宿主函数入口。
+默认入口使用内置纯函数。需要业务计算时，宿主在自己的 `Compiler` 上注册可信的 Rust 纯函数，再编译规则。规则 JSON 只能引用已知函数名，无法注册或替换实现。
 
 示例：
 
@@ -227,11 +228,38 @@ date.after(order.createdAt, '2026-01-01T00:00:00Z')
 
 约束：
 
-- 只允许本文列出的纯函数。
+- 函数名由一个或多个标识符组成，以点分隔。禁止保留字、下标、可选访问、重复注册或覆盖内置函数。
 - 函数不得修改输入对象。
 - 函数不得访问网络、文件、系统命令。
 - 未知函数和参数数量错误在表达式编译阶段返回 `ExpressionParse`。
 - 参数类型或值格式错误在执行阶段返回 `ExpressionEvaluation`。
+
+### 6.1 注册与调用
+
+```rust
+let mut compiler = rules::Compiler::new();
+compiler.register("sku.normalize", 1, |args| {
+    let code = args[0].as_str().ok_or("expected a string")?;
+    Ok(serde_json::json!(code.trim().replace('-', "").to_ascii_uppercase()))
+})?;
+let engine = compiler.compile(source)?;
+```
+
+回调接收 `&[serde_json::Value]`，返回 `Result<Value, String>`，须满足 `Send + Sync + 'static`。引擎把回调返回的错误转换成 `ExpressionEvaluation`，保留函数名和调用位置。普通缺失路径和显式 null 都作为 JSON null 传入，需要区分时可把 `is_missing(path)` 作为另一个实参。
+
+名称和参数个数在编译时确定。独立编译器可以为同名函数绑定不同实现。已构建的引擎可以脱离编译器单独使用。共享的 `Cache` 和 Flow 内置 `decision` 使用默认编译入口，不读取宿主注册表。自定义规则可以复用 `compiler.compile` 返回的 `Engine`。
+
+### 6.2 调用预算
+
+| 限制 | 默认值 | 计费方式 |
+|---|---|---|
+| `max_calls` | 100,000 | 调用自定义函数前扣一次，超限时不进入回调 |
+| `max_call_bytes` | 4 MiB | 累加每次返回值的紧凑 JSON 字节数，包括嵌套调用的中间结果 |
+| `max_expression_depth` | 64 | 每个返回值的 JSON 容器深度 |
+
+每次校验或编译时，所有静态 `payloads` 共享一份预算。每次执行或解释时重新分配一份预算，覆盖全部规则、查询条件、惰性变量和动作模板。短路、未读取的变量和已复用的计算结果不重复计费。内置函数不消耗自定义函数额度。
+
+宿主负责保证相同输入得到相同结果，避免副作用、阻塞和过量分配。调用次数和输出大小限制无法中断正在运行的 Rust 回调。实际 I/O 由宿主消费 `invoke` 命令后执行。完整示例见 [functions.rs](../examples/functions.rs)。
 
 ## 7. 内置函数
 
@@ -272,18 +300,9 @@ date.after(order.createdAt, '2026-01-01T00:00:00Z')
 
 ## 8. 变量作用域
 
-表达式可访问以下变量，优先级从高到低：
-
-```text
-1. payloads。
-2. Pattern bindings。
-3. 当前 Rule vars。
-```
-
-冲突规则：
-
-- 同作用域变量不允许重名。
-- Pattern binding 名称不允许和 payloads 重名，避免阅读歧义。
+`payloads`、Pattern 绑定和当前规则的 `vars` 不能重名。`vars` 按声明顺序校验，按实际访问求值，
+同一个候选或动作内可以复用结果。`&&` 和 `||` 短路时会跳过未访问的变量及其依赖。
+引用变量的条件和动作仍需满足 [Var 的作用域约束](rule-ir-schema.md#7-var)。
 
 ## 9. 类型系统
 
@@ -419,8 +438,8 @@ order.amount >
 
 错误码：`ExpressionParse`
 
-当前返回 `code`、`message`，在规则内编译时同时返回 `ruleId`。原始 expression 和精确
-position 属于后续结构化诊断能力，不是当前 `Error` 契约。
+通过 `Error::location()` 可读取编译阶段和原始路径，例如 `rules[1].when[0].where`。
+数组下标从零开始，禁用规则仍占用原始下标。路径定位到规则字段，不提供表达式内的字符偏移。
 
 ### 14.2 执行错误
 
@@ -432,8 +451,8 @@ order.amount / 0
 
 错误码：`ExpressionEvaluation`
 
-当前返回 `code`、`message`、`ruleId`，Action 执行错误还包含 `path`。expression、AST
-node 和 bindings 摘要后续通过结构化诊断或 Observer/tracing 采集，不放入当前业务错误对象。
+`Error::location()` 区分匹配与动作阶段。变量依赖链求值失败时，路径指向实际出错的变量声明，
+例如 `rules[1].vars[0].expression`。`Error::rule_id()` 提供所属规则 ID。
 
 ### 14.3 缺失字段
 
@@ -441,11 +460,11 @@ node 和 bindings 摘要后续通过结构化诊断或 Observer/tracing 采集�
 
 ## 15. 安全模型
 
-表达式执行必须沙箱化。
+表达式只能访问受限的语法和已注册能力。宿主提供的 Rust 回调在进程内执行，引擎不为回调提供沙箱。
 
 第一阶段安全约束：
 
-- 只能访问当前已绑定 facts 和内置纯函数。
+- 只能读取当前可见的事实、静态值和变量，调用内置或显式注册的纯函数。
 - 不允许访问宿主运行时环境。
 - 不允许任意函数调用。
 - 不允许 IO。

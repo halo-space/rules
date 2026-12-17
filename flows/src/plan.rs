@@ -1,25 +1,26 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
 use crate::{Component, Error, Limits, Registry, Route};
 
+mod targets;
+pub(crate) use targets::Targets;
+
+/// Maps an incoming node index to its declared position in the aggregate.
+pub(crate) type Slots = HashMap<usize, usize>;
+
 pub(crate) struct Node {
     pub id: String,
     pub component: Arc<dyn Component>,
-    pub routes: HashSet<Route>,
-}
-
-pub(crate) struct Edge {
-    pub target: usize,
-    pub route: Route,
+    pub routes: HashMap<Route, Targets>,
 }
 
 pub struct Plan {
     pub(crate) id: String,
     pub(crate) entry: usize,
     pub(crate) nodes: Vec<Node>,
-    pub(crate) edges: Vec<Vec<Edge>>,
+    pub(crate) joins: HashMap<usize, Slots>,
     pub(crate) limits: Limits,
 }
 
@@ -61,7 +62,16 @@ impl fmt::Debug for Plan {
             .field("id", &self.id)
             .field("entry", &self.entry)
             .field("nodes", &self.nodes.len())
-            .field("edges", &self.edges.iter().map(Vec::len).sum::<usize>())
+            .field(
+                "edges",
+                &self
+                    .nodes
+                    .iter()
+                    .flat_map(|node| node.routes.values())
+                    .map(|targets| targets.as_slice().len())
+                    .sum::<usize>(),
+            )
+            .field("joins", &self.joins.len())
             .field("limits", &self.limits)
             .finish()
     }

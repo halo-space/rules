@@ -86,6 +86,7 @@ fn old_rule_field_names_are_rejected() {
 #[test]
 fn duplicate_json_object_keys_are_rejected_before_overwrite() {
     let inputs = [
+        r#"{"schemaVersion":"1.0","id":"x","rules":[],"metadata":{"key":1,"k\u0065y":2}}"#,
         r#"
         {
           "schemaVersion": "1.0",

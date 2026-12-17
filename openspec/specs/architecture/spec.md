@@ -288,3 +288,26 @@ without duplicating counter state in the output model.
   branches
 - **THEN** `Output.stats` reports `steps`, `emits`, and `completions`
 - **AND** the values are deterministic and match the returned completions
+
+### Requirement: shared JSON decoding and package isolation
+
+Both packages SHALL use one duplicate-key rejecting JSON parser. Their packaged sources SHALL build outside the checkout without parent source includes.
+
+#### Scenario: escaped duplicate key in a nested object
+
+- **WHEN** a nested object repeats a decoded key in either definition
+- **THEN** parsing fails before constructing the plan
+
+### Requirement: Independent consumer checks
+
+The workspace SHALL verify local dependencies, the documented registry release and the packaged candidates independently. The halo-flows package SHALL export flows and depend on halo-rules 0.3.
+
+#### Scenario: Registry quick start
+
+- **WHEN** CI exercises the published rules dependency
+- **THEN** an independent project runs the README quick start with the documented registry version and no path override
+
+#### Scenario: Packaged quick starts
+
+- **WHEN** both candidates are packaged before upload
+- **THEN** independent projects run the packaged README examples using the archives and resolve the Flow dependency to the packaged rules candidate

@@ -1,0 +1,6 @@
+- [x] P0 Unify quoted Fact access, presence and optional index syntax.
+- [x] P0 Resolve vars on demand across scan, indexed, incremental and action scopes.
+- [x] P1 Compile targets and count bindings at each pattern.
+- [x] P1 Preserve source locations and typed decision causes through Flow.
+- [x] P1 Check staged decision and buffered Flow bytes and reject duplicate edges.
+- [x] Verify regressions, workspace, examples, consumer, formatting, lint, docs and specs.

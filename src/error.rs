@@ -63,6 +63,23 @@ impl Error {
         self
     }
 
+    pub(crate) fn at(mut self, phase: Phase, path: impl Into<String>) -> Self {
+        match &self.location {
+            None => {
+                self.location = Some(Location {
+                    phase,
+                    path: self.path.take().unwrap_or_else(|| path.into()),
+                });
+            }
+            // Keep the budget name in the limit location and the source in path.
+            Some(location) if location.phase == Phase::Limit && self.path.is_none() => {
+                self.path = Some(path.into());
+            }
+            Some(_) => {}
+        }
+        self
+    }
+
     #[must_use]
     pub fn with_rule_id(mut self, rule_id: impl Into<String>) -> Self {
         self.rule_id = Some(rule_id.into());
@@ -89,9 +106,15 @@ impl Error {
         &self.message
     }
 
+    /// Returns the original input path, when known.
     #[must_use]
     pub fn path(&self) -> Option<&str> {
-        self.path.as_deref()
+        self.path.as_deref().or_else(|| {
+            self.location
+                .as_ref()
+                .filter(|location| location.phase != Phase::Limit)
+                .map(Location::path)
+        })
     }
 
     #[must_use]

@@ -264,3 +264,41 @@ object key-set checks, and strict nested type errors.
 - AND whose later values have incompatible JSON types
 - WHEN they are compared for equality
 - THEN the result is false without evaluating the later invalid pair
+
+### Requirement: Fact key access and presence agree
+
+Quoted Fact keys SHALL use field semantics for reads and presence checks, including envelope fields. Safe indexing SHALL accept both `?[0]` and `?.[0]`.
+
+#### Scenario: present nullable keys
+
+- **WHEN** a Fact has a quoted business key with an explicit null
+- **THEN** exists and is_null are true and is_missing is false
+
+### Requirement: vars respect expression demand
+
+Expressions SHALL resolve only accessed variables, including dependent vars and presence calls. Results SHALL be local to the current candidate or action.
+
+#### Scenario: skipped division
+
+- **WHEN** a false guard precedes a reference to a variable that would divide by zero
+- **THEN** evaluation short-circuits without evaluating that variable
+- **AND** scan, indexed lookup and incremental matching agree
+
+### Requirement: Local pure functions
+
+A caller-owned compiler SHALL bind named pure callbacks with fixed arity. Only valid identifier paths SHALL be accepted. Duplicate and built-in names SHALL be rejected without replacement. Functions SHALL be resolved at compilation and remain isolated from other compilers and the default cache.
+
+#### Scenario: Unknown or mismatched function
+
+- **WHEN** an expression uses an unregistered name or wrong argument count
+- **THEN** compilation fails with ExpressionParse at the expression source
+
+#### Scenario: A callback fails
+
+- **WHEN** a registered function returns an error
+- **THEN** evaluation returns ExpressionEvaluation with the function name and source context
+
+#### Scenario: Skipped expression
+
+- **WHEN** a callback occurs only in an untaken branch or unused var
+- **THEN** it is neither invoked nor charged

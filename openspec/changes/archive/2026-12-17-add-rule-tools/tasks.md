@@ -1,0 +1,6 @@
+- [x] Share validation and compilation and bind compiler-local functions.
+- [x] Enforce call, result byte and depth limits across expression scopes.
+- [x] Expose deterministic dependency inspection without executing rules.
+- [x] Explain matching and policy skips during a single execution.
+- [x] Add regression tests, external usage examples and overhead measurements.
+- [x] Update documentation, run verification and close P4.

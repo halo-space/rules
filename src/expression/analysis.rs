@@ -5,7 +5,13 @@ use super::ast::{BinaryOp, Expr, Path};
 pub(crate) fn references(expr: &Expr) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut references = Vec::new();
-    collect_references(expr, &mut seen, &mut references);
+    visit(expr, &mut |node| {
+        if let Expr::Path(path) = node
+            && seen.insert(path.root.as_str())
+        {
+            references.push(path.root.clone());
+        }
+    });
     references
 }
 
@@ -44,28 +50,19 @@ pub(crate) fn equality_paths(expr: &Expr) -> Option<(&Path, &Path)> {
     Some((left, right))
 }
 
-fn collect_references(expr: &Expr, seen: &mut HashSet<String>, references: &mut Vec<String>) {
+pub(crate) fn visit<'a>(expr: &'a Expr, apply: &mut impl FnMut(&'a Expr)) {
+    apply(expr);
     match expr {
-        Expr::Literal(_) => {}
-        Expr::Array(items) => {
+        Expr::Literal(_) | Expr::Path(_) => {}
+        Expr::Array(items) | Expr::Call { args: items, .. } => {
             for item in items {
-                collect_references(item, seen, references);
+                visit(item, apply);
             }
         }
-        Expr::Path(path) => {
-            if seen.insert(path.root.clone()) {
-                references.push(path.root.clone());
-            }
-        }
-        Expr::Call { args, .. } => {
-            for arg in args {
-                collect_references(arg, seen, references);
-            }
-        }
-        Expr::Unary { expr, .. } => collect_references(expr, seen, references),
+        Expr::Unary { expr, .. } => visit(expr, apply),
         Expr::Binary { left, right, .. } => {
-            collect_references(left, seen, references);
-            collect_references(right, seen, references);
+            visit(left, apply);
+            visit(right, apply);
         }
     }
 }

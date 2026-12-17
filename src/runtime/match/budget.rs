@@ -1,17 +1,27 @@
 use crate::error::{Error, ErrorCode};
 use crate::limits::resource_limit_error;
 
-pub(super) struct MatchBudget {
+pub(super) struct Budget {
     pub(super) visits: usize,
+    pub(super) bindings: usize,
     max_visits: usize,
 }
 
-impl MatchBudget {
+impl Budget {
     pub(super) const fn new(max_visits: usize) -> Self {
         Self {
             visits: 0,
+            bindings: 0,
             max_visits,
         }
+    }
+
+    pub(super) fn record(&mut self, count: usize) -> Result<(), Error> {
+        self.bindings = self
+            .bindings
+            .checked_add(count)
+            .ok_or_else(|| resource_limit_error("bindings", usize::MAX, usize::MAX))?;
+        Ok(())
     }
 
     pub(super) fn visit_candidate(&mut self) -> Result<(), Error> {

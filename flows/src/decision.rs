@@ -47,6 +47,7 @@ impl ComponentFactory for Factory {
                 ErrorCode::InvalidConfiguration,
                 format!("cannot compile decision rules: {error}"),
             )
+            .with_cause(error)
         })?;
         Ok(Arc::new(Evaluator {
             engine,
@@ -74,6 +75,7 @@ impl Component for Evaluator {
                     ErrorCode::ComponentExecution,
                     format!("decision execution failed: {error}"),
                 )
+                .with_cause(error)
             })?;
             let selected = if decision.matched.is_empty() {
                 UNMATCHED

@@ -1,0 +1,5 @@
+- [x] Add Registry::bind and cover registration, configuration, routing and execution.
+- [x] Exercise one through four document stages, identity and metadata preservation.
+- [x] Align package and library names, dependencies, release scope and examples.
+- [x] Check local, registry and packaged consumers in CI using the README quick starts.
+- [x] Run workspace verification and update the issue list.

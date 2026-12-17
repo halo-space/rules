@@ -9,15 +9,16 @@ pub(crate) struct Compiled {
     pub id: String,
     pub version: Option<String>,
     pub policy: Policy,
-    pub payloads: Vec<Payload>,
+    pub payloads: super::Payloads,
     pub rules: Vec<Rule>,
+    pub disabled: Vec<Disabled>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct Payload {
-    pub name: String,
-    pub type_name: Option<String>,
-    pub value: Expr,
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Disabled {
+    pub id: String,
+    pub index: usize,
+    pub rank: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +34,7 @@ pub(crate) struct Rule {
 #[derive(Debug, Clone)]
 pub(crate) struct Var {
     pub name: String,
+    pub path: String,
     pub value: Expr,
 }
 
@@ -64,9 +66,22 @@ pub(crate) struct Lookup {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct Target {
+    pub binding: String,
+    pub path: String,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Step {
+    Field(String),
+    Index(usize),
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum Action {
     Assign {
-        target: String,
+        target: Target,
         value: Expr,
     },
     Event {

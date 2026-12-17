@@ -250,3 +250,63 @@ represented as a `usize`.
   `usize::MAX`
 - **THEN** execution returns `ResourceLimitExceeded`
 - **AND** the counter does not wrap
+
+### Requirement: staged results respect the decision budget
+
+The engine SHALL check cumulative append-only result bytes before storing each item and check the final compact JSON including facts and stats without allocating a full encoding.
+
+#### Scenario: repeated events exceed the output budget
+
+- **WHEN** staged events exceed max_decision_bytes
+- **THEN** execution stops before later actions and returns ResourceLimitExceeded without a partial Decision
+
+### Requirement: bounded prepared payloads
+
+The compiler SHALL limit the sum of compact JSON value bytes for prepared payloads using max_payload_bytes. The limit SHALL be part of the plan cache key.
+
+#### Scenario: cached plan exceeds a stricter payload limit
+
+- **WHEN** a caller requests a previously compiled plan with a smaller byte budget
+- **THEN** the compiler rejects the first excess declaration before caching the result
+
+### Requirement: bounded payload expansion
+
+The compiler SHALL apply max_payload_bytes to intermediate expression arrays while constructing them. Computed payloads SHALL respect max_expression_depth across declarations, counting nested JSON containers in the result.
+
+#### Scenario: expansion through earlier declarations
+
+- **WHEN** a new expression wraps a previous array beyond the configured depth or exceeds the byte limit before a reduction
+- **THEN** construction fails at that expression with a resource error
+
+### Requirement: Custom function limits
+
+The engine SHALL enforce max_calls before custom dispatch and max_call_bytes on cumulative compact JSON return values. Returned containers SHALL respect max_expression_depth. Compilation and each invocation of the engine SHALL have separate budgets, with one shared budget across all scopes within that phase.
+
+#### Scenario: Matching exhausts the budget
+
+- **WHEN** the last allowed call is made during matching and an action needs another call
+- **THEN** the action fails with ResourceLimitExceeded before the callback runs
+
+#### Scenario: Payload and run limits
+
+- **WHEN** preparing static payloads consumes the compilation budget exactly
+- **THEN** each later execution begins with a full independent budget
+
+#### Scenario: Excess result
+
+- **WHEN** the next custom result exceeds the byte or depth bound
+- **THEN** evaluation stops before the result can be used
+
+### Requirement: Bounded Flow admission and staging
+
+Pending work, waiting join parts and completions SHALL share the existing retained message budget. Each active join part SHALL occupy a pending slot. The assembled message SHALL pass normal message limits. A parallel group SHALL retain at most max_buffer_bytes of additional staged messages and SHALL NOT start a step beyond max_steps.
+
+#### Scenario: Join exceeds the message limit
+
+- **WHEN** valid input messages would create an oversized aggregate message
+- **THEN** the join component is not called and the run fails with a resource limit error
+
+#### Scenario: Excess width
+
+- **WHEN** requested concurrency exceeds the plan limit
+- **THEN** execution fails before any component runs

@@ -1,0 +1,16 @@
+use super::{Engine, IntoFacts};
+use crate::{Decision, Error};
+
+impl Engine {
+    /// Evaluates independent inputs lazily in order, with fresh per-item limits.
+    ///
+    /// An item can be a single fact or a group of facts. Each error belongs to
+    /// its item. Collect into a `Result<Vec<_>, _>` to stop on the first error.
+    pub fn batch<I>(&self, inputs: I) -> impl Iterator<Item = Result<Decision, Error>>
+    where
+        I: IntoIterator,
+        I::Item: IntoFacts,
+    {
+        inputs.into_iter().map(|facts| self.execute(facts))
+    }
+}

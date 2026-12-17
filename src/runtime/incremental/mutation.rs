@@ -77,7 +77,6 @@ impl<'a> State<'a> {
         }
 
         let mut state = Self::empty(index, limits);
-        state.payloads = super::super::eval_payloads(&index.payloads)?;
         for fact in facts {
             validate_fact(&fact)?;
             validate_fact_bytes(&fact, limits.max_fact_bytes)?;

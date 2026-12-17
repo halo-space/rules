@@ -30,10 +30,25 @@ jobs:
       run: cargo clippy --workspace --all-targets --all-features -- -D warnings
     - name: Build documentation
       run: RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
-    - name: Check external consumer
-      run: cargo check --manifest-path ci/consumer/Cargo.toml
+    - name: Run local consumer
+      run: cargo run --manifest-path ci/consumer/Cargo.toml
+    - name: Run registry quick start
+      run: python3 ci/quickstart.py registry
+    - name: Verify package archives
+      run: cargo package --workspace
+    - name: Run packaged quick starts
+      run: python3 ci/quickstart.py archives
+    - name: Run rule examples
+      run: |
+        cargo run -p halo-rules --example batch
+        cargo run -p halo-rules --example explain
+        cargo run -p halo-rules --example functions
     - name: Run Flow examples
       run: |
-        cargo run -p flows --example decision
-        cargo run -p flows --example document
-        cargo run -p flows --example events
+        cargo run -p halo-flows --example controls
+        cargo run -p halo-flows --example decision
+        cargo run -p halo-flows --example document -- 2 invoice-7 req-123 tenant-b
+        cargo run -p halo-flows --example document
+        cargo run -p halo-flows --example events
+        cargo run -p halo-flows --example join
+        cargo run -p halo-flows --example pipeline

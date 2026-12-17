@@ -274,7 +274,8 @@ mod tests {
         });
         let limits = Limits::default();
         let key = Cache::build_key(&value, limits.compilation());
-        let plan = compiler::from_value(value, &limits).expect("rule should compile");
+        let plan = compiler::from_value(value, &crate::Compiler::with_limits(limits))
+            .expect("rule should compile");
         (key, Arc::new(plan))
     }
 }

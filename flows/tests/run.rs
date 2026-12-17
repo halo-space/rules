@@ -458,3 +458,65 @@ fn expired_deadline_stops_before_entry() {
             .is_empty()
     );
 }
+
+#[test]
+fn buffer_counts_all_copies_and_releases_dequeued_messages() {
+    let message = Message::with_metadata(
+        json!({"id":"a"}),
+        BTreeMap::from([("trace".to_owned(), json!("trace-1"))]),
+    );
+    let bytes = serde_json::to_vec(&message).expect("encoded message").len();
+    let visits = Arc::new(Mutex::new(Vec::new()));
+    let registry = registry(Arc::clone(&visits));
+    let run = |max_buffer_bytes| {
+        let limits = Limits {
+            max_buffer_bytes,
+            ..Limits::default()
+        };
+        let plan = Plan::from_json_with_limits(FAN_OUT, &registry, limits).expect("valid fan-out");
+        pollster::block_on(Runner::new(plan).run(message.clone()))
+    };
+
+    let error = run(bytes - 1).expect_err("entry exceeds budget");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!((error.node(), error.step()), (Some("a"), Some(1)));
+    assert!(visits.lock().unwrap().is_empty());
+
+    let error = run(bytes * 2 - 1).expect_err("fan-out exceeds budget");
+    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!((error.node(), error.step()), (Some("a"), Some(1)));
+    assert_eq!(*visits.lock().unwrap(), ["a"]);
+
+    let output = run(bytes * 2).expect("exact combined boundary");
+    assert_eq!(output.completions().len(), 2);
+}
+
+#[test]
+fn completed_and_unhandled_messages_keep_their_budget() {
+    let message = Message::new(json!({"value":"x".repeat(80)}));
+    let bytes = serde_json::to_vec(&message).expect("encoded message").len();
+    for behavior in [
+        r#""action":"complete""#,
+        r#""action":"emit","declared":"stop","actual":"stop""#,
+    ] {
+        let input = FAN_OUT
+            .replace(
+                r#""action":"complete","name":"b""#,
+                &format!(r#"{behavior},"name":"b""#),
+            )
+            .replace(
+                r#""action":"complete","name":"c""#,
+                r#""action":"grow","name":"c","bytes":81"#,
+            );
+        let limits = Limits {
+            max_buffer_bytes: bytes * 2,
+            ..Limits::default()
+        };
+        let registry = registry(Arc::new(Mutex::new(Vec::new())));
+        let plan = Plan::from_json_with_limits(&input, &registry, limits).expect("valid graph");
+        let error = pollster::block_on(Runner::new(plan).run(message.clone()))
+            .expect_err("last completion is one byte over");
+        assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+        assert_eq!((error.node(), error.step()), (Some("c"), Some(3)));
+    }
+}

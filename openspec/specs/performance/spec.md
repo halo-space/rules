@@ -102,3 +102,21 @@ Memory, or the public API.
 - GIVEN the benchmark feature is not being run
 - WHEN a consumer builds and executes rules
 - THEN production behavior and dependencies remain unchanged
+
+### Requirement: plan cost measurement
+
+Benchmarks SHALL cover construction, one execution of a prepared plan and repeated execution for rules with dependent payloads and a flow with multiple routes.
+
+#### Scenario: compare the same workloads
+
+- **WHEN** the benchmarks run before and after preparation changes
+- **THEN** results record the workload and timing boundaries separately
+
+### Requirement: Incremental evaluation gate
+
+The project SHALL compare selected rule bindings and errors against scan after repeated mutations and measure cold and warm costs with the same match-only output. Public exposure SHALL require documented evidence and supported semantics.
+
+#### Scenario: Evaluate the internal backend
+
+- **WHEN** an order workload is replayed
+- **THEN** the evaluation documents the workload, observed costs, correctness coverage and decision on public exposure

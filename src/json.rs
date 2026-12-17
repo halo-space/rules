@@ -1,43 +1,50 @@
+//! Strict JSON decoding for rule and workflow definitions.
+
 use std::fmt::{self, Formatter};
 
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Number, Value};
 
-pub(super) fn parse(input: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str::<UniqueValue>(input).map(|value| value.0)
+/// Parses JSON and rejects duplicate object keys at every nesting level.
+///
+/// # Errors
+///
+/// Returns a JSON error for invalid syntax or repeated decoded keys.
+pub fn parse(input: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str::<Unique>(input).map(|value| value.0)
 }
 
-struct UniqueValue(Value);
+struct Unique(Value);
 
-impl<'de> Deserialize<'de> for UniqueValue {
+impl<'de> Deserialize<'de> for Unique {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(UniqueValueVisitor)
+        deserializer.deserialize_any(Reader)
     }
 }
 
-struct UniqueValueVisitor;
+struct Reader;
 
-impl<'de> Visitor<'de> for UniqueValueVisitor {
-    type Value = UniqueValue;
+impl<'de> Visitor<'de> for Reader {
+    type Value = Unique;
 
     fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.write_str("a JSON value without duplicate object keys")
     }
 
     fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
-        Ok(UniqueValue(Value::Bool(value)))
+        Ok(Unique(Value::Bool(value)))
     }
 
     fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
-        Ok(UniqueValue(Value::Number(Number::from(value))))
+        Ok(Unique(Value::Number(Number::from(value))))
     }
 
     fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
-        Ok(UniqueValue(Value::Number(Number::from(value))))
+        Ok(Unique(Value::Number(Number::from(value))))
     }
 
     fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
@@ -46,7 +53,7 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     {
         Number::from_f64(value)
             .map(Value::Number)
-            .map(UniqueValue)
+            .map(Unique)
             .ok_or_else(|| E::custom("JSON number must be finite"))
     }
 
@@ -58,15 +65,15 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     }
 
     fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
-        Ok(UniqueValue(Value::String(value)))
+        Ok(Unique(Value::String(value)))
     }
 
     fn visit_none<E>(self) -> Result<Self::Value, E> {
-        Ok(UniqueValue(Value::Null))
+        Ok(Unique(Value::Null))
     }
 
     fn visit_unit<E>(self) -> Result<Self::Value, E> {
-        Ok(UniqueValue(Value::Null))
+        Ok(Unique(Value::Null))
     }
 
     fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
@@ -74,10 +81,10 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: SeqAccess<'de>,
     {
         let mut values = Vec::new();
-        while let Some(value) = sequence.next_element::<UniqueValue>()? {
+        while let Some(value) = sequence.next_element::<Unique>()? {
             values.push(value.0);
         }
-        Ok(UniqueValue(Value::Array(values)))
+        Ok(Unique(Value::Array(values)))
     }
 
     fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
@@ -91,9 +98,9 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
                     "duplicate JSON object key `{key}`"
                 )));
             }
-            let value = object.next_value::<UniqueValue>()?;
+            let value = object.next_value::<Unique>()?;
             values.insert(key, value.0);
         }
-        Ok(UniqueValue(Value::Object(values)))
+        Ok(Unique(Value::Object(values)))
     }
 }

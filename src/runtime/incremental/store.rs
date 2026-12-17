@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 
-use serde_json::Value;
-
 use crate::limits::Limits;
 
 use super::super::memory::{FactHandle, Memory};
@@ -18,7 +16,6 @@ pub(crate) struct State<'a> {
     pub(super) usage: Usage,
     pub(super) limits: Limits,
     pub(super) lookups: HashMap<(PathId, usize), LookupSlot>,
-    pub(super) payloads: HashMap<String, Value>,
     pub(super) record_log: Option<RecordLog>,
     #[cfg(test)]
     pub(super) rebuilds: Vec<usize>,
@@ -34,7 +31,6 @@ impl<'a> State<'a> {
             usage: Usage::default(),
             limits,
             lookups: HashMap::new(),
-            payloads: HashMap::new(),
             record_log: None,
             #[cfg(test)]
             rebuilds: vec![0; index.paths.len()],

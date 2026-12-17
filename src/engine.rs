@@ -1,3 +1,4 @@
+mod batch;
 mod build;
 mod execute;
 mod facts;
@@ -14,4 +15,12 @@ use crate::model::Plan;
 pub struct Engine {
     plan: Arc<Plan>,
     limits: Limits,
+}
+
+impl Engine {
+    /// Lists static dependencies without evaluating expressions or reading facts.
+    #[must_use]
+    pub fn inspect(&self) -> crate::inspect::Plan<'_> {
+        crate::inspect::plan(&self.plan)
+    }
 }

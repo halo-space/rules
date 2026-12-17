@@ -1,0 +1,9 @@
+# Design
+
+Engine::batch iterates independent inputs on demand. A vector of facts remains a single input. Runner::batch streams independent messages with a bounded ordered window. Each item returns its own result. A consumer may stop pulling or collect results up to the first error. Shared cancellation and deadlines stop new component calls. Outstanding work has no detached tasks and host side effects are not undone.
+
+For a single flow, run::Options selects a positive concurrency width, default one, capped by Limits.max_concurrency. Admit a FIFO group of at most that width and the remaining step budget. Await admitted futures cooperatively and process results in logical step order before admitting any more. Wait for admitted peers on error. No downstream work starts on failure. Check controls before invocation and before publication. Batch width applies across messages with serial branches within each item, so the bound is not multiplied.
+
+A node with join lists two or more distinct upstream node IDs, exactly its incoming sources. Each active join accepts one message per listed source per run. Equal metadata is carried unchanged. The payload is an array ordered by the list. Reject duplicates and conflicts. A partially filled join fails on drain. An untouched join on a skipped path is inactive. No implicit merging occurs. Enforce pending and byte limits while holding parts, before fan-out, and on the assembled message. Reserve queued work until ordered consumption. Concurrent groups have a separate bounded staging allowance for returned messages.
+
+Use deterministic fixtures based on the existing order, user and document examples, without claiming production measurements. Keep the scan engine as the only public matcher. Evaluate an incremental interface against equality after load, mutation and errors, cold and warm snapshot costs, and support for existing expression and action behavior.

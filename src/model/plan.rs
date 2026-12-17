@@ -1,12 +1,17 @@
 use super::{Compiled, Policy, compiled};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
     id: String,
     version: Option<String>,
     policy: Policy,
-    payloads: Vec<compiled::Payload>,
+    payloads: Arc<HashMap<String, Value>>,
+    declarations: Vec<crate::model::deps::Binding>,
     rules: Vec<compiled::Rule>,
+    disabled: Vec<compiled::Disabled>,
 }
 
 impl Plan {
@@ -15,8 +20,10 @@ impl Plan {
             id: compiled.id,
             version: compiled.version,
             policy: compiled.policy,
-            payloads: compiled.payloads,
+            payloads: Arc::new(compiled.payloads.values),
+            declarations: compiled.payloads.declarations,
             rules: compiled.rules,
+            disabled: compiled.disabled,
         }
     }
 
@@ -36,7 +43,15 @@ impl Plan {
         &self.rules
     }
 
-    pub(crate) fn payloads(&self) -> &[compiled::Payload] {
+    pub(crate) fn declarations(&self) -> &[crate::model::deps::Binding] {
+        &self.declarations
+    }
+
+    pub(crate) fn disabled(&self) -> &[compiled::Disabled] {
+        &self.disabled
+    }
+
+    pub(crate) fn payloads(&self) -> &Arc<HashMap<String, Value>> {
         &self.payloads
     }
 }

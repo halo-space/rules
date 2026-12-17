@@ -114,8 +114,8 @@ JSON Rule ────────────────┘
 
 ## 5. Payload
 
-Payload 用于规则集内复用表达式或常量。运行时在执行开始按声明顺序计算 payloads；它们只读，
-可被 Pattern 和 Action 表达式引用。
+编译器按声明顺序计算 `payloads`，并将只读结果保存到 Plan。条件、变量和动作可以复用这些值。
+配置中的除零、类型不匹配等错误会在构建 Plan 时返回，失败的 Plan 不会进入缓存。
 
 ```json
 {
@@ -136,7 +136,9 @@ Payload 用于规则集内复用表达式或常量。运行时在执行开始按
 
 约束：
 
-- `value` 和 `expression` 至少提供一个。
+- `value` 和 `expression` 必须且只能提供一个。表达式只能引用此前声明的 payload。
+- `max_payload_bytes` 默认 4 MiB，按各值的紧凑 JSON 字节数合计，名称不计入。计算期间构造的单个临时数组也受此上限约束。
+- 表达式结果的 JSON 容器嵌套层数受 `max_expression_depth` 限制，跨声明引用也会计入。
 - 同名 payload 不允许重复。
 - payload 只读，规则 action 不允许修改 payload。
 
@@ -181,8 +183,8 @@ Payload 用于规则集内复用表达式或常量。运行时在执行开始按
 
 ## 7. Var
 
-Var 用于拆分复杂表达式。运行时按声明顺序计算，并可被当前规则的 Pattern 和 Action
-表达式引用。
+`vars` 用于拆分当前规则的复杂表达式。编译器按声明顺序校验引用，运行时只计算实际访问的变量。
+例如 `price` 定义为 `order.amount / order.qty`，条件 `order.qty != 0 && price > 10` 在数量为零时会跳过除法。
 
 ```json
 {
@@ -200,9 +202,9 @@ Var 用于拆分复杂表达式。运行时按声明顺序计算，并可被当�
 
 约束：
 
-- Var 只在当前规则内可见。
-- Var 可以引用 payloads 和已绑定的 facts。
-- Var 不允许递归引用自身。
+- 每个变量可以引用 `payloads`、此前声明的变量和使用位置可见的 Fact。禁止自引用和前向引用。
+- `exists` 和 `not` 的候选只在当前 Pattern 内可见，依赖该候选的变量也遵守此限制。
+- 计算结果只在当前候选或当前动作内复用。后续动作会基于前面 `assign` 写入的最新值重新求值。
 
 ## 8. Pattern
 
@@ -296,6 +298,8 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 - `target` 必须指向已绑定 fact。
 - `order.riskLevel` 是 `order.data.riskLevel` 的简写。
+- 编译时检查目标字段和非负整数下标，支持 `order.items[0].price` 和 `order.grid[0][1]`。
+- 执行时检查父容器和数组边界。对象末级字段可以新增，数组下标必须已存在。`updates` 保留原始目标路径。
 - `order.id` 和 `order.type` 是只读 envelope 字段；`order.data.id` 和
   `order.data.type` 明确指向业务 data，可以修改。
 - 不允许修改 payloads。
@@ -358,7 +362,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 - `name` 不能为空，由宿主或 Flow Runtime 解释。
 - 规则引擎渲染 `args` 后追加调用命令，不执行外部副作用。
-- 调用的超时、重试、幂等和错误策略属于宿主或 Flow Runtime。
+- 调用的超时、重试、幂等和错误策略由宿主负责。
 
 ## 10. Fact 输入格式
 
@@ -524,6 +528,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `updates` | 被 assign 修改过的 facts |
 | `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
+| `stats` | 匹配和动作计数。`bindings` 累加每个已执行 Pattern 的输出，`hits` 统计策略筛选前的命中数 |
 
 执行失败通过 `Result<Decision, Error>` 返回，不在成功的 Decision 中混入 `success/errors`。详细执行链路不放入 Decision，通过 `Observer` 和可选的 `tracing` 适配器采集。
 

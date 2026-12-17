@@ -24,11 +24,8 @@ pub(super) fn evaluate_condition(
         .fact(candidate)
         .ok_or_else(|| missing_handle_error("current pattern FactHandle does not resolve"))?;
 
-    let mut alpha_scope = Scope::new();
-    for (name, value) in payloads {
-        alpha_scope.insert_ref(name.clone(), value);
-    }
-    alpha_scope.insert_fact(stage.binding.clone(), current_fact);
+    let mut alpha_scope = Scope::with(payloads);
+    alpha_scope.insert_fact(&stage.binding, current_fact);
     let mut join_scope = None;
 
     for predicate in &condition.predicates {
@@ -53,17 +50,14 @@ pub(super) fn evaluate_condition(
 }
 
 fn build_scope<'a>(
-    path: &Path,
+    path: &'a Path,
     pattern_index: usize,
     prefix: &[FactHandle],
     candidate: FactHandle,
     memory: &'a Memory,
     payloads: &'a HashMap<String, Value>,
 ) -> Result<Scope<'a>, Error> {
-    let mut scope = Scope::new();
-    for (name, value) in payloads {
-        scope.insert_ref(name.clone(), value);
-    }
+    let mut scope = Scope::with(payloads);
     let mut handles = prefix.iter();
     for stage in &path.patterns[..pattern_index] {
         if stage.mode == Mode::One {
@@ -73,7 +67,7 @@ fn build_scope<'a>(
             let fact = memory
                 .fact(*handle)
                 .ok_or_else(|| missing_handle_error("bound FactHandle does not resolve"))?;
-            scope.insert_fact(stage.binding.clone(), fact);
+            scope.insert_fact(&stage.binding, fact);
         }
     }
     if handles.next().is_some() {
@@ -85,13 +79,8 @@ fn build_scope<'a>(
     let fact = memory
         .fact(candidate)
         .ok_or_else(|| missing_handle_error("current pattern FactHandle does not resolve"))?;
-    scope.insert_fact(current.binding.clone(), fact);
-    let required_vars = path.patterns[pattern_index]
-        .condition
-        .as_ref()
-        .map(|condition| super::super::bindings::vars_for(condition, &path.terminal.vars))
-        .unwrap_or_default();
-    super::super::bindings::bind_vars(&mut scope, &path.terminal.vars, &required_vars)?;
+    scope.insert_fact(&current.binding, fact);
+    scope.bind_vars(&path.terminal.vars);
     Ok(scope)
 }
 

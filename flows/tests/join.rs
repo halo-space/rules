@@ -1,0 +1,222 @@
+use flows::{
+    Context, Emit, Error, ErrorCode, Limits, Message, Outcome, Plan, Registry, Route, Runner,
+    run::Options,
+};
+use serde_json::{Value, json};
+
+fn graph() -> Value {
+    json!({
+        "id":"join","entry":"split","strict":true,
+        "nodes":[
+            {"id":"split","kind":"send"},
+            {"id":"left","kind":"send"},
+            {"id":"right","kind":"send"},
+            {"id":"end","kind":"end","join":["right","left"]}
+        ],
+        "edges":[
+            {"from":"split","to":"left","route":"next"},
+            {"from":"split","to":"right","route":"next"},
+            {"from":"left","to":"end","route":"next"},
+            {"from":"right","to":"end","route":"next"}
+        ]
+    })
+}
+
+fn build(graph: &Value, limits: Limits) -> Result<Runner, Error> {
+    let mut registry = Registry::new();
+    registry.bind("send", ["next"], |ctx, message| {
+        Box::pin(async move {
+            let id = ctx.node_id();
+            let (payload, mut metadata) = message.into_parts();
+            if (id == "split" && payload == "skip") || (id == "right" && payload == "partial") {
+                return Ok(Outcome::Complete(Message::with_metadata(payload, metadata)));
+            }
+            if id == "right" && payload == "conflict" {
+                metadata.insert("tenant".into(), json!("other"));
+            }
+            let repeat =
+                (id == "left" && payload == "early") || (id == "right" && payload == "late");
+            let value = if id == "split" {
+                payload
+            } else {
+                json!([id, payload])
+            };
+            let emit = Emit::new(Route::new("next")?, Message::with_metadata(value, metadata));
+            Ok(Outcome::Emit(if repeat {
+                vec![emit.clone(), emit]
+            } else {
+                vec![emit]
+            }))
+        })
+    })?;
+    registry.bind("end", [], |_, message| {
+        Box::pin(async move { Ok(Outcome::Complete(message)) })
+    })?;
+    Plan::from_json_with_limits(graph.to_string(), &registry, limits).map(Runner::new)
+}
+
+#[test]
+fn requires_all_direct_sources_once_before_building_components() {
+    let mut input = graph();
+    for names in [
+        json!([]),
+        json!(["left"]),
+        json!(["left", "left"]),
+        json!(["left", "unknown"]),
+        json!(["left", "split"]),
+        json!(["left", "right", "split"]),
+    ] {
+        input["nodes"][3]["join"] = names;
+        let error = Plan::from_json(input.to_string(), &Registry::new()).expect_err("invalid join");
+        assert_eq!(error.code(), ErrorCode::InvalidDefinition);
+        assert_eq!(error.node(), Some("end"));
+    }
+    input["nodes"][3]["join"] = Value::Null;
+    let error = Plan::from_json(input.to_string(), &Registry::new()).expect_err("null join");
+    assert_eq!(error.code(), ErrorCode::InvalidJson);
+}
+
+#[test]
+fn joins_once_in_declared_order_per_run() -> Result<(), Error> {
+    let runner = build(&graph(), Limits::default())?;
+    for value in [json!(null), json!("doc")] {
+        let input = Message::with_metadata(value.clone(), [("tenant".into(), json!("a"))].into());
+        let serial = pollster::block_on(runner.run(input.clone()))?;
+        let parallel = pollster::block_on(runner.run_with_options(
+            Context::new(),
+            input.clone(),
+            Options::new().with_concurrency(2.try_into().expect("positive")),
+        ))?;
+        assert_eq!(serial, parallel);
+        assert_eq!(serial.steps(), 4);
+        assert_eq!(serial.stats().emits, 3);
+        assert_eq!(serial.completions().len(), 1);
+        let message = serial.completions()[0].message();
+        assert_eq!(
+            message.payload(),
+            &json!([["right", value], ["left", value]])
+        );
+        assert_eq!(message.metadata(), input.metadata());
+    }
+    Ok(())
+}
+
+#[test]
+fn ordinary_nodes_receive_each_message() -> Result<(), Error> {
+    let mut input = graph();
+    input["nodes"][3]
+        .as_object_mut()
+        .expect("node")
+        .remove("join");
+    let output = pollster::block_on(build(&input, Limits::default())?.run(Message::new(1)))?;
+    assert_eq!(output.steps(), 5);
+    assert_eq!(output.completions().len(), 2);
+    assert_eq!(
+        output.completions()[0].message().payload(),
+        &json!(["left", 1])
+    );
+    assert_eq!(
+        output.completions()[1].message().payload(),
+        &json!(["right", 1])
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_partial_duplicate_and_conflicting_inputs_but_allows_skipped_paths() -> Result<(), Error>
+{
+    let runner = build(&graph(), Limits::default())?;
+    for (input, reason) in [
+        ("partial", "right"),
+        ("early", "more than one"),
+        ("late", "more than one"),
+        ("conflict", "metadata"),
+    ] {
+        let error = pollster::block_on(runner.run(Message::new(input))).expect_err("invalid join");
+        assert_eq!(error.code(), ErrorCode::Join);
+        assert_eq!(error.node(), Some("end"));
+        assert!(error.message().contains(reason));
+    }
+    let output = pollster::block_on(runner.run(Message::new("skip")))?;
+    assert_eq!(output.steps(), 1);
+    assert_eq!(output.completions()[0].node(), "split");
+    Ok(())
+}
+
+fn bytes(payload: Value) -> usize {
+    serde_json::to_vec(&Message::new(payload))
+        .expect("valid message")
+        .len()
+}
+
+#[test]
+fn charges_both_waiting_parts_and_checks_the_assembled_message() -> Result<(), Error> {
+    let held = bytes(json!(["left", 1])) + bytes(json!(["right", 1]));
+    let size = bytes(json!([["right", 1], ["left", 1]]));
+    let limits = Limits {
+        max_message_bytes: size,
+        max_buffer_bytes: held,
+        max_pending: 2,
+        ..Limits::default()
+    };
+    pollster::block_on(build(&graph(), limits)?.run(Message::new(1)))?;
+    for (limits, node, reason) in [
+        (
+            Limits {
+                max_message_bytes: size - 1,
+                ..limits
+            },
+            "end",
+            "message bytes",
+        ),
+        (
+            Limits {
+                max_buffer_bytes: held - 1,
+                ..limits
+            },
+            "right",
+            "buffer bytes",
+        ),
+    ] {
+        let error = pollster::block_on(build(&graph(), limits)?.run(Message::new(1)))
+            .expect_err("join too large");
+        assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+        assert_eq!(error.node(), Some(node));
+        assert!(error.message().contains(reason));
+    }
+    Ok(())
+}
+
+#[test]
+fn waiting_input_still_occupies_a_pending_slot() -> Result<(), Error> {
+    let mut input = graph();
+    input["nodes"]
+        .as_array_mut()
+        .expect("nodes")
+        .push(json!({"id":"copy","kind":"end"}));
+    input["edges"]
+        .as_array_mut()
+        .expect("edges")
+        .push(json!({"from":"right","to":"copy","route":"next"}));
+    let limits = Limits {
+        max_pending: 2,
+        ..Limits::default()
+    };
+    let error = pollster::block_on(build(&input, limits)?.run(Message::new(1)))
+        .expect_err("fan-out blocked");
+    assert_eq!(error.node(), Some("right"));
+    assert!(error.message().contains("pending branches"));
+    Ok(())
+}
+
+#[test]
+fn cannot_omit_a_third_incoming_source() {
+    let mut input = graph();
+    input["edges"]
+        .as_array_mut()
+        .expect("edges")
+        .push(json!({"from":"split","to":"end","route":"next"}));
+    let error = Plan::from_json(input.to_string(), &Registry::new()).expect_err("missing source");
+    assert_eq!(error.node(), Some("end"));
+    assert!(error.message().contains("omits"));
+}

@@ -10,7 +10,7 @@ pub struct Stats {
     pub patterns: usize,
     /// Number of candidate facts evaluated by the matcher.
     pub visits: usize,
-    /// Number of intermediate bindings materialized.
+    /// Sum of each reached pattern's output, including retained quantified bindings.
     pub bindings: usize,
     /// Number of hits produced before hit policy filtering.
     pub hits: usize,

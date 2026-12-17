@@ -1,15 +1,15 @@
 use std::collections::HashSet;
 
-use crate::error::{Error, ErrorCode};
+use super::Compiler;
+use crate::error::{Error, ErrorCode, Phase};
 use crate::expression;
-use crate::limits::Limits;
 use crate::model::{Mode, compiled, typed};
 
 use super::validation;
 
-pub(super) fn compile_patterns(
+pub(super) fn compile(
     rule: &typed::Rule,
-    limits: &Limits,
+    compiler: &Compiler,
     payload_names: &HashSet<String>,
     var_names: &HashSet<String>,
 ) -> Result<(Vec<compiled::Pattern>, HashSet<String>), Error> {
@@ -17,7 +17,7 @@ pub(super) fn compile_patterns(
     let mut exposed_bindings = HashSet::new();
     let mut patterns = Vec::with_capacity(rule.when.len());
 
-    for pattern in &rule.when {
+    for (index, pattern) in rule.when.iter().enumerate() {
         if payload_names.contains(&pattern.binding) {
             return Err(Error::new(
                 ErrorCode::DuplicatePatternBinding,
@@ -26,7 +26,11 @@ pub(super) fn compile_patterns(
                     pattern.binding
                 ),
             )
-            .with_rule_id(rule.id.clone()));
+            .with_rule_id(rule.id.clone())
+            .at(
+                Phase::Compile,
+                format!("rules[{}].when[{index}].as", rule.sequence),
+            ));
         }
         if !seen_bindings.insert(pattern.binding.clone()) {
             return Err(Error::new(
@@ -36,18 +40,28 @@ pub(super) fn compile_patterns(
                     pattern.binding, rule.id,
                 ),
             )
-            .with_rule_id(rule.id.clone()));
+            .with_rule_id(rule.id.clone())
+            .at(
+                Phase::Compile,
+                format!("rules[{}].when[{index}].as", rule.sequence),
+            ));
         }
 
-        let condition = compile_pattern_condition_with_payloads(
+        let condition = parse(
             pattern.where_expr.as_deref(),
             &pattern.binding,
             &exposed_bindings,
             &rule.id,
-            limits,
+            compiler,
             payload_names,
             var_names,
-        )?;
+        )
+        .map_err(|error| {
+            error.at(
+                Phase::Compile,
+                format!("rules[{}].when[{index}].where", rule.sequence),
+            )
+        })?;
 
         if pattern.mode == Mode::One {
             exposed_bindings.insert(pattern.binding.clone());
@@ -65,30 +79,30 @@ pub(super) fn compile_patterns(
 }
 
 #[cfg(test)]
-pub(super) fn compile_pattern_condition(
+pub(super) fn parse_condition(
     source: Option<&str>,
     binding: &str,
     exposed_bindings: &HashSet<String>,
     rule_id: &str,
-    limits: &Limits,
+    limits: &crate::Limits,
 ) -> Result<Option<compiled::Condition>, Error> {
-    compile_pattern_condition_with_payloads(
+    parse(
         source,
         binding,
         exposed_bindings,
         rule_id,
-        limits,
+        &Compiler::with_limits(*limits),
         &HashSet::new(),
         &HashSet::new(),
     )
 }
 
-fn compile_pattern_condition_with_payloads(
+fn parse(
     source: Option<&str>,
     binding: &str,
     exposed_bindings: &HashSet<String>,
     rule_id: &str,
-    limits: &Limits,
+    compiler: &Compiler,
     payload_names: &HashSet<String>,
     var_names: &HashSet<String>,
 ) -> Result<Option<compiled::Condition>, Error> {
@@ -96,7 +110,8 @@ fn compile_pattern_condition_with_payloads(
         return Ok(None);
     };
 
-    let expr = expression::parse(source, limits)
+    let expr = compiler
+        .parse(source)
         .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
     let references = expression::references(&expr);
     let mut allowed = exposed_bindings.clone();

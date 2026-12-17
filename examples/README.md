@@ -7,8 +7,11 @@ are focused references for individual public capabilities.
 | Example | Covers |
 |---|---|
 | `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Decision consumption |
+| [`batch`](batch.rs) | Independent order decisions with per-item error handling |
 | `basic` | `Engine::from_json`, `Fact`, and `Engine::execute` |
 | `expression` | Arithmetic, membership, and built-in pure functions |
+| [`explain`](explain.rs) | Validate a definition, inspect field dependencies and explain policy and missing-fact skips |
+| [`functions`](functions.rs) | Register a pure function, set limits and reuse it in a payload and a pattern |
 | `scopes` | payloads, vars, and action output |
 | `presence` | Safe paths plus the difference between missing and null |
 | `observer` | Execution lifecycle events for metrics and tracing |
@@ -26,7 +29,10 @@ Run one example from the repository root:
 ```bash
 RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
 RUSTUP_TOOLCHAIN=stable cargo run --example basic
+RUSTUP_TOOLCHAIN=stable cargo run --example batch
 RUSTUP_TOOLCHAIN=stable cargo run --example operators
+RUSTUP_TOOLCHAIN=stable cargo run --example explain
+RUSTUP_TOOLCHAIN=stable cargo run --example functions
 RUSTUP_TOOLCHAIN=stable cargo run --example scopes
 RUSTUP_TOOLCHAIN=stable cargo run --example presence
 RUSTUP_TOOLCHAIN=stable cargo run --example observer

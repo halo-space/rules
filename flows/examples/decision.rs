@@ -57,6 +57,7 @@ fn main() -> Result<(), Box<dyn StdError>> {
     let plan = Plan::from_json(
         r#"{
             "id":"order_review",
+            "strict":true,
             "entry":"evaluate",
             "nodes":[
                 {

@@ -1,12 +1,12 @@
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Error, ErrorCode, Phase};
 use crate::expression;
 use crate::model::{Mode, Policy, Raw, Typed, raw, typed};
 
-use super::{input, validation};
+use super::{input, payloads, validation};
 
-pub(super) fn normalize(raw: Raw) -> Result<Typed, Error> {
+pub(super) fn normalize(raw: Raw, compiler: &super::Compiler) -> Result<Typed, Error> {
     let crate::model::Raw {
         schema: _,
         id,
@@ -21,16 +21,9 @@ pub(super) fn normalize(raw: Raw) -> Result<Typed, Error> {
         metadata,
     } = raw;
     let _ = (name, description, metadata);
-    let policy = parse_policy(policy.as_deref())?;
-    let payloads = payloads
-        .into_iter()
-        .map(|payload| typed::Payload {
-            name: payload.name,
-            type_name: payload.type_name,
-            value: payload.value,
-            expression: payload.expression,
-        })
-        .collect();
+    let policy =
+        parse_policy(policy.as_deref()).map_err(|error| error.at(Phase::Compile, "policy"))?;
+    let payloads = payloads::prepare(payloads, compiler)?;
 
     let rules = raw_rules
         .into_iter()
@@ -66,7 +59,12 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
 
     let when = when
         .iter()
-        .map(|pattern| normalize_pattern(pattern, &id))
+        .enumerate()
+        .map(|(index, pattern)| {
+            normalize_pattern(pattern, &id).map_err(|error| {
+                error.at(Phase::Compile, format!("rules[{sequence}].when[{index}]"))
+            })
+        })
         .collect::<Result<Vec<_>, Error>>()?;
     let vars = vars
         .into_iter()
@@ -77,7 +75,12 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         .collect();
     let actions = then
         .iter()
-        .map(|action| normalize_action(action, &id))
+        .enumerate()
+        .map(|(index, action)| {
+            normalize_action(action, &id).map_err(|error| {
+                error.at(Phase::Compile, format!("rules[{sequence}].then[{index}]"))
+            })
+        })
         .collect::<Result<Vec<_>, Error>>()?;
 
     Ok(typed::Rule {

@@ -1,0 +1,6 @@
+- [x] Add lazy, isolated rule batches and ordered Flow batch admission.
+- [x] Validate explicit join sources and bound retained and assembled messages.
+- [x] Schedule bounded concurrent branches with ordered dispatch, cancellation and failure handling.
+- [x] Add order and document examples, boundary tests and asynchronous scheduling tests.
+- [x] Compare incremental and scan snapshots, measure costs and record the public API decision.
+- [x] Document behavior, verify consumers and packages, update issues and archive.

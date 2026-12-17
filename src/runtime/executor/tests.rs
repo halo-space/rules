@@ -22,7 +22,7 @@ fn rejects_unknown_rule_index_before_recording_a_match() {
         Context::new(
             Vec::new(),
             crate::Limits::default(),
-            std::collections::HashMap::new(),
+            std::sync::Arc::default(),
         ),
         None,
     )

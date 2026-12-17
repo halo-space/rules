@@ -8,7 +8,6 @@ mod definition;
 mod emit;
 mod error;
 pub mod flow;
-mod json;
 mod limits;
 mod message;
 mod outcome;

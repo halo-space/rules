@@ -2,10 +2,10 @@ use crate::error::{Error, ErrorCode};
 use crate::limits::{Limits, resource_limit_error};
 use crate::model::{Fact, Plan};
 
+use super::Context;
 use super::incremental::Matches;
 use super::input::validate_facts;
-use super::memory::Memory;
-use super::{apply_policy, eval_payloads, r#match};
+use super::{apply_policy, r#match};
 
 #[derive(Debug, Clone)]
 pub(crate) enum FactChange {
@@ -71,11 +71,14 @@ impl ScanOracle {
             ));
         }
 
-        let memory = Memory::new(self.facts.clone());
-        let payloads = eval_payloads(plan.payloads())?;
-        let (hits, _) = r#match(plan.rules(), &memory, limits, &payloads)?;
+        let ctx = Context::new(
+            self.facts.clone(),
+            *limits,
+            std::sync::Arc::clone(plan.payloads()),
+        );
+        let (hits, _) = r#match(plan.rules(), &ctx, limits, None)?;
         let hits = apply_policy(hits, plan.policy())?;
-        Matches::from_hits(&hits, &memory)
+        Matches::from_hits(&hits, ctx.memory())
     }
 }
 

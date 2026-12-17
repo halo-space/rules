@@ -15,7 +15,7 @@ pub(crate) mod incremental;
 #[cfg(test)]
 mod test_support;
 
-pub(crate) use context::{Context, eval_payloads};
+pub(crate) use context::Context;
 pub(crate) use executor::execute_hits;
 pub(crate) use input::{validate_fact_bytes, validate_facts};
 pub(crate) use r#match::r#match;

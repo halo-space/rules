@@ -148,8 +148,10 @@ fn binding_limit_error_matches_scan() {
         state.insert(fact).expect("insert should succeed");
     }
 
+    let error = state.snapshot().expect_err("candidate should exceed limit");
+    assert_eq!(error.path(), Some("rules[0].when[0]"));
     assert_eq!(
-        state.snapshot().expect_err("candidate should exceed limit"),
+        error,
         oracle
             .snapshot(&plan, &limits)
             .expect_err("scan should exceed limit")

@@ -1,12 +1,12 @@
 use serde_json::json;
 
-use super::eval::{Scope, evaluate};
 use super::parser;
 use super::{Expr, references, split_conjunction};
+use super::{Scope, evaluate};
 use crate::{Error, ErrorCode, Limits};
 
 fn parse(input: &str) -> Result<Expr, Error> {
-    parser::parse(input, &Limits::default())
+    parser::parse(input, &Limits::default(), &super::Functions::default())
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn borrowed_fact_scope_preserves_envelope_data_and_root_paths() {
         }),
     );
     let mut scope = Scope::new();
-    scope.insert_fact("order".to_owned(), &fact);
+    scope.insert_fact("order", &fact);
 
     for (source, expected) in [
         ("order.id", json!("order-1")),
@@ -264,7 +264,7 @@ fn distinguishes_explicit_null_from_missing_paths() {
         json!({"status": null, "profile": {"email": "a@example.com"}}),
     );
     let mut scope = Scope::new();
-    scope.insert_fact("order".to_owned(), &fact);
+    scope.insert_fact("order", &fact);
 
     for (source, expected) in [
         ("exists(order.status)", true),

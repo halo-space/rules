@@ -1,0 +1,48 @@
+use crate::plan::Node;
+use crate::{Completion, Error, ErrorCode, Outcome};
+
+use super::buffer::Buffer;
+
+/// Returns the number of emissions, independent of fan-out.
+pub(super) fn apply(
+    source: usize,
+    node: &Node,
+    outcome: Outcome,
+    buffer: &mut Buffer<'_>,
+) -> Result<usize, Error> {
+    let emissions = match outcome {
+        Outcome::Complete(message) => {
+            buffer.complete(Completion::Complete {
+                node: node.id.clone(),
+                message,
+            })?;
+            return Ok(0);
+        }
+        Outcome::Emit(emissions) if emissions.is_empty() => {
+            return Err(Error::new(
+                ErrorCode::ComponentExecution,
+                "component emitted no routes",
+            ));
+        }
+        Outcome::Emit(emissions) => emissions,
+    };
+    let count = emissions.len();
+    for emission in emissions {
+        let (route, message) = emission.into_parts();
+        let targets = node.routes.get(&route).ok_or_else(|| {
+            Error::new(
+                ErrorCode::UnsupportedRoute,
+                format!("component emitted undeclared route '{route}'"),
+            )
+        })?;
+        match targets.as_slice().split_last() {
+            Some((&last, others)) => buffer.enqueue(source, others, last, message)?,
+            None => buffer.complete(Completion::Unhandled {
+                node: node.id.clone(),
+                route,
+                message,
+            })?,
+        }
+    }
+    Ok(count)
+}

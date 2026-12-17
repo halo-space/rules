@@ -7,16 +7,8 @@ pub(crate) struct Typed {
     pub id: String,
     pub version: Option<String>,
     pub policy: Policy,
-    pub payloads: Vec<Payload>,
+    pub payloads: super::Payloads,
     pub rules: Vec<Rule>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Payload {
-    pub name: String,
-    pub type_name: Option<String>,
-    pub value: Option<Value>,
-    pub expression: Option<String>,
 }
 
 #[derive(Debug, Clone)]

@@ -6,11 +6,11 @@ use crate::error::Error;
 use crate::expression::{NumberKey, number_key};
 use crate::model::{Fact, compiled::Lookup};
 
-use super::budget::MatchBudget;
+use super::budget::Budget;
 use crate::runtime::hit::Bindings;
 use crate::runtime::memory::{FactHandle, Memory};
 
-pub(super) struct JoinLookup<'a> {
+pub(super) struct Index<'a> {
     descriptors: &'a [Lookup],
     state: LookupState,
 }
@@ -23,12 +23,12 @@ enum LookupState {
     },
 }
 
-impl<'a> JoinLookup<'a> {
+impl<'a> Index<'a> {
     pub(super) fn build(
         descriptors: &'a [Lookup],
         candidate_handles: &[FactHandle],
         memory: &Memory,
-        budget: &mut MatchBudget,
+        budget: &mut Budget,
     ) -> Result<Option<Self>, Error> {
         if descriptors.is_empty() {
             return Ok(None);

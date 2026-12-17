@@ -13,16 +13,22 @@ pub struct Limits {
     pub max_actions: usize,
     /// Maximum payload declarations in one Rule IR document.
     pub max_payloads: usize,
+    /// Maximum combined compact JSON bytes of the prepared payload values.
+    pub max_payload_bytes: usize,
     /// Maximum vars declared in one rule.
     pub max_vars: usize,
     /// Maximum UTF-8 bytes in one expression source.
     pub max_expression_bytes: usize,
     /// Maximum non-EOF tokens in one expression.
     pub max_expression_tokens: usize,
-    /// Maximum parser nesting and resulting AST depth for one expression.
+    /// Maximum parser nesting, AST depth and computed payload container depth.
     pub max_expression_depth: usize,
     /// Maximum AST nodes in one expression.
     pub max_expression_nodes: usize,
+    /// Maximum custom calls per compilation and separately per execution.
+    pub max_calls: usize,
+    /// Maximum cumulative compact JSON bytes returned by custom functions per phase.
+    pub max_call_bytes: usize,
     /// Maximum Facts accepted by one execution.
     pub max_facts: usize,
     /// Maximum matcher candidate visits across one execution.
@@ -57,11 +63,14 @@ impl Default for Limits {
             max_patterns: 500_000,
             max_actions: 500_000,
             max_payloads: 100_000,
+            max_payload_bytes: 4 * 1024 * 1024,
             max_vars: 1_024,
             max_expression_bytes: 16 * 1024,
             max_expression_tokens: 4_096,
             max_expression_depth: 64,
             max_expression_nodes: 4_096,
+            max_calls: 100_000,
+            max_call_bytes: 4 * 1024 * 1024,
             max_facts: 1_000_000,
             max_visits: 10_000_000,
             max_bindings: 100_000,
@@ -93,6 +102,7 @@ pub(crate) struct CompileLimits {
     pub(crate) patterns: usize,
     pub(crate) actions: usize,
     pub(crate) payloads: usize,
+    payload_bytes: usize,
     pub(crate) vars: usize,
     bytes: usize,
     tokens: usize,
@@ -108,6 +118,7 @@ impl Limits {
             patterns: self.max_patterns,
             actions: self.max_actions,
             payloads: self.max_payloads,
+            payload_bytes: self.max_payload_bytes,
             vars: self.max_vars,
             bytes: self.max_expression_bytes,
             tokens: self.max_expression_tokens,

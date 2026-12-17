@@ -131,7 +131,9 @@ impl State<'_> {
         let rule_id = path.terminal.rule_id.clone();
 
         for candidate in candidates {
-            visits.visit(&rule_id)?;
+            visits.visit(&rule_id).map_err(|error| {
+                crate::runtime::condition::locate(error, path.terminal.sequence, pattern_index)
+            })?;
             let key = CandidateKey::new(path, pattern_index, prefix, candidate);
             let result = if let Some(result) = self.derived[entry.path.0].evaluations.get(&key) {
                 result.clone()
@@ -218,7 +220,9 @@ impl State<'_> {
             let mut next_candidate = next_candidate;
             frontier = Frontier::Open { next_candidate };
             while let Some(candidate) = candidates.get(next_candidate).copied() {
-                visits.visit(&path.terminal.rule_id)?;
+                visits.visit(&path.terminal.rule_id).map_err(|error| {
+                    crate::runtime::condition::locate(error, path.terminal.sequence, pattern_index)
+                })?;
                 let candidate_key = CandidateKey::new(path, pattern_index, prefix, candidate);
                 let result =
                     if let Some(result) = self.derived[path_id.0].evaluations.get(&candidate_key) {
@@ -268,7 +272,7 @@ impl State<'_> {
                 prefix,
                 candidate,
                 &self.memory,
-                &self.payloads,
+                &self.index.payloads,
             );
             self.log_alpha_result(path_id, key);
             self.derived[path_id.0]
@@ -283,7 +287,7 @@ impl State<'_> {
             prefix,
             candidate,
             &self.memory,
-            &self.payloads,
+            &self.index.payloads,
         )
     }
 }

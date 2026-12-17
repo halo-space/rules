@@ -32,7 +32,8 @@ const PAYLOAD_AND_VAR_SCOPE: &str = r#"
   "schemaVersion":"1.0",
   "id":"scope-parity",
   "payloads":[
-    {"name":"minimum","value":100}
+    {"name":"base","value":99},
+    {"name":"minimum","expression":"base + 1"}
   ],
   "rules":[
     {
@@ -510,4 +511,29 @@ fn propagation_limit_failure_restores_update_exactly() {
     state.limits = limits;
     assert_eq!(state.revision("order", "order-1"), revision);
     assert_eq!(state.snapshot().expect("rollback should settle"), before);
+}
+
+#[test]
+fn guarded_vars_match_scan_across_lookup_and_fallback() {
+    for key in ["o.owner", "o.data['owner']"] {
+        let rules = json!({"schemaVersion":"1.0","id":"join","rules":[{
+            "id":"check","vars":[{"name":"price","expression":"o.amount / o.qty"}],
+            "when":[{"type":"user","as":"u"},{"type":"order","as":"o","where":format!("{key} == u.id && (o.qty == 0 || price > 10)")}],
+            "then":[]
+        }]});
+        assert_differential(
+            &rules.to_string(),
+            vec![
+                Fact::new("user", "u1", json!({})),
+                Fact::new("order", "skipped", json!({"owner":"other","qty":0})),
+                Fact::new("order", "zero", json!({"owner":"u1","qty":0})),
+                Fact::new("order", "ok", json!({"owner":"u1","qty":1,"amount":20})),
+                Fact::new(
+                    "order",
+                    "error",
+                    json!({"owner":"u1","qty":1,"amount":false}),
+                ),
+            ],
+        );
+    }
 }

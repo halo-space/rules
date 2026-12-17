@@ -13,6 +13,7 @@ pub enum ErrorCode {
     UnreachableNode,
     ResourceLimitExceeded,
     InvalidMessage,
+    Join,
     ComponentExecution,
     Cancelled,
     DeadlineExceeded,
@@ -24,6 +25,7 @@ pub struct Error {
     message: String,
     node: Option<String>,
     step: Option<usize>,
+    cause: Option<Box<rules::Error>>,
 }
 
 impl Error {
@@ -34,6 +36,7 @@ impl Error {
             message: message.into(),
             node: None,
             step: None,
+            cause: None,
         }
     }
 
@@ -55,6 +58,11 @@ impl Error {
     #[must_use]
     pub const fn step(&self) -> Option<usize> {
         self.step
+    }
+
+    pub(crate) fn with_cause(mut self, cause: rules::Error) -> Self {
+        self.cause = Some(Box::new(cause));
+        self
     }
 
     pub(crate) fn at_node(self, node: &str) -> Self {
@@ -79,7 +87,13 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.cause
+            .as_deref()
+            .map(|error| error as &dyn std::error::Error)
+    }
+}
 
 pub(crate) fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::InvalidDefinition, message)

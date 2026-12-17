@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use crate::{Error, ErrorCode, Factory};
 
+mod handler;
+
 #[derive(Default)]
 pub struct Registry {
     factories: HashMap<String, Arc<dyn Factory>>,

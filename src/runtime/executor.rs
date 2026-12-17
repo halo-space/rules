@@ -25,15 +25,15 @@ pub(crate) fn execute_hits(
             .with_rule_id(hit.rule_id.clone())
         })?;
         let matched = bindings::matched(hit, ctx.memory())?;
-        ctx.push_matched(matched)?;
+        ctx.push_matched(matched)
+            .map_err(|error| error.with_rule_id(hit.rule_id.clone()))?;
 
         for (action_index, action) in rule.actions.iter().enumerate() {
-            let path = format!("rules[{}].then[{action_index}]", rule.sequence);
             action::execute(action, hit, &mut ctx, &rule.vars).map_err(|error| {
-                error
-                    .with_rule_id(hit.rule_id.clone())
-                    .with_path(path.clone())
-                    .with_location(Phase::Action, path)
+                error.with_rule_id(hit.rule_id.clone()).at(
+                    Phase::Action,
+                    format!("rules[{}].then[{action_index}]", rule.sequence),
+                )
             })?;
             ctx.record_action()?;
             if let Some(observer) = observer.as_deref_mut() {

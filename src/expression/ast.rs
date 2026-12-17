@@ -1,12 +1,14 @@
 use serde_json::Value;
 
-#[derive(Debug, Clone, PartialEq)]
+use super::function::Function;
+
+#[derive(Debug, Clone)]
 pub(crate) enum Expr {
     Literal(Value),
     Array(Vec<Expr>),
     Path(Path),
     Call {
-        function: Builtin,
+        function: Function,
         args: Vec<Expr>,
     },
     Unary {
