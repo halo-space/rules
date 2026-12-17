@@ -40,9 +40,9 @@ CI 通过 `cargo package --workspace` 验证两个独立包。发布状态见 P3
 
 [注册测试](../flows/tests/registry.rs) 覆盖 `Registry::bind` 的路由、配置、重复注册和错误定位。需要逐节点初始化时继续使用 `Registry::register` 和 `Factory`。
 [文档流程测试](../flows/examples/document/tests.rs) 覆盖 1 至 4 步、不同文档复用计划、metadata 原样传递和异常输入。
-[接入检查](../ci/quickstart.py) 分别运行已发布的 `halo-rules 0.2.0` 和本地候选包的 README 示例。
+[接入检查](../ci/quickstart.py) 分别使用 crates.io 发布包和本地打包产物运行两个 README 的快速入门示例。
 
-**发布状态**　`halo-rules 0.3.0` 和 `halo-flows 0.1.0` 已通过发布预演，尚未上传。正式发布时先发布规则包，再发布 Flow，详见[发布与接入](release.md)。
+**发布状态**　[halo-rules 0.3.0](https://crates.io/crates/halo-rules/0.3.0) 和 [halo-flows 0.1.0](https://crates.io/crates/halo-flows/0.1.0) 已发布。依赖配置与验证方法见[发布与接入](release.md)。
 
 ## P4 · 使用能力
 

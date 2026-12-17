@@ -49,11 +49,22 @@ publish = false
 
 
 def registry(tmp):
-    packages = run(tmp / "published", ROOT / "README.md", "From crates.io")
-    (rules,) = [p for p in packages if p["name"] == "halo-rules"]
-    if not rules.get("source", "").startswith("registry+") or "checksum" not in rules:
-        raise ValueError("expected a registry release of halo-rules")
-    print(f"Registry quick start passed with halo-rules {rules['version']}")
+    for client, readme, expected in [
+        ("rules-client", ROOT / "README.md", {"halo-rules"}),
+        ("flows-client", ROOT / "flows/README.md", {"halo-rules", "halo-flows"}),
+    ]:
+        packages = run(tmp / client, readme, "From crates.io")
+        resolved = {}
+        for package in packages:
+            name = package["name"]
+            if name not in expected:
+                continue
+            if not package.get("source", "").startswith("registry+") or not package.get("checksum"):
+                raise ValueError(f"expected a registry release of {name}")
+            resolved[name] = package["version"]
+        if resolved.keys() != expected:
+            raise ValueError(f"expected {expected}, got {resolved}")
+        print(f"Registry quick start passed with {resolved}")
 
 
 def unpack(manifest, dest):
