@@ -84,7 +84,7 @@ fn bulk_load_matches_scan_and_rejects_invalid_batches() {
         ],
     )
     .expect_err("duplicate batch should fail");
-    assert_eq!(duplicate.code(), &crate::ErrorCode::DuplicateFactId);
+    assert_eq!(duplicate.code(), &crate::error::Code::DuplicateFactId);
 
     let bounded = Limits {
         max_facts: 1,
@@ -99,7 +99,7 @@ fn bulk_load_matches_scan_and_rejects_invalid_batches() {
         ],
     )
     .expect_err("one-past batch should fail");
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
 }
 
 #[test]
@@ -291,7 +291,7 @@ fn failed_lookup_update_restores_buckets() {
     let error = state
         .update(Fact::new("order", "order-1", json!({ "userId":"user-2" })))
         .expect_err("update should exceed the visit limit");
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
     assert_eq!(
         state.lookup_candidates_ref(PathId(0), 1, &[user_1]),
         Some(vec![order_1])
@@ -477,7 +477,7 @@ fn revision_overflow_preserves_fact_and_path_records() {
         .update(Fact::new("order", "order-1", json!({ "active":false })))
         .expect_err("revision overflow should fail");
 
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
     assert_eq!(state.revision("order", "order-1"), Some(u64::MAX));
     assert_eq!(state.record_counts(PathId(0)), before_records);
     assert_eq!(state.usage_counts(), before_usage);
@@ -505,7 +505,7 @@ fn propagation_limit_failure_restores_update_exactly() {
     let error = state
         .update(Fact::new("order", "order-1", json!({ "active":false })))
         .expect_err("propagation should exceed candidate visits");
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("has_active_order"));
 
     state.limits = limits;

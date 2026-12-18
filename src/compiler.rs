@@ -2,6 +2,7 @@ mod action;
 mod compile;
 mod condition;
 mod input;
+mod names;
 mod normalize;
 mod payloads;
 mod target;
@@ -79,6 +80,19 @@ impl Compiler {
     /// Returns an error for invalid definitions or exceeded compilation limits.
     pub fn compile(&self, input: impl AsRef<str>) -> Result<Engine, Error> {
         let plan = self.plan(input.as_ref())?;
+        Ok(Engine::from_plan(Arc::new(plan), self.limits))
+    }
+
+    /// Compiles an owned definition with this compiler's limits and functions.
+    /// Byte accounting uses compact JSON. Only text retains duplicate keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid or oversized definition.
+    pub fn compile_value(&self, value: Value) -> Result<Engine, Error> {
+        let budget = crate::size::Budget::new("rule bytes", self.limits.max_rule_bytes);
+        let value = crate::json::prepare(value, budget)?;
+        let plan = from_value(value, self)?;
         Ok(Engine::from_plan(Arc::new(plan), self.limits))
     }
 

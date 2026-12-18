@@ -1,8 +1,71 @@
 # Rules 与 Flow 问题清单
 
+## 发布后复查
+
+复查基线为 [`halo-rules 0.3.0` 和 `halo-flows 0.1.0`](release.md)，发布提交为 `ce4dc6d`。
+本轮 P0 至 P5 共 29 项已在工作区完成，候选版尚未发布。P5.4 的[六项改名](naming.md)已实施，未保留兼容别名。[上一轮记录](#上一轮记录)保留原验收结果。
+
+### P0 · 决策与写入正确性
+
+以下四项均从独立消费工程复现样本转为回归测试。[外部消费工程](../ci/consumer/tests/json.rs)分别验证默认配置、`preserve_order`、`arbitrary_precision` 及两者同时开启的组合。
+
+- [x] **P0.1 整数越界**　原先 `18446744073709551616 == 18446744073709551617` 会误命中。现在编译时拒绝超出 `i64::MIN` 至 `u64::MAX` 的整数字面量。[边界测试](../tests/literals.rs)覆盖两端、越界一位、2⁵³ 以上的相邻整数和浮点除法。
+- [x] **P0.2 赋值路径**　[`assign`](../src/compiler/target.rs) 与读取共用路径语法，点号后只接受标识符，特殊键用引号下标。支持写入已有数组位置。[`o.price + 1`、可选路径和身份字段写入](../tests/diagnostics.rs)在编译期定位到 `target`。
+- [x] **P0.3 缓存一致性**　[定义解析](../src/json.rs)递归排序对象键并保留数组顺序。交换 `{"z":1,"a":2}` 的键序后，直接编译、冷缓存、热缓存的完整决策一致，两个模板字段都出错时报告同一个首错。
+- [x] **P0.4 JSON 数字类型**　公共解析入口先检查解码后的重复键，再由 `serde_json` 构造值。顶层、数组及嵌套对象中的 `1.25` 保持数字类型。规则和 Flow 编译均保留转义重名检查。
+
+### P1 · 资源与取消
+
+原样本中，`vars` 连续 11 层组合数组产生 8,189 字节的中间值，最终决策仅 402 字节。
+[预算测试](../tests/budgets.rs)在 512 字节的输出限制下独立验证中间值上限。下列大小按紧凑 JSON 字节数计算，实际堆内存峰值尚未测量。
+
+- [x] **P1.1 中间值**　[求值预算](../src/expression/budget.rs)限制每个运行时值，默认 8 MiB、64 层容器。样本在 8,189 字节且 11 层时通过，少一字节或一层均失败，短路跳过的分支不计费。
+- [x] **P1.2 累计输入**　[输入校验](../src/runtime/input.rs)在构建 Memory 和通知 Observer 前检查整个 Fact 数组，默认 32 MiB，包含 `type`、`id`、`data` 和标点。覆盖单条合规而总量超限及空数组。
+- [x] **P1.3 函数参数**　[参数收集](../src/expression/items.rs)在编译和执行时按每次调用累计检查，默认 8 MiB。超限时不进入目标回调。调用次数、累计返回大小与单值限制独立检查。
+- [x] **P1.4 模板渲染**　[渲染器](../src/runtime/template.rs)使用剩余决策预算，逐段检查重复插值、嵌套容器、转义字符和多字节文本。超限后不再调用后续函数，完成的动作只计一次。
+- [x] **P1.5 缓存容量**　[缓存](../src/cache.rs)按条目数和估算字节数同时淘汰，默认 64 MiB，估算包括规范化文档及预计算的 payload 值。覆盖[连续淘汰和重复键](../src/cache/tests.rs)、[大条目跳过及并发计量](../tests/cache.rs)。
+- [x] **P1.6 协作取消**　令牌和组件上下文均提供 `cancelled().await`。[回归测试](../flows/tests/cancellation.rs)覆盖提前取消、等待中取消、多个等待者、丢弃等待任务以及不启动下游。截止时间独立检查。
+
+### P2 · 使用者接入
+
+[订单示例](../flows/examples/orders/main.rs)把两个租户的订单交错输入同一张[流程图](../flows/examples/orders/flow.json)。通过校验的订单依次进行风险判断和优惠计算，未通过的订单在第一步退出。
+
+- [x] **P2.1 批量上下文**　[`Runner::batch_with`](../flows/src/run/batch.rs) 逐项接收 `(Context, Message)`，与 `batch` 共用有界调度。[交错测试](../flows/tests/scheduling/batch.rs)对照单次运行，覆盖先完成的后续项、单项失败、空上下文及输出顺序。
+- [x] **P2.2 节点串联**　[`config.output`](../flows/src/decision/output.rs) 默认输出完整决策，设置为 `"facts"` 时只传最终 Fact 数组。[三段串联测试](../flows/tests/decision/chain.rs)核对更新、metadata、路由和完整决策预算。需要中间事件或命令时使用完整输出。
+- [x] **P2.3 注入规则能力**　[`decision::Factory::new(compiler)`](../flows/src/decision/factory.rs) 使用宿主函数和限制，`with_observer` 为每次调用创建独立观察器。每个节点编译一次，不查询共享计划缓存。[宿主测试](../flows/tests/decision/host.rs)覆盖同名函数隔离、编译和执行限制、错误来源与观察器生命周期。
+- [x] **P2.4 结构化定义**　[`Engine::from_value`](../tests/value.rs)、`Compiler::compile_value` 和 [`Plan::from_value`](../flows/tests/compile.rs) 直接接收 JSON 值。紧凑 JSON 字节上限、嵌套深度和错误路径均有对照测试。原始重复键只能在文本入口检查。[动态文档流程](../flows/examples/document/plan.rs)可以直接组装 Value，暂不增加 Builder。
+
+### P3 · 性能与状态隔离
+
+[基准记录](benchmarks.md#17-发布后复查)列出 P2 工作区基线、对照数据、测量范围和复现命令。
+
+- [x] **P3.1 编译开销**　[Names](../src/compiler/names.rs) 借用只读 payload 表和局部名称集合。300 条规则、1,000 个未引用的声明下，七次编译中位耗时由 40.611 ms 降至 1.276 ms。[作用域测试](../tests/visibility.rs)覆盖当前绑定、量词、变量可见性和首错路径。
+- [x] **P3.2 增量状态隔离**　[Memory](../src/runtime/memory.rs) 复用输入数组，4,096 条 Fact 省去 32 KiB 版本号。[Slots](../src/runtime/memory/slots.rs) 独立处理版本、撤回和回滚。原 `max_evaluations`、`max_frontiers`、`max_dependencies` 移出公开 `Limits`，由内部 [Bounds](../src/runtime/incremental/budget.rs) 保持原上限。订单回放对照 1,156 次快照。
+- [x] **P3.3 缓存淘汰**　[链式 LRU](../src/cache/state.rs) 取代锁内全表扫描。保留双预算、同键复用与[跨原时钟边界对照](../src/cache/tests.rs)。容量 4,096、四线程全部未命中时平均耗时由 70.493 µs 降至 7.025 µs，同一组 P95 由 30.292 µs 升至 34.667 µs。
+- [x] **P3.4 分支调度**　[模拟调度](../flows/benches/window.rs)中滑动窗口耗时更短，但第三个任务慢失败时已启动五个任务。单次 Flow 保留[分组](../flows/src/run/group.rs)，避免额外宿主调用。[分支测试](../flows/tests/scheduling/branches.rs)验证启动范围、FIFO、步骤编号、取消与预算。
+
+### P4 · 诊断与观察
+
+- [x] **P4.1 模板路径**　[路径](../src/error/path.rs)由编译和渲染共用。错误可定位到 `rules[0].then[0].payload.detail[0].price`。特殊键用 JSON 字符串下标。保留[变量声明路径和预算名](../tests/diagnostics.rs)。
+- [x] **P4.2 汇聚来源**　[Join](../flows/src/error.rs) 区分冲突输入和缺失来源。前者保留来源节点及逻辑步号，后者按声明顺序列出来源。目标节点不虚构步骤。[测试](../flows/tests/join.rs)覆盖串行、并发、重复、metadata 冲突和多项缺失。
+- [x] **P4.3 事件来源**　`Event.rule_id` 序列化为 `ruleId`。在渲染前预留字节，完整决策仍受输出上限约束。[测试](../tests/events.rs)核对同名事件、反序列化、恰好合规和超限一字节。
+- [x] **P4.4 Flow 观察器**　[Observer](../flows/src/observer.rs) 可通过 `Options::with_observer` 启用。开始和结束按实际调用顺序，成功路由按 FIFO，最终失败只通知一次。[并发对照](../flows/tests/scheduling/observation.rs)覆盖先完成的后续步骤、取消、限额和批次下标。
+- [x] **P4.5 失败解释**　[Engine::explain](../src/engine/execute.rs) 保存已到达的模式，[Runner::explain](../flows/src/run/explain.rs) 保存实际启动的步骤。失败仅返回原始错误和记录，分别受模式声明数量与 `max_steps` 约束。[订单示例](../flows/examples/observe.rs)从节点追溯到除零的模板字段。
+- [x] **P4.6 统计口径**　`stats.patterns` 保留启用规则的声明数，`report.reached()` 从已有解释行计算实际到达数。首段失败时[测试](../tests/explain.rs)分别得到 2 和 1。普通执行无需新增计数或扩大统计结果。
+
+### P5 · 模块职责与公开接口
+
+- [x] **P5.1 执行职责**　[run](../src/runtime/run.rs) 串联输入校验、匹配与动作。[Context](../src/runtime/context.rs) 维护事实和求值状态，[Output](../src/runtime/output.rs) 收集并校验决策，[Hooks](../src/runtime/hooks.rs) 分发通知。[生命周期测试](../tests/lifecycle.rs)验证输入失败不启动、先通知命中再执行动作、开始后只有一次终态通知。
+- [x] **P5.2 表达式预算**　[Scope](../src/expression/scope.rs) 必须借用当前阶段的[预算](../src/expression/budget.rs)。静态准备与每次执行分别计数。[阶段测试](../tests/functions/phases.rs)覆盖短路、变量多次读取、同一执行跨候选累计、批次下一项重置和不同阶段的单值限制。
+- [x] **P5.3 规则节点**　[decision](../flows/src/decision.rs) 负责注册，配置、构建、执行、投影与错误转换分别实现。[错误测试](../flows/tests/decision/errors.rs)和[外部消费测试](../ci/consumer/tests/api.rs)验证编译及执行错误保留原始类型、阶段和路径，普通配置与消息错误不附加规则错误。
+- [x] **P5.4 公开命名**　[六项变更](naming.md)统一使用 `error::Code`、`fact::Input`、`Update`、`Command`、`Decision.commands` 和 `Stats.selected`。[决策测试](../tests/decision.rs)覆盖命令顺序、统计和旧字段拒收。[外部测试](../ci/consumer/tests/api.rs)核对自定义输入与完整 Flow 输出。
+- [x] **P5.5 最低 Rust 版本**　[CI](../.github/workflows/rust.yml) 从两个清单读取最低版本，独立运行消费工程。本地隔离的 Rust 1.97.0 通过默认及全特性两组消费测试，每组 6 项。开发工具链仍为 stable 1.100.0。[验证步骤](release.md#rust-版本)可独立复现。
+
+## 上一轮记录
+
 基线为 `halo-rules 0.2.0` 和工作区 `flows`，复现于提交 `bcc0de4`。先解决决策正确性和运行可靠性，再推进结构、接入体验及新能力。每项以可复现的验收条件跟踪。
 
-## P0 · 决策正确性
+### P0 · 决策正确性
 
 - [x] Fact 根键。存在的 `o['risk-level']` 被判为缺失。字段读取和 `exists`、`is_null`、`is_missing` 应与显式 `o.data['risk-level']` 一致，保留信封字段语义。两种安全下标写法均可用。
 - [x] 变量求值。将除法提取到 `vars` 后，零值保护失效。按实际访问求值，覆盖嵌套短路、依赖链、候选隔离和动作读写顺序。
@@ -10,7 +73,7 @@
 
 回归用例见 [字段与空值](../tests/presence.rs)、[变量作用域](../tests/vars.rs) 和 [增量匹配对照](../src/runtime/incremental/tests/localized.rs)。
 
-## P1 · 运行可靠性
+### P1 · 运行可靠性
 
 - [x] 赋值目标。编译时拒绝 `o.items[abc]` 等非法路径，保留运行时容器和越界检查。
 - [x] 统计。逐个 Pattern 累加实际生成的绑定。前一步生成两条、下一步全部淘汰时，`bindings = 2`，`hits = 0`。
@@ -19,9 +82,9 @@
 - [x] Flow 内存。限制待执行和已完成消息的合计字节，扇出前检查全部副本，队列消费后释放额度。
 - [x] 重复连线。编译时拒绝重复的 `from / route / to`，允许同一路由到不同节点、不同路由到相同节点。
 
-规则侧用例见 [路径与诊断](../tests/diagnostics.rs)、[计数](../tests/stats.rs) 和 [结果预算](../tests/limits.rs)。Flow 侧用例见 [图校验](../flows/tests/compile.rs)、[消息缓冲](../flows/tests/run.rs) 和 [决策错误](../flows/tests/decision.rs)。
+规则侧用例见 [路径与诊断](../tests/diagnostics.rs)、[计数](../tests/stats.rs) 和 [结果预算](../tests/limits.rs)。Flow 侧用例见 [图校验](../flows/tests/compile.rs)、[消息缓冲](../flows/tests/run.rs) 和 [决策错误](../flows/tests/decision/main.rs)。
 
-## P2 · 模块与执行成本
+### P2 · 模块与执行成本
 
 - [x] 将静态 payload 计算和路由索引构建前移，基准对比编译、单次执行和反复执行的成本。
 - [x] 按职责整理编译器、变量作用域、动作、扫描匹配、图校验和调度模块。复用重复 JSON 键校验，确认独立打包可用。
@@ -29,10 +92,10 @@
 
 [基准结果](benchmarks.md#14-p2-编译与复用) 记录构建、单次执行和连续 32 次执行的成本。
 [静态值测试](../tests/payloads.rs) 覆盖声明顺序、依赖、限制和缓存。
-[路由测试](../flows/tests/decision.rs) 验证默认模式、严格模式、显式出口和扇出顺序。
+[路由测试](../flows/tests/decision/main.rs) 验证默认模式、严格模式、显式出口和扇出顺序。
 CI 通过 `cargo package --workspace` 验证两个独立包。发布状态见 P3。
 
-## P3 · 接入与发布
+### P3 · 接入与发布
 
 - [x] 用独立工程验证注册表发布包和 README 快速入门代码，保留本地路径检查。
 - [x] 简化函数式组件注册，保留有初始化需求的 Factory。确认 Flow 的发布包名、依赖版本和发布范围。
@@ -44,7 +107,7 @@ CI 通过 `cargo package --workspace` 验证两个独立包。发布状态见 P3
 
 **发布状态**　[halo-rules 0.3.0](https://crates.io/crates/halo-rules/0.3.0) 和 [halo-flows 0.1.0](https://crates.io/crates/halo-flows/0.1.0) 已发布。依赖配置与验证方法见[发布与接入](release.md)。
 
-## P4 · 使用能力
+### P4 · 使用能力
 
 - [x] 提供 `Engine::validate`、`inspect` 和 `explain`，验证编译诊断、静态依赖、命中和跳过原因并测量开销。
 - [x] 提供 `Compiler::register` 注册纯函数，验证名称、参数个数、编译和执行隔离、调用次数、返回字节数和深度上限。
@@ -56,7 +119,7 @@ CI 通过 `cargo package --workspace` 验证两个独立包。发布状态见 P3
 
 示例见 [explain](../examples/explain.rs) 和 [functions](../examples/functions.rs)。回调由宿主提供并保证纯度，默认缓存与 Flow 内置决策组件继续使用内置函数。
 
-## P5 · 高级执行能力
+### P5 · 高级执行能力
 
 - [x] 根据订单和文档样本评估批量执行、显式汇聚与有界并发，确定顺序、取消和失败语义。
 - [x] 以差异测试和性能数据评估增量匹配公开接口。

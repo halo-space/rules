@@ -1,0 +1,5 @@
+- [x] Move codes and fact input into their owning modules and update all clients.
+- [x] Separate command and update records and adopt the decision and statistics keys.
+- [x] Verify public paths, required JSON fields, Flow output and exact byte limits.
+- [x] Update examples, documentation, release notes and the issue record.
+- [x] Run workspace, consumer, package and specification checks.

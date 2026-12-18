@@ -1,0 +1,6 @@
+- [x] Share rule and Flow validation across text and structured inputs.
+- [x] Add ordered batches with isolated contexts and compare with single runs.
+- [x] Implement explicit facts output and verify a three-stage rule chain.
+- [x] Bind host compilers and per-call observers with isolated plans and typed errors.
+- [x] Add runnable examples, update integration docs and record P2 outcomes.
+- [x] Verify tests, feature combinations, package consumers and specifications.

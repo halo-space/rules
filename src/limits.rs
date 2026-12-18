@@ -1,4 +1,4 @@
-use crate::error::{Error, ErrorCode, Phase};
+use crate::error::{Code, Error, Phase};
 
 /// Resource boundaries applied while compiling and executing rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,14 @@ pub struct Limits {
     pub max_calls: usize,
     /// Maximum cumulative compact JSON bytes returned by custom functions per phase.
     pub max_call_bytes: usize,
+    /// Maximum compact JSON bytes in one argument array, including punctuation.
+    pub max_args_bytes: usize,
+    /// Maximum compact JSON bytes in one runtime expression value.
+    pub max_value_bytes: usize,
+    /// Maximum number of nested containers in one runtime expression value.
+    pub max_value_depth: usize,
+    /// Maximum compact JSON bytes in the entire input array, including IDs and types.
+    pub max_input_bytes: usize,
     /// Maximum Facts accepted by one execution.
     pub max_facts: usize,
     /// Maximum matcher candidate visits across one execution.
@@ -37,12 +45,6 @@ pub struct Limits {
     pub max_bindings: usize,
     /// Maximum aggregate hits materialized before hit policy runs.
     pub max_hits: usize,
-    /// Maximum live candidate evaluation records in the incremental matcher.
-    pub max_evaluations: usize,
-    /// Maximum live quantified frontier records in the incremental matcher.
-    pub max_frontiers: usize,
-    /// Maximum live reverse-dependency links in the incremental matcher.
-    pub max_dependencies: usize,
     /// Maximum bytes in one input Fact data value.
     pub max_fact_bytes: usize,
     /// Maximum events produced by one execution.
@@ -71,13 +73,14 @@ impl Default for Limits {
             max_expression_nodes: 4_096,
             max_calls: 100_000,
             max_call_bytes: 4 * 1024 * 1024,
+            max_args_bytes: 8 * 1024 * 1024,
+            max_value_bytes: 8 * 1024 * 1024,
+            max_value_depth: 64,
+            max_input_bytes: 32 * 1024 * 1024,
             max_facts: 1_000_000,
             max_visits: 10_000_000,
             max_bindings: 100_000,
             max_hits: 100_000,
-            max_evaluations: 1_000_000,
-            max_frontiers: 100_000,
-            max_dependencies: 4_000_000,
             max_fact_bytes: 4 * 1024 * 1024,
             max_events: 100_000,
             max_commands: 100_000,
@@ -89,13 +92,13 @@ impl Default for Limits {
 
 pub(crate) fn resource_limit_error(resource: &str, maximum: usize, attempted: usize) -> Error {
     Error::new(
-        ErrorCode::ResourceLimitExceeded,
+        Code::ResourceLimitExceeded,
         format!("{resource} limit exceeded: maximum {maximum}, attempted {attempted}"),
     )
     .with_location(Phase::Limit, resource)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CompileLimits {
     pub(crate) rule_bytes: usize,
     pub(crate) rules: usize,
@@ -103,6 +106,7 @@ pub(crate) struct CompileLimits {
     pub(crate) actions: usize,
     pub(crate) payloads: usize,
     payload_bytes: usize,
+    args_bytes: usize,
     pub(crate) vars: usize,
     bytes: usize,
     tokens: usize,
@@ -119,6 +123,7 @@ impl Limits {
             actions: self.max_actions,
             payloads: self.max_payloads,
             payload_bytes: self.max_payload_bytes,
+            args_bytes: self.max_args_bytes,
             vars: self.max_vars,
             bytes: self.max_expression_bytes,
             tokens: self.max_expression_tokens,

@@ -1,9 +1,10 @@
 //! Internal Criterion support. This module is not a stable public API.
 
+use crate::Fact;
 use crate::compiler;
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::limits::Limits;
-use crate::model::{Fact, Matched, Plan};
+use crate::model::{Matched, Plan};
 use crate::runtime::incremental::{CompileError, Index, State};
 use crate::runtime::{self, incremental::Matches};
 
@@ -29,25 +30,11 @@ impl Lifecycle {
 
     /// Scans and selects the same match-only output as the incremental fixture.
     pub fn scan(&self, facts: Vec<Fact>) -> Result<Vec<Matched>, Error> {
-        if facts.len() > self.limits.max_facts {
-            return Err(crate::limits::resource_limit_error(
-                "facts",
-                self.limits.max_facts,
-                facts.len(),
-            ));
-        }
-        runtime::validate_facts(&facts)?;
-        for fact in &facts {
-            runtime::validate_fact_bytes(fact, self.limits.max_fact_bytes)?;
-        }
-        let ctx = runtime::Context::new(
-            facts,
-            self.limits,
-            std::sync::Arc::clone(self.plan.payloads()),
-        );
+        runtime::validate_input(&facts, &self.limits)?;
+        let ctx = runtime::Context::new(facts, &self.limits, self.plan.payloads());
         let (hits, _) = runtime::r#match(self.plan.rules(), &ctx, &self.limits, None)?;
         let hits = runtime::apply_policy(hits, self.plan.policy())?;
-        Ok(Matches::from_hits(&hits, ctx.memory())?.matched)
+        Ok(Matches::from_hits(&hits, |handle| ctx.memory.fact(handle))?.matched)
     }
 
     /// Loads Facts into fresh incremental state.
@@ -93,7 +80,7 @@ impl Runtime<'_> {
 fn compile_error(error: CompileError) -> Error {
     match error {
         CompileError::PatternCount { rule_id, count } => Error::new(
-            ErrorCode::InvalidSchema,
+            Code::InvalidSchema,
             format!(
                 "incremental benchmark requires non-empty rule `{rule_id}`, found {count} Patterns"
             ),

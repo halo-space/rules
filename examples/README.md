@@ -7,10 +7,10 @@ are focused references for individual public capabilities.
 | Example | Covers |
 |---|---|
 | `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Decision consumption |
-| [`batch`](batch.rs) | Independent order decisions with per-item error handling |
+| [`batch`](batch.rs) | Compile a JSON value directly and run independent order decisions with per-item error handling |
 | `basic` | `Engine::from_json`, `Fact`, and `Engine::execute` |
 | `expression` | Arithmetic, membership, and built-in pure functions |
-| [`explain`](explain.rs) | Validate a definition, inspect field dependencies and explain policy and missing-fact skips |
+| [`explain`](explain.rs) | Validate a definition, inspect dependencies, compare reached stages and handle a failed comparison |
 | [`functions`](functions.rs) | Register a pure function, set limits and reuse it in a payload and a pattern |
 | `scopes` | payloads, vars, and action output |
 | `presence` | Safe paths plus the difference between missing and null |

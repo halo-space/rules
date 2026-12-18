@@ -2,8 +2,8 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use flows::{
-    BoxFuture, Component, Error, ErrorCode, Factory, Message, Outcome, Plan, Registry, Route,
-    Runner, decision, flow::Context,
+    BoxFuture, Component, Error, Factory, Message, Outcome, Plan, Registry, Route, Runner,
+    decision, error::Code, flow::Context,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ struct Report {
 impl Factory for Build {
     fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error> {
         let config: Config = serde_json::from_value(config.clone())
-            .map_err(|error| Error::new(ErrorCode::InvalidConfiguration, error.to_string()))?;
+            .map_err(|error| Error::new(Code::InvalidConfiguration, error.to_string()))?;
         Ok(Arc::new(Report {
             label: config.label,
         }))
@@ -40,9 +40,8 @@ impl Component for Report {
             println!("{}", self.label);
             println!(
                 "{}",
-                serde_json::to_string_pretty(message.payload()).map_err(|error| {
-                    Error::new(ErrorCode::ComponentExecution, error.to_string())
-                })?
+                serde_json::to_string_pretty(message.payload())
+                    .map_err(|error| { Error::new(Code::ComponentExecution, error.to_string()) })?
             );
             Ok(Outcome::Complete(message))
         })

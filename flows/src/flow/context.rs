@@ -57,6 +57,12 @@ impl<'a> Context<'a> {
         self.step
     }
 
+    /// Waits for explicit cancellation. Without a token this stays pending.
+    /// Race this future against host work. Deadlines remain separate.
+    pub async fn cancelled(&self) {
+        self.options.cancelled().await;
+    }
+
     /// Checks cancellation and deadline state during component work.
     ///
     /// # Errors
@@ -76,7 +82,30 @@ mod tests {
 
     use super::Context;
     use crate::run::{Cancellation, Options};
-    use crate::{Context as BusinessContext, ErrorCode};
+    use crate::{Context as BusinessContext, error::Code};
+
+    #[test]
+    fn deadline_does_not_signal_cancellation() {
+        use std::future::Future;
+        use std::task::{Context as Task, Waker};
+
+        let business = BusinessContext::new();
+        let expired = Options::new().with_deadline(std::time::Instant::now());
+        for options in [
+            expired.clone(),
+            expired.with_cancellation(Cancellation::new()),
+        ] {
+            let ctx = Context::new(&business, &options, "parse", 1);
+            let mut task = Task::from_waker(Waker::noop());
+            assert!(
+                Box::pin(ctx.cancelled())
+                    .as_mut()
+                    .poll(&mut task)
+                    .is_pending()
+            );
+            assert_eq!(ctx.check().unwrap_err().code(), Code::DeadlineExceeded);
+        }
+    }
 
     #[test]
     fn exposes_business_values_and_control_metadata() {
@@ -94,7 +123,7 @@ mod tests {
         let error = execution
             .check()
             .expect_err("cancellation should be observable");
-        assert_eq!(error.code(), ErrorCode::Cancelled);
+        assert_eq!(error.code(), Code::Cancelled);
         assert_eq!(error.node(), Some("parse"));
         assert_eq!(error.step(), Some(3));
     }

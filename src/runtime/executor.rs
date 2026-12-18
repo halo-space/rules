@@ -1,46 +1,45 @@
-use crate::error::{Error, ErrorCode, Phase};
-use crate::model::compiled;
-use crate::observer::Observer;
-
-use super::action;
-use super::bindings;
-use super::context::Context;
 use super::hit::Hit;
+use super::output::Output;
+use super::{Context, Hooks, action, bindings};
+use crate::error::{Code, Error, Phase};
+use crate::model::compiled;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn execute_hits(
+pub(super) fn execute(
     rules: &[compiled::Rule],
     hits: &[Hit],
-    mut ctx: Context,
-    mut observer: Option<&mut dyn Observer>,
-) -> Result<Context, Error> {
+    ctx: &mut Context<'_>,
+    output: &mut Output<'_>,
+    hooks: &mut Hooks<'_, '_>,
+) -> Result<(), Error> {
     for hit in hits {
         let rule = rules.get(hit.rule_index).ok_or_else(|| {
             Error::new(
-                ErrorCode::InvalidFact,
+                Code::InvalidFact,
                 format!("Hit references unknown rule index {}", hit.rule_index),
             )
             .with_rule_id(hit.rule_id.clone())
         })?;
-        let matched = bindings::matched(hit, ctx.memory())?;
-        ctx.push_matched(matched)
+        let matched = bindings::matched(hit, &ctx.memory)?;
+        output
+            .selected(matched)
             .map_err(|error| error.with_rule_id(hit.rule_id.clone()))?;
 
         for (action_index, action) in rule.actions.iter().enumerate() {
-            action::execute(action, hit, &mut ctx, &rule.vars).map_err(|error| {
-                error.with_rule_id(hit.rule_id.clone()).at(
-                    Phase::Action,
-                    format!("rules[{}].then[{action_index}]", rule.sequence),
-                )
-            })?;
-            ctx.record_action()?;
-            if let Some(observer) = observer.as_deref_mut() {
-                observer.on_action(&hit.rule_id, action_index);
-            }
+            action::execute(action, action_index, hit, ctx, &rule.vars, output).map_err(
+                |error| {
+                    error.with_rule_id(hit.rule_id.clone()).at(
+                        Phase::Action,
+                        format!("rules[{}].then[{action_index}]", rule.sequence),
+                    )
+                },
+            )?;
+            output.action()?;
+            hooks.action(&hit.rule_id, action_index);
         }
     }
 
-    Ok(ctx)
+    Ok(())
 }

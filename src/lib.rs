@@ -6,6 +6,7 @@ mod engine;
 pub mod error;
 pub mod explain;
 mod expression;
+pub mod fact;
 pub mod inspect;
 pub mod json;
 mod limits;
@@ -24,10 +25,11 @@ pub mod benchmark;
 
 pub use cache::Cache;
 pub use compiler::Compiler;
-pub use engine::{Engine, IntoFacts, evaluate, evaluate_with_limits};
-pub use error::{Error, ErrorCode};
+pub use engine::{Engine, evaluate, evaluate_with_limits};
+pub use error::Error;
+pub use fact::Fact;
 pub use limits::Limits;
-pub use model::{Decision, Event, Fact, FactRef, Invocation, Matched, Mode, Policy, UpdatedFact};
+pub use model::{Command, Decision, Event, FactRef, Matched, Mode, Policy, Update};
 pub use observer::{Collector, Observer};
 pub use stats::Stats;
 #[cfg(feature = "tracing")]

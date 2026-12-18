@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::expression::Scope;
 use crate::model::{FactRef, Matched, compiled};
 
@@ -22,7 +22,7 @@ pub(super) fn facts(hit: &Hit, memory: &Memory) -> Result<BTreeMap<String, FactR
         .map(|(binding, handle)| {
             let fact = memory.fact(*handle).ok_or_else(|| {
                 Error::new(
-                    ErrorCode::InvalidFact,
+                    Code::InvalidFact,
                     format!("Hit binding `{binding}` references an unknown FactHandle"),
                 )
                 .with_rule_id(hit.rule_id.clone())
@@ -43,13 +43,13 @@ pub(super) fn scope<'a>(
     memory: &'a Memory,
     payloads: &'a HashMap<String, Value>,
     vars: &'a [compiled::Var],
-    calls: &'a crate::expression::Calls,
+    budget: &'a crate::expression::Budget,
 ) -> Result<Scope<'a>, Error> {
-    let mut scope = Scope::with(payloads).with_calls(calls);
+    let mut scope = Scope::with(payloads, budget);
     for (binding, handle) in bindings {
         let fact = memory.fact(*handle).ok_or_else(|| {
             Error::new(
-                ErrorCode::InvalidFact,
+                Code::InvalidFact,
                 format!("Hit binding `{binding}` references an unknown FactHandle"),
             )
         })?;

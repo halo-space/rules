@@ -1,3 +1,4 @@
+use super::super::budget::Bounds;
 use super::support::*;
 use super::*;
 
@@ -160,34 +161,38 @@ fn binding_limit_error_matches_scan() {
 
 #[test]
 fn frontier_limit_is_enforced_during_state_construction() {
-    let limits = Limits {
-        max_frontiers: 0,
-        ..Limits::default()
+    let limits = Limits::default();
+    let bounds = Bounds {
+        frontiers: 0,
+        ..Bounds::default()
     };
     let plan = compiler::from_json(ALPHA_NOT, &limits).expect("rules should compile");
     let index = Index::compile(&plan).expect("index should compile");
 
-    let error = State::new(&index, limits).expect_err("frontier limit should fail");
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    let error =
+        State::bounded(&index, limits, Vec::new(), bounds).expect_err("frontier limit should fail");
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
     assert!(error.message().contains("frontiers"));
 }
 
 #[test]
 fn evaluation_limit_failure_rolls_back_insert() {
-    let limits = Limits {
-        max_evaluations: 0,
-        ..Limits::default()
+    let limits = Limits::default();
+    let bounds = Bounds {
+        evaluations: 0,
+        ..Bounds::default()
     };
     let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
     let index = Index::compile(&plan).expect("index should compile");
-    let mut state = State::new(&index, limits).expect("state should initialize");
+    let mut state =
+        State::bounded(&index, limits, Vec::new(), bounds).expect("state should initialize");
     let before = state.snapshot().expect("initial snapshot should settle");
 
     let error = state
         .insert(Fact::new("order", "order-1", json!({ "active": true })))
         .expect_err("evaluation limit should fail");
 
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
     assert!(error.message().contains("evaluations"));
     assert_eq!(state.snapshot().expect("snapshot should settle"), before);
     assert_eq!(state.revision("order", "order-1"), None);
@@ -195,24 +200,25 @@ fn evaluation_limit_failure_rolls_back_insert() {
 
 #[test]
 fn dependency_limit_accepts_boundary_and_rejects_one_past() {
-    let exact = Limits {
-        max_dependencies: 2,
-        ..Limits::default()
+    let limits = Limits::default();
+    let exact = Bounds {
+        dependencies: 2,
+        ..Bounds::default()
     };
-    let plan = compiler::from_json(ALPHA_EXISTS, &exact).expect("rules should compile");
+    let plan = compiler::from_json(ALPHA_EXISTS, &limits).expect("rules should compile");
     let index = Index::compile(&plan).expect("index should compile");
-    let mut state = State::new(&index, exact).expect("state should initialize");
+    let mut state =
+        State::bounded(&index, limits, Vec::new(), exact).expect("state should initialize");
     state
         .insert(Fact::new("order", "order-1", json!({ "active": true })))
         .expect("exact dependency boundary should succeed");
 
-    let strict = Limits {
-        max_dependencies: 1,
-        ..Limits::default()
+    let strict = Bounds {
+        dependencies: 1,
+        ..exact
     };
-    let strict_plan = compiler::from_json(ALPHA_EXISTS, &strict).expect("rules should compile");
-    let strict_index = Index::compile(&strict_plan).expect("index should compile");
-    let mut strict_state = State::new(&strict_index, strict).expect("state should initialize");
+    let mut strict_state =
+        State::bounded(&index, limits, Vec::new(), strict).expect("state should initialize");
     let before = strict_state
         .snapshot()
         .expect("initial snapshot should settle");
@@ -220,7 +226,7 @@ fn dependency_limit_accepts_boundary_and_rejects_one_past() {
         .insert(Fact::new("order", "order-1", json!({ "active": true })))
         .expect_err("one-past dependency boundary should fail");
 
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
     assert!(error.message().contains("dependencies"));
     assert_eq!(
         strict_state.snapshot().expect("snapshot should settle"),
@@ -239,20 +245,20 @@ fn failed_update_and_retract_restore_fact_and_revision() {
         .expect("insert should succeed");
     let before = state.snapshot().expect("snapshot should settle");
 
-    state.limits.max_evaluations = 0;
+    state.bounds.evaluations = 0;
     let update = state
         .update(Fact::new("order", "order-1", json!({ "active": false })))
         .expect_err("update should exceed evaluation limit");
-    assert_eq!(update.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(update.code(), &crate::error::Code::ResourceLimitExceeded);
     assert_eq!(state.revision("order", "order-1"), Some(0));
     assert_eq!(state.snapshot().expect("snapshot should settle"), before);
 
-    state.limits.max_evaluations = Limits::default().max_evaluations;
-    state.limits.max_frontiers = 0;
+    state.bounds.evaluations = Bounds::default().evaluations;
+    state.bounds.frontiers = 0;
     let retract = state
         .retract("order", "order-1")
         .expect_err("retract should exceed frontier limit");
-    assert_eq!(retract.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(retract.code(), &crate::error::Code::ResourceLimitExceeded);
     assert_eq!(state.revision("order", "order-1"), Some(0));
     assert_eq!(state.snapshot().expect("snapshot should settle"), before);
 }
@@ -275,7 +281,7 @@ fn fact_bytes_limit_applies_before_incremental_mutation() {
     let error = state
         .insert(oversized)
         .expect_err("oversized insert should fail before mutation");
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
     assert_eq!(
         state
             .snapshot()
@@ -296,9 +302,30 @@ fn fact_bytes_limit_applies_before_incremental_mutation() {
             json!({"active": false, "padding": "01234567890123456789"}),
         ))
         .expect_err("oversized update should fail before mutation");
-    assert_eq!(error.code(), &crate::ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &crate::error::Code::ResourceLimitExceeded);
     assert_eq!(
         state.snapshot().expect("previous fact should remain"),
         before
+    );
+}
+
+#[test]
+fn value_bounds_match_scan_for_local_and_join_predicates() {
+    let limits = Limits {
+        max_value_bytes: 5,
+        ..Limits::default()
+    };
+    assert_differential_with_limits(
+        SUPPORTED,
+        vec![Fact::new("user", "u", json!({"level":"standard"}))],
+        limits,
+    );
+    assert_differential_with_limits(
+        MULTI_PATTERN,
+        vec![
+            Fact::new("user", "long-id", json!({})),
+            Fact::new("order", "o", json!({"userId":"long-id"})),
+        ],
+        limits,
     );
 }

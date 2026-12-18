@@ -1,0 +1,6 @@
+- [x] Record baseline compilation, slot storage and cache costs.
+- [x] Borrow compiler names and verify scoped visibility and diagnostics.
+- [x] Isolate incremental storage and bounds, verify replay, rollback and scan output.
+- [x] Decide on cache eviction from contention data and verify recency and weight.
+- [x] Measure mixed-duration scheduling and check order, limits, cancellation and failure.
+- [x] Document results, verify workspace, packages and specs.

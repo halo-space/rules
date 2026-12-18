@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use rules::{Decision, Engine, ErrorCode, Fact};
+use rules::{Decision, Engine, Fact, error::Code};
 use serde_json::json;
 
 fn rules(policy: &str) -> String {
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(rule_ids(&all), vec!["high", "low"]);
     assert_eq!(rule_ids(&first), vec!["high"]);
     assert_eq!(rule_ids(&priority), vec!["high"]);
-    assert_eq!(unique.code(), &ErrorCode::PolicyConflict);
+    assert_eq!(unique.code(), &Code::PolicyConflict);
 
     println!("all: {:?}", rule_ids(&all));
     println!("first: {:?}", rule_ids(&first));

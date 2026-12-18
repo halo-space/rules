@@ -1,4 +1,4 @@
-use rules::{Engine, Error, ErrorCode, Fact, Limits, Mode, Policy, explain::Reason};
+use rules::{Engine, Fact, Limits, Mode, Policy, error::Code, explain::Reason};
 use serde_json::{Value, json};
 
 fn orders() -> Vec<Fact> {
@@ -19,7 +19,8 @@ fn source(policy: &str) -> String {
 }
 
 #[test]
-fn first_reports_partial_and_full_policy_skips_in_source_order() -> Result<(), Error> {
+fn first_reports_partial_and_full_policy_skips_in_source_order()
+-> Result<(), Box<dyn std::error::Error>> {
     let engine = Engine::from_json(source("first"))?;
     let report = engine.explain(orders())?;
     assert_eq!(report.decision, engine.execute(orders())?);
@@ -46,7 +47,7 @@ fn first_reports_partial_and_full_policy_skips_in_source_order() -> Result<(), E
 }
 
 #[test]
-fn priority_and_all_preserve_the_normal_decision() -> Result<(), Error> {
+fn priority_and_all_preserve_the_normal_decision() -> Result<(), Box<dyn std::error::Error>> {
     for policy in ["priority", "all"] {
         let engine = Engine::from_json(source(policy))?;
         let report = engine.explain(orders())?;
@@ -102,13 +103,10 @@ fn explanation_propagates_errors_without_partial_results() -> Result<(), Box<dyn
     let mut bad: Value = serde_json::from_str(&source("all"))?;
     bad["rules"][2]["then"][0]["value"] = json!("1 / 0");
     for (engine, code) in [
-        (
-            Engine::from_json(source("unique"))?,
-            ErrorCode::PolicyConflict,
-        ),
+        (Engine::from_json(source("unique"))?, Code::PolicyConflict),
         (
             Engine::from_json(bad.to_string())?,
-            ErrorCode::ExpressionEvaluation,
+            Code::ExpressionEvaluation,
         ),
         (
             Engine::from_json_with_limits(
@@ -118,7 +116,7 @@ fn explanation_propagates_errors_without_partial_results() -> Result<(), Box<dyn
                     ..Limits::default()
                 },
             )?,
-            ErrorCode::ResourceLimitExceeded,
+            Code::ResourceLimitExceeded,
         ),
         (
             Engine::from_json_with_limits(
@@ -128,10 +126,14 @@ fn explanation_propagates_errors_without_partial_results() -> Result<(), Box<dyn
                     ..Limits::default()
                 },
             )?,
-            ErrorCode::ResourceLimitExceeded,
+            Code::ResourceLimitExceeded,
         ),
     ] {
-        let error = engine.explain(orders()).expect_err("run must fail");
+        let failure = engine.explain(orders()).expect_err("run must fail");
+        assert_eq!(failure.steps[0].rule, 0);
+        assert_eq!(failure.steps[0].pattern, 0);
+        assert!(failure.steps.len() <= 2);
+        let error = *failure.error;
         assert_eq!(error.code(), &code);
         assert_eq!(
             error,
@@ -142,7 +144,7 @@ fn explanation_propagates_errors_without_partial_results() -> Result<(), Box<dyn
 }
 
 #[test]
-fn empty_and_disabled_plans_have_no_active_steps() -> Result<(), Error> {
+fn empty_and_disabled_plans_have_no_active_steps() -> Result<(), Box<dyn std::error::Error>> {
     for rules in [
         json!([]),
         json!([{"id":"off","enabled":false,"when":[{"type":"a","as":"a"}],"then":[]}]),
@@ -160,4 +162,60 @@ fn empty_and_disabled_plans_have_no_active_steps() -> Result<(), Error> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn declared_patterns_include_skipped_stages_but_explanations_do_not()
+-> Result<(), Box<dyn std::error::Error>> {
+    let engine = Engine::from_value(json!({"schemaVersion":"1.0","id":"counts","rules":[
+        {"id":"off","enabled":false,"when":[{"type":"order","as":"d"}],"then":[]},
+        {"id":"on","when":[{"type":"order","as":"o","where":"false"},
+            {"type":"order","as":"p","where":"1 / 0 > 0"}],"then":[]}
+    ]}))?;
+    let report = engine.explain(orders())?;
+    assert_eq!(report.decision, engine.execute(orders())?);
+    assert_eq!(report.decision.stats.patterns, 2);
+    assert_eq!(report.reached(), 1);
+    assert_eq!(report.rules[1].patterns[0].bindings, 0);
+    Ok(())
+}
+
+#[test]
+fn interrupted_patterns_keep_only_reached_positions_and_the_original_error() {
+    use rules::explain::Step;
+    let engine = Engine::from_value(json!({"schemaVersion":"1.0","id":"steps","rules":[
+        {"id":"off","enabled":false,"when":[{"type":"order","as":"d"}],"then":[]},
+        {"id":"on","when":[{"type":"order","as":"o"},
+            {"type":"order","as":"p","where":"p.amount / 0 > 0"},
+            {"type":"order","as":"q"}],"then":[]}
+    ]}))
+    .expect("valid rules");
+    let failure = engine.explain(orders()).expect_err("division by zero");
+    assert_eq!(
+        *failure.error,
+        engine.execute(orders()).expect_err("same error")
+    );
+    assert_eq!(
+        failure.steps,
+        [
+            Step {
+                rule: 1,
+                pattern: 0,
+                candidates: 2,
+                bindings: Some(2)
+            },
+            Step {
+                rule: 1,
+                pattern: 1,
+                candidates: 2,
+                bindings: None
+            },
+        ]
+    );
+    let duplicate = orders().remove(0);
+    let failure = engine
+        .explain(vec![duplicate.clone(), duplicate])
+        .expect_err("duplicate");
+    assert_eq!(failure.error.code(), &Code::DuplicateFactId);
+    assert_eq!(failure.steps.len(), 0);
 }

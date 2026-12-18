@@ -107,6 +107,10 @@ impl Engine {
         limits: Limits,
     ) -> Result<Self, Error>;
 
+    pub fn from_value(value: Value) -> Result<Self, Error>;
+
+    pub fn from_value_with_limits(value: Value, limits: Limits) -> Result<Self, Error>;
+
     pub fn from_json_cached(
         input: impl AsRef<str>,
         cache: &Cache,
@@ -120,9 +124,9 @@ impl Engine {
 
     pub fn inspect(&self) -> inspect::Plan<'_>;
 
-    pub fn explain(&self, facts: impl IntoFacts) -> Result<explain::Report<'_>, Error>;
+    pub fn explain(&self, facts: impl fact::Input) -> Result<explain::Report<'_>, explain::Failure>;
 
-    pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error>;
+    pub fn execute(&self, facts: impl fact::Input) -> Result<Decision, Error>;
 }
 ```
 
@@ -134,21 +138,38 @@ Engine 的职责：
 - 编译表达式和执行 Matcher 时应用有限资源预算；默认入口使用 `Limits::default()`。
 - 返回业务可读的 `Decision`。
 
+宿主持有结构化定义时，可直接调用 `Engine::from_value`、`Compiler::compile_value` 或
+`flows::Plan::from_value`，跳过字符串编码和二次解析。结构化入口检查紧凑 JSON 字节数，
+文本入口检查原始长度和转义后的重名键。已构造的 Value 无法还原被覆盖的键。
+两种入口都拒绝第 128 层容器，递归排序对象键，保留数组顺序，进入相同的类型校验和编译流程。
+[规则批次](../examples/batch.rs)和[按步骤组装的文档流程](../flows/examples/document/plan.rs)
+可直接使用 `json!`，当前场景无需额外的 Builder。
+
 `Limits` 属于宿主运行配置，不属于 Canonical JSON Rule IR，也不写入 Plan。它同时约束
 编译输入和一次执行的增长，包含 Rule JSON 字节数、规则/Pattern/Action/payload/vars 数量、
-表达式解析预算、Fact 数量和大小、matcher 访问量、binding/hit 数量、增量运行时状态、
+表达式解析预算、Fact 数量和大小、matcher 访问量、binding/hit 数量、
 事件/命令/更新数量以及最终 Decision 字节数。
 
 表达式限制逐表达式执行，覆盖 Pattern、vars、assign、event payload 和 invoke args。规则
 聚合限制在表达式编译前检查，执行限制在构建 Memory、匹配和 action 输出时检查。
 
-`max_facts` 和 `max_fact_bytes` 在构建 Memory 前限制一次输入；`max_visits` 跨本次执行的
+构建 Memory 和通知 Observer 之前，`max_facts` 限制输入条数，`max_fact_bytes` 仅检查单条
+Fact 的 `data`（默认 4 MiB）。`max_input_bytes` 默认 32 MiB，计算整个 Fact 数组的紧凑 JSON 字节数，
+包含 `type`、`id`、`data`、方括号和分隔符。空数组也占两个字节。批量执行对每项单独计量。
+
+运行时每个表达式值受 `max_value_bytes`（8 MiB）和 `max_value_depth`（64 层容器）约束。
+每次收集参数时按 `max_args_bytes`（8 MiB）累计检查。作用域共享当前阶段的调用预算，
+按需计算变量，短路跳过的表达式不消耗预算。具体口径见[求值预算](expression-language.md#62-求值预算)。
+
+`max_visits` 跨本次执行的
 全部规则累计 matcher 检查 candidate 和构建 Join lookup 的次数。`max_bindings` 限制单条
 规则每个 Pattern 后的中间 binding 集合，`max_hits` 限制 Policy 之前所有规则的聚合 Hit。
 `Stats.bindings` 累加各个已执行 Pattern 的输出数量，包括被后续条件淘汰的中间绑定。
 `max_events`、`max_commands` 和 `max_updates` 分别限制动作输出的条数。引擎在追加匹配、事件、
-命令和更新前累计检查 `max_decision_bytes`，动作结束后连同最终 Facts 和统计信息精确核对整个
-Decision 的紧凑 JSON 大小。超限返回 `ResourceLimitExceeded`，不返回部分结果。
+命令和更新前累计检查 `max_decision_bytes`。模板使用剩余额度的副本，预留事件或命令的外层结构，
+按片段检查 UTF-8 文本、JSON 转义、键和容器标点。超限立即停止求值，完整动作只入账一次。
+动作结束后连同最终 Facts 和统计信息精确核对整个 Decision 的紧凑 JSON 大小。
+超限返回 `ResourceLimitExceeded`，不返回部分结果。
 
 当前默认执行值为 `max_facts = 1_000_000`、`max_visits = 10_000_000`、
 `max_bindings = 100_000`、`max_hits = 100_000`；宿主可以按部署资源显式覆盖。
@@ -251,23 +272,23 @@ rule set identity + typed hit policy + payloads + compiled rules
 当前 Plan 保存有序 Alpha / Join predicates 和静态 Lookup 描述列表，但不保存 Alpha 求值结果
 或 fact 相关 lookup bucket；后续再加入更复杂的 Alpha/Beta 节点网络。
 
-### 3.7 Context
+### 3.7 单次执行
 
-Context 表示一次规则执行。
+每次执行都借用只读的 Plan。批量执行时，各项独立创建下列状态。
 
-包含：
+| 模块 | 职责 |
+| --- | --- |
+| [Engine](../src/engine/execute.rs) | 把输入转换为 Fact 数组，选择普通执行、观察或解释 |
+| [input](../src/runtime/input.rs) | 按顺序检查数量、身份、数据结构、单项与整体大小 |
+| [run](../src/runtime/run.rs) | 串联校验、匹配、策略选择、动作和最终校验 |
+| [Context](../src/runtime/context.rs) | 持有可写的 Memory 和本次求值预算，借用 Plan 的 `payloads` |
+| [executor](../src/runtime/executor.rs) | 按选中顺序执行动作，给失败的动作补充规则和路径 |
+| [Output](../src/runtime/output.rs) | 收集命中、事件、更新和命令，根据成功写入的结果生成统计，组装并校验完整 Decision |
+| [output/budget](../src/runtime/output/budget.rs) | 先检查数量和计数溢出，再扣除字节，成功后才追加记录 |
+| [Hooks](../src/runtime/hooks.rs) | 分发观察回调或记录解释。普通执行不创建解释记录 |
 
-```text
-Context
-  memory
-  payloads
-  matched
-  events
-  updates
-  invocations
-```
-
-Context 不保存可长期复用的规则结构。
+渲染模板时，使用剩余字节预算的副本预留外层字段。写入完成的记录时才从累计预算扣费。
+`assign` 可能让事实变小，完整决策在动作全部成功后再按最终事实、统计和 JSON 标点检查一次。
 
 ### 3.8 Expression Scope
 
@@ -291,24 +312,14 @@ binding.x         -> Fact.data.x
 
 Memory 是一次执行中的 fact 容器，对应经典规则引擎中的 Working Memory 概念。
 
-第一阶段 stateless：
+[`Memory`](../src/runtime/memory.rs) 接管输入 `Vec<Fact>`，完成后将同一数组移交给 Decision。
+[`Types`](../src/runtime/memory/types.rs) 维护类型到有序句柄的索引。句柄是输入位置，
+`assign` 仅修改数据，不能改类型和标识，所以匹配和动作执行期间索引始终有效。
 
-```text
-facts: Fact[]
-facts_by_type: map<string, FactHandle[]>
-```
-
-内部 `Memory` 在创建 Context 时一次性构建索引，并保持同类型 fact 的输入顺序。
-matcher 只从 Memory 查询 pattern type 对应的候选索引，不再拥有或重建索引。assign
-发生在匹配完成后，且不能修改 fact type/id，因此索引在本次执行期间保持有效。
-
-后续 stateful 可扩展：
-
-```text
-insert(fact)
-update(factId, patch)
-retract(factId)
-```
+只有测试和 `internal-bench` 构建包含 [`Slots`](../src/runtime/memory/slots.rs)。
+它为增量更新保留版本号和撤回后的空位，供回滚恢复原句柄。
+增量记录的上限由内部 [`Bounds`](../src/runtime/incremental/budget.rs) 管理，
+求值记录、前沿和依赖关系分别限 1,000,000、100,000 和 4,000,000 条。
 
 ### 3.9 Hit
 
@@ -324,6 +335,10 @@ Hit
 ```
 
 ## 4. 编译流程
+
+[`Names`](../src/compiler/names.rs) 只读借用预计算的 `payloads`、当前作用域的绑定及变量，无需为每个条件和动作合并名字集合。
+声明 `vars` 时只允许引用更早的变量。条件校验沿依赖链检查绑定可见性，`exists` 和 `not` 的候选仅在当前条件生效。
+动作和模板只可引用最终可见的名字，错误按表达式遍历顺序返回。[作用域测试](../tests/visibility.rs)覆盖直接、间接引用和首错路径。
 
 ### 4.1 Validate JSON
 
@@ -403,24 +418,17 @@ pattern.mode = one
 
 `Engine::inspect` 返回借用当前引擎的 `inspect::Plan`。按声明顺序列出静态值、启用规则的变量、模式和动作，禁用规则单独保留原始下标、ID 和排序值。每个 `deps` 都列出直接读取的路径和调用的函数名，按字典序去重。静态依赖包括短路分支和未使用的变量。赋值目标、事件名和命令名由对应动作提供。查看计划不会执行回调或返回配置中的字面量。
 
-`Compiler` 在编译期绑定自定义函数。函数实现由宿主提供，具体限制见[函数调用预算](expression-language.md#62-调用预算)。默认缓存只接收内置函数计划，避免同名函数跨宿主复用。
+`Compiler` 在编译期绑定自定义函数。函数实现由宿主提供，具体限制见[求值预算](expression-language.md#62-求值预算)。默认缓存只接收内置函数计划，避免同名函数跨宿主复用。
 
 ## 5. 执行流程
 
-第一阶段 stateless 执行流程：
+1. 转换并校验输入。此时失败不会触发观察回调。
+2. 校验通过后通知 `on_start`，建立本次执行的 Memory 和求值预算。
+3. 按规则顺序扫描初始事实，生成全部候选命中。按 `rank` 降序、规则声明顺序、绑定顺序排序，再按 `policy` 选择。
+4. 对所有选中的命中依次通知 `on_hit`，然后按命中顺序执行每条规则的 `then`。每个成功动作触发一次 `on_action`。
+5. 汇总并校验完整决策。开始后只发一次终态通知，成功为 `on_complete`，失败为 `on_error`。失败不返回部分决策。
 
-```text
-1. 检查 fact 数量并校验 facts。
-2. 创建 Context，并构建 Memory、内部 FactHandle 和 fact type index。
-3. 遍历 Plan.rules，对每条 rule 执行有 candidate visit 预算的多事实匹配。
-4. 生成 Hits。
-5. 根据 policy 和 policy 排序选择 Hits。
-6. 执行 Actions，并通过可选 `Observer` 发出生命周期事件。
-7. 返回 Decision。
-```
-
-Matcher 基于执行开始时的 facts 一次性生成 hits，不因 `assign` 重新匹配。Action
-阶段按选定 hit 的顺序读取和修改当前 facts，因此后续 Action 可见前序修改。
+`assign` 不触发重新匹配，后续动作可以读到已写入的值。[生命周期测试](../tests/lifecycle.rs)对照普通执行、观察和解释的结果及错误顺序。
 
 ### 5.1 解释一次决策
 
@@ -435,7 +443,9 @@ Matcher 基于执行开始时的 facts 一次性生成 hits，不因 `assign` �
 | `policy` | 策略淘汰了部分或全部命中，可比较 `hits` 和 `selected` |
 | `null` | 所有命中均被选中 |
 
-`not` 在没有对应类型事实时会保留已有绑定。最后到达的模式若产出零个绑定，后续模式不会执行。`first` 可能保留同一条规则的第一个命中并淘汰其余命中。`unique` 冲突和其他执行失败直接返回错误。
+`not` 在没有对应类型事实时会保留已有绑定。最后到达的模式若产出零个绑定，后续模式不会执行。`first` 可能保留同一条规则的第一个命中并淘汰其余命中。普通执行的 `stats.patterns` 统计启用规则声明的模式总数。两段模式中首段无匹配时，该值为 2，`report.reached()` 为 1。实际到达数由解释行计算，无需在每次执行时增加计数或扩大 Decision。
+
+匹配、策略、动作或输出校验失败时，[规则解释](../src/explain/failure.rs)返回 `explain::Failure`。其中 `error` 保留原始规则错误，`steps` 按执行顺序列出规则和模式的原始下标、候选数及绑定数。模式执行中断时绑定数为 `None`，正常完成且无匹配时为 `Some(0)`。输入校验失败时列表为空。禁用规则与尚未到达的模式不计入步骤，失败类型没有 Decision 字段。
 
 普通执行与 Observer 路径均不分配解释记录。解释和依赖视图可序列化。解释额外存储由 `max_rules` 和 `max_patterns` 限制，每次候选访问都不会复制事实。原有 `max_decision_bytes` 约束 `report.decision`，额外的解释行按规则和模式数量控制。示例见 [explain.rs](../examples/explain.rs)。
 
@@ -604,12 +614,12 @@ Action Executor 负责执行 then actions。
 - `assign` 修改当前 Context 中的 fact。
 - `assign` 不允许修改 envelope 的 `id` / `type`，显式 `data.id` / `data.type`
   仍属于业务 data。
-- `event` 追加事件到 Context.events。
-- `invoke` 把渲染后的调用命令追加到 Context.invocations。
-- action 失败默认使当前规则执行失败，是否继续执行后续规则后续通过 error policy 扩展。
+- `event` 将事件写入 `Output`。`rule_id` 取自产生事件的命中规则，在模板求值前与事件名称一同预留字节。
+- `invoke` 将渲染后的调用命令写入 `Output`，最终由 `Decision.commands` 返回。
+- 动作失败时立即结束本次执行。
 
 规则内核不执行 `invoke` 对应的外部副作用。宿主或后续 Flow Runtime 消费
-`Decision.invocations`，并负责调用、超时、重试、幂等和失败策略。
+`Decision.commands`，并负责调用、超时、重试、幂等和失败策略。
 
 ## 9. Decision
 
@@ -629,8 +639,13 @@ Action Executor 负责执行 then actions。
   ],
   "events": [],
   "updates": [],
-  "invocations": [],
-  "facts": []
+  "commands": [],
+  "facts": [{"type": "Order", "id": "order_001", "data": {"amount": 10000}}],
+  "stats": {
+    "rules": 1, "patterns": 1, "visits": 1, "bindings": 1,
+    "hits": 1, "selected": 1, "actions": 0,
+    "events": 0, "commands": 0, "updates": 0
+  }
 }
 ```
 
@@ -641,17 +656,17 @@ Action Executor 负责执行 then actions。
 | `id` | 规则集 ID |
 | `version` | 规则集版本 |
 | `matched` | 已执行的规则及其 fact bindings |
-| `events` | event 产生的事件 |
-| `updates` | assign 修改过的 facts |
-| `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
+| `events` | 每个事件包含 `ruleId`、`name` 和 `payload` |
+| `updates` | 每次 `assign` 的字段写入记录 |
+| `commands` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
-| `stats` | 本次执行的匹配、策略筛选和动作计数 |
+| `stats` | `hits` 和 `selected` 分别统计策略筛选前后的命中数，`stats.commands` 等于命令数组长度 |
 
 失败通过 `Result<Decision, Error>` 返回，Decision 只表示成功执行后的业务结果。
 
 ## 10. 链路追踪
 
-规则引擎不自研 Trace 结构。当前版本通过 `Observer` 提供同步生命周期事件，
+规则引擎通过 `Observer` 提供同步生命周期事件，
 `TracingObserver` 在启用 `tracing` feature 时负责适配 tracing。
 
 建议在以下阶段埋点：
@@ -697,16 +712,24 @@ Plan 缓存由调用方显式创建和持有，不使用进程共享状态。`En
 缓存 key：
 
 ```text
-rulesetId + schema::Version + BLAKE3(canonicalJson) + compile_limits
+rulesetId + schema::Version + BLAKE3(canonicalJson) + canonicalBytes + compile_limits
 ```
 
-Canonical JSON 忽略空白和 object key 顺序，保留数组顺序和值表示。缓存使用有界 LRU，
+定义解析先逐层拒绝解码后重名的键，再由 `serde_json` 解码数值并递归排序对象键。
+同一份规范化结果用于编译和计算缓存键，数组保留原顺序。缓存使用有界 LRU，
 只保存成功编译后的 `Arc<Plan>`。Cache clone 共享存储，但 Engine 构建后不持有 Cache。
 并发 miss 可以在锁外重复编译，写入时统一返回先进入缓存的 Plan。
 
-所有编译限制都进入缓存键，包括 `max_payload_bytes` 和 `max_expression_depth`。
-`max_facts`、`max_visits`、`max_bindings` 和 `max_hits` 不改变 Plan，由每个
-Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
+缓存键包含影响编译的 `max_payload_bytes`、`max_expression_depth` 和 `max_args_bytes` 等配置。
+`max_input_bytes`、`max_value_bytes`、`max_value_depth` 和匹配限制由每个 Engine 独立持有，
+因此不同执行预算可以共享同一个 Plan。
+
+`Cache::new(capacity)` 默认另设 64 MiB 的估算上限。通过 `Cache::with_bytes(capacity, max_bytes)`
+配置两项正数上限。每项估算为规范化规则文档加上预计算的 `payloads` 各值的紧凑 JSON 字节数，
+不含 AST 和分配器开销。通过 `bytes()` 和 `max_bytes()` 查看当前估算和上限。检查重复键、
+按 LRU 淘汰和计量都在同一把锁内完成。单条超限时跳过缓存，保留已有条目，编译结果仍可执行。
+[`State`](../src/cache/state.rs) 使用有序哈希表。命中时将条目移到队尾，空间不足时从队首弹出最旧条目。
+访问顺序由锁内操作确定，无需时钟。键长固定时每次命中和淘汰一项的预期成本为 O(1)，腾出字节空间需淘汰 k 项时为 O(k)。
 
 以下对象不缓存：
 
@@ -714,19 +737,23 @@ Engine 独立持有，因此不同执行预算可以共享同一个 Plan。
 - Context / Memory。
 - Decision。
 
-## 12.1 执行提交与诊断
+## 12. 执行与并发
+
+### 12.1 执行提交与诊断
 
 一次 `Engine::execute` 使用执行私有的 Context。匹配先基于输入 Fact 快照完成，随后按
 hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可见；如果任意 action
-失败，整个执行返回错误，不返回部分事件、invocation、更新或 Fact。成功的 `Decision`
+失败，整个执行返回错误，不返回部分事件、命令、更新或 Fact。成功的 `Decision`
 包含 `stats`，记录规则、Pattern、Hit、Action 和输出数量。`Error` 还会携带 phase 和稳定
 路径，便于定位具体的 `when` 或 `then` 位置。
+
+模板编译和渲染使用同一个[路径类型](../src/error/path.rs)。遍历对象或数组时借用父路径，仅出错时拼接完整字符串，例如 `rules[0].then[0].payload.detail[0].price`。带标点的键用 JSON 字符串下标表示。变量内部错误保留变量声明路径。预算超限时，`path()` 指向表达式或模板字段，`location()` 保留 `Phase::Limit` 与预算名。
 
 宿主可以通过 `Engine::execute_with_observer` 接收同步生命周期回调。回调顺序固定为
 开始、选中 Hit、成功 Action、失败或完成；observer 不参与匹配和 action 决策，也不能改变
 执行结果。
 
-## 12. 并发模型
+### 12.2 并发模型
 
 第一阶段建议：
 
@@ -737,20 +764,50 @@ hit policy 选中的 hit 顺序执行 action。action 修改对后续 action 可
 - Decision 不跨执行共享。
 - invoke 不在规则内核执行副作用，因此不引入宿主 handler 的并发约束。
 
-### 12.1 批量执行与汇聚
+### 12.3 批量执行与汇聚
 
 - `Engine::batch` 按需迭代，每项沿用 `execute` 的校验和预算。一组相关 Fact 放在同一项。
   单次执行仍使用扫描匹配。增量接口的评估见[基准结果](benchmarks.md#16-p5-批量执行与增量匹配)。
-- `run/batch` 按输入顺序返回独立的 Flow 结果。每条消息使用空业务上下文，共用取消和截止时间。
+- `run/batch` 按输入顺序返回独立的 Flow 结果。`batch_with` 逐项接收 `(Context, Message)`，
+  `batch` 为每条消息创建空上下文。每项独立持有业务变量与运行预算，共用取消令牌和截止时间。
   最多同时处理一个窗口的消息，每条消息内部串行。单项失败后可继续读取，丢弃流时释放未完成的任务。
 - `run/session` 管理单次运行的步骤、调用和结果分发。`run/group` 只负责并发轮询、暂存和恢复步骤顺序。
   `Options::with_concurrency` 默认宽度为 1，`max_concurrency` 默认上限为 16。
   同组任务全部结束后按 FIFO 处理，失败时停止后续组。整组暂存超限优先报告在组首，否则按逻辑顺序报告错误。
   取消和截止时间在调用前、分发前检查，长耗时组件可主动调用 `ctx.check()`。副作用由宿主管理。
+  同一次运行不按空闲位置提前补入下一组分支。[调度对照](benchmarks.md#17-发布后复查)显示滑动窗口会在慢分支报错前启动额外调用。
+- `run::Cancellation` 通过 `cancelled().await` 通知所有等待者。组件可同时等待宿主操作和
+  `ctx.cancelled()`，收到取消后自行退出。未配置令牌时通知一直挂起。截止时间独立检查，
+  宿主仍需为外部操作设置超时。
 - `compile/joins` 将至少两个不同的直接上游映射到指定位置，校验来源集合与入边一致。
   `run/joins` 按运行收集消息，按声明顺序组织 payload 数组并保留相同的 metadata。
   重复消息、metadata 冲突和部分到达后队列耗尽均报错，完全未到达时跳过该节点。
   未声明 `join` 时，每条消息分别触发下游。
+
+汇聚拒收时 `error.node()` 指向目标，`error.step()` 为空。通过 `error.join()` 区分 `Join::Input` 的来源节点和步骤，以及 `Join::Missing` 按声明顺序列出的未到达来源。详细用例见[汇聚测试](../flows/tests/join.rs)。
+
+### 12.4 规则节点
+
+- `decision::register` 注册默认工厂。宿主可改用 `decision::Factory::new(compiler)` 注册带有自定义函数和限制的工厂。
+- [config](../flows/src/decision/config.rs) 只接受具有命名字段的对象，拒绝多余字段。
+- [factory](../flows/src/decision/factory.rs) 按节点编译一次规则，复用编译结果，不查询共享缓存。
+- [run](../flows/src/decision/run.rs) 接收 Fact 数组，按命中情况选择路由，保留输入 metadata。配置了 `with_observer` 时，每次调用都从当前组件上下文创建独立的规则观察器。
+- [error](../flows/src/decision/error.rs) 将规则编译与执行失败分别映射为 `InvalidConfiguration` 和 `ComponentExecution`。两者都可通过 `source()` 取回原始规则错误。Flow 标注节点，执行期间还会标注步骤。普通配置格式和消息格式错误没有底层规则错误。
+- [output](../flows/src/decision/output.rs) 只接受字符串 `"decision"` 和 `"facts"`。默认传递完整 Decision。
+  串联规则时可显式传递最终 Fact 数组。此模式丢弃中间事件、命令、更新记录、命中记录和统计，
+  并且仍需通过完整决策的大小检查。需要消费中间产物时，使用完整输出并由宿主组件处理。
+
+见[校验、风险和优惠的串联示例](../flows/examples/orders/flow.json)。
+
+### 12.5 Flow 观察与解释
+
+`run::Options::with_observer` 接收 `Arc<dyn flows::Observer>`。单次运行的 `Call.item` 为 `None`，批次从 0 编号，每项的逻辑步骤从 1 开始。回调在执行线程内同步运行，宿主应避免阻塞、抛出 panic 或在回调中执行耗时操作。
+
+- [调用](../flows/src/run/invoke.rs)通过准入检查后触发 `on_start`，组件返回时按实际完成顺序触发 `on_finish`。丢弃未完成的 future 可能只有开始通知。
+- [路由](../flows/src/run/dispatch.rs)按 FIFO 顺序分发。每次成功发送触发一次 `on_route`，扇出目标数为零表示未处理的完成消息。组件返回成功后仍可能因暂存、路由或汇聚失败。
+- `on_error` 对每个失败的运行只通知一次最终错误。并发组件失败可在各自的 `on_finish` 中观察。整个批次的并发度配置被拒绝时，错误不带输入下标。
+
+[Runner::explain](../flows/src/run/explain.rs) 与普通运行共用调度路径，按逻辑步号记录实际启动的调用，包括同组已启动的其他分支。成功返回 `Report { output, steps }`，失败返回 `Failure { error, steps }`。记录上限为 `max_steps`，同一节点复用名称。取消、超时或超限阻止启动的调用无记录。普通执行和批次均不创建解释历史。示例见 [observe](../flows/examples/observe.rs)。
 
 ## 13. MVP 范围
 

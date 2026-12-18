@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rules::{Compiler, Error, ErrorCode, Fact, Limits};
+use rules::{Compiler, Error, Fact, Limits, error::Code};
 use serde_json::json;
 
 use super::{order, source};
 
 #[test]
-fn short_circuits_and_unused_vars_do_not_call_the_host() -> Result<(), Error> {
+fn short_circuits_and_unused_vars_do_not_call_the_host() -> Result<(), Box<dyn std::error::Error>> {
     let mut compiler = Compiler::with_limits(Limits {
         max_calls: 0,
         max_call_bytes: 0,
@@ -28,7 +28,8 @@ fn short_circuits_and_unused_vars_do_not_call_the_host() -> Result<(), Error> {
 }
 
 #[test]
-fn calls_are_shared_across_matches_vars_and_all_action_forms() -> Result<(), Error> {
+fn calls_are_shared_across_matches_vars_and_all_action_forms()
+-> Result<(), Box<dyn std::error::Error>> {
     let input = json!({"schemaVersion":"1.0","id":"shared","rules":[
         {"id":"other","when":[{"type":"order","as":"o","where":"copy(false)"}],"then":[]},
         {"id":"run","vars":[{"name":"v","expression":"copy(o.amount)"}],
@@ -55,13 +56,15 @@ fn calls_are_shared_across_matches_vars_and_all_action_forms() -> Result<(), Err
         let result = engine.explain(order());
         assert_eq!(calls.load(Ordering::Relaxed), max_calls);
         if max_calls == 4 {
-            let error = result.expect_err("fifth call must be denied before dispatch");
-            assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
-            assert_eq!(error.path(), Some("rules[1].then[2]"));
+            let error = result
+                .expect_err("fifth call must be denied before dispatch")
+                .error;
+            assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+            assert_eq!(error.path(), Some("rules[1].then[2].args.body"));
             assert_eq!(error.rule_id(), Some("run"));
         } else {
             let report = result?;
-            assert_eq!(report.decision.invocations[0].args["body"], "score=42");
+            assert_eq!(report.decision.commands[0].args["body"], "score=42");
             assert_eq!(report.decision, engine.execute(order())?);
             assert_eq!(calls.load(Ordering::Relaxed), 10);
         }
@@ -103,7 +106,7 @@ fn compilation_and_parallel_runs_have_private_budgets() -> Result<(), Error> {
     let error = compiler
         .compile(input.to_string())
         .expect_err("second payload call");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.path(), Some("payloads[1].expression"));
     Ok(())
 }
@@ -120,7 +123,7 @@ fn result_size_is_cumulative_and_checked_even_for_intermediate_values() -> Resul
         let result = engine.execute(order());
         if max_call_bytes == 3 {
             let error = result.expect_err("two results need four bytes");
-            assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+            assert_eq!(error.code(), &Code::ResourceLimitExceeded);
             assert_eq!(
                 error.location().expect("budget").path(),
                 "function result bytes"
@@ -138,7 +141,7 @@ fn result_size_is_cumulative_and_checked_even_for_intermediate_values() -> Resul
         .compile(source("deep()"))?
         .execute(order())
         .expect_err("deep result");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(
         error.location().expect("budget").path(),
         "function result depth"
@@ -147,7 +150,7 @@ fn result_size_is_cumulative_and_checked_even_for_intermediate_values() -> Resul
 }
 
 #[test]
-fn joins_charge_only_reached_callbacks() -> Result<(), Error> {
+fn joins_charge_only_reached_callbacks() -> Result<(), Box<dyn std::error::Error>> {
     let mut compiler = Compiler::with_limits(Limits {
         max_calls: 1,
         ..Limits::default()

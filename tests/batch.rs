@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use rules::{Compiler, Engine, Error, ErrorCode, Fact, Limits};
+use rules::{Compiler, Engine, Error, Fact, Limits, error::Code};
 use serde_json::json;
 
 const SOURCE: &str = r#"{
@@ -25,7 +25,7 @@ fn batches_are_lazy_and_stop_when_the_consumer_stops() -> Result<(), Error> {
     let error = batch
         .collect::<Result<Vec<_>, _>>()
         .expect_err("invalid second fact");
-    assert_eq!(error.code(), &ErrorCode::InvalidFact);
+    assert_eq!(error.code(), &Code::InvalidFact);
     assert_eq!(seen.get(), 2);
     assert_eq!(engine.batch(Vec::<Fact>::new()).count(), 0);
     Ok(())
@@ -47,7 +47,7 @@ fn each_group_has_its_own_facts_actions_and_error() -> Result<(), Error> {
     );
     assert_eq!(
         results[1].as_ref().expect_err("duplicate").code(),
-        &ErrorCode::DuplicateFactId
+        &Code::DuplicateFactId
     );
     assert_eq!(results[2].as_ref().expect("last decision").updates.len(), 0);
     Ok(())
@@ -63,7 +63,7 @@ fn per_item_limits_are_reset() -> Result<(), Error> {
     compiler.register("check", 1, |args| Ok(args[0].clone()))?;
     let engine = compiler.compile(SOURCE.replace("o.active", "check(o.active)"))?;
     for result in engine.batch([order(true), order(true)]) {
-        assert_eq!(result?.stats.selected_hits, 1);
+        assert_eq!(result?.stats.selected, 1);
     }
     Ok(())
 }

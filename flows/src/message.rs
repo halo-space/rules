@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode, limit};
+use crate::error::{Code, Error, limit};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,7 +52,7 @@ impl Message {
                 limit("message bytes", maximum, size.bytes)
             } else {
                 Error::new(
-                    ErrorCode::InvalidMessage,
+                    Code::InvalidMessage,
                     format!("failed to encode message: {error}"),
                 )
             }

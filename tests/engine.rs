@@ -1,4 +1,4 @@
-use rules::{Engine, Error, ErrorCode, Fact, Observer, Stats, evaluate};
+use rules::{Engine, Error, Fact, Observer, Stats, error::Code, evaluate};
 use serde_json::json;
 
 const RULE_JSON: &str = r#"
@@ -42,11 +42,11 @@ fn engine_from_json_execute_returns_decision() {
     assert_eq!(decision.matched[0].rule_id, "high_risk_order");
     assert_eq!(decision.events.len(), 0);
     assert_eq!(decision.updates.len(), 0);
-    assert_eq!(decision.invocations.len(), 0);
+    assert_eq!(decision.commands.len(), 0);
     assert_eq!(decision.stats.rules, 1);
     assert_eq!(decision.stats.patterns, 1);
     assert_eq!(decision.stats.hits, 1);
-    assert_eq!(decision.stats.selected_hits, 1);
+    assert_eq!(decision.stats.selected, 1);
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn payloads_are_available_to_patterns_and_actions() {
 fn payload_references_must_point_to_earlier_declarations() {
     let input = r#"{"schemaVersion":"1.0","id":"bad_payloads","payloads":[{"name":"a","expression":"b"},{"name":"b","value":1}],"rules":[{"id":"r","when":[{"type":"order","as":"order"}],"then":[]}] }"#;
     let error = Engine::from_json(input).expect_err("later payload references must fail");
-    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
+    assert_eq!(error.code(), &Code::UnknownPatternReference);
 }
 
 #[test]
@@ -219,10 +219,7 @@ fn observer_receives_deterministic_success_callbacks() {
             "complete",
         ]
     );
-    assert_eq!(
-        observer.complete.expect("completion stats").selected_hits,
-        1
-    );
+    assert_eq!(observer.complete.expect("completion stats").selected, 1);
 }
 
 #[test]
@@ -247,7 +244,7 @@ fn observer_receives_failure_without_completion() {
         )
         .expect_err("action should fail");
 
-    assert_eq!(error.code(), &ErrorCode::ActionTargetNotFound);
+    assert_eq!(error.code(), &Code::ActionTargetNotFound);
     assert_eq!(
         observer.events,
         ["start:observer_failure:1", "hit:fail", "error"]
@@ -304,7 +301,7 @@ fn engine_execute_does_not_match_missing_fact_type() {
 fn invalid_json_returns_invalid_json() {
     let error = Engine::from_json("{").expect_err("invalid json should fail");
 
-    assert_eq!(error.code(), &ErrorCode::InvalidJson);
+    assert_eq!(error.code(), &Code::InvalidJson);
 }
 
 #[test]
@@ -322,7 +319,7 @@ fn duplicate_rule_id_returns_error() {
 
     let error = Engine::from_json(input).expect_err("duplicate id should fail");
 
-    assert_eq!(error.code(), &ErrorCode::DuplicateRuleId);
+    assert_eq!(error.code(), &Code::DuplicateRuleId);
     assert_eq!(error.rule_id(), Some("dup"));
 }
 
@@ -350,7 +347,7 @@ fn invalid_where_expression_returns_error() {
 
     let error = Engine::from_json(input).expect_err("invalid expression should fail");
 
-    assert_eq!(error.code(), &ErrorCode::ExpressionParse);
+    assert_eq!(error.code(), &Code::ExpressionParse);
     assert_eq!(error.rule_id(), Some("bad_expression"));
 }
 
@@ -367,7 +364,7 @@ fn invalid_policy_returns_invalid_schema() {
 
     let error = Engine::from_json(input).expect_err("invalid hit policy should fail");
 
-    assert_eq!(error.code(), &ErrorCode::InvalidSchema);
+    assert_eq!(error.code(), &Code::InvalidSchema);
 }
 
 #[test]
@@ -391,7 +388,7 @@ fn duplicate_pattern_binding_returns_error() {
 
     let error = Engine::from_json(input).expect_err("duplicate binding should fail");
 
-    assert_eq!(error.code(), &ErrorCode::DuplicatePatternBinding);
+    assert_eq!(error.code(), &Code::DuplicatePatternBinding);
     assert_eq!(error.rule_id(), Some("bad_binding"));
 }
 
@@ -537,5 +534,5 @@ fn policy_unique_rejects_multiple_hits() {
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect_err("unique should reject multiple hits");
 
-    assert_eq!(error.code(), &ErrorCode::PolicyConflict);
+    assert_eq!(error.code(), &Code::PolicyConflict);
 }

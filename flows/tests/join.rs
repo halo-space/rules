@@ -1,5 +1,6 @@
+use flows::error::Join;
 use flows::{
-    Context, Emit, Error, ErrorCode, Limits, Message, Outcome, Plan, Registry, Route, Runner,
+    Context, Emit, Error, Limits, Message, Outcome, Plan, Registry, Route, Runner, error::Code,
     run::Options,
 };
 use serde_json::{Value, json};
@@ -68,12 +69,12 @@ fn requires_all_direct_sources_once_before_building_components() {
     ] {
         input["nodes"][3]["join"] = names;
         let error = Plan::from_json(input.to_string(), &Registry::new()).expect_err("invalid join");
-        assert_eq!(error.code(), ErrorCode::InvalidDefinition);
+        assert_eq!(error.code(), Code::InvalidDefinition);
         assert_eq!(error.node(), Some("end"));
     }
     input["nodes"][3]["join"] = Value::Null;
     let error = Plan::from_json(input.to_string(), &Registry::new()).expect_err("null join");
-    assert_eq!(error.code(), ErrorCode::InvalidJson);
+    assert_eq!(error.code(), Code::InvalidJson);
 }
 
 #[test]
@@ -133,9 +134,29 @@ fn rejects_partial_duplicate_and_conflicting_inputs_but_allows_skipped_paths() -
         ("conflict", "metadata"),
     ] {
         let error = pollster::block_on(runner.run(Message::new(input))).expect_err("invalid join");
-        assert_eq!(error.code(), ErrorCode::Join);
+        assert_eq!(error.code(), Code::Join);
         assert_eq!(error.node(), Some("end"));
         assert!(error.message().contains(reason));
+        assert_eq!(error.step(), None);
+        let expected = match input {
+            "partial" => Join::Missing(vec!["right".into()]),
+            "early" => Join::Input {
+                node: "left".into(),
+                step: 2,
+            },
+            _ => Join::Input {
+                node: "right".into(),
+                step: 3,
+            },
+        };
+        assert_eq!(error.join(), Some(&expected));
+        let concurrent = pollster::block_on(runner.run_with_options(
+            Context::new(),
+            Message::new(input),
+            Options::new().with_concurrency(2.try_into().expect("positive")),
+        ))
+        .expect_err("invalid parallel join");
+        assert_eq!(error, concurrent);
     }
     let output = pollster::block_on(runner.run(Message::new("skip")))?;
     assert_eq!(output.steps(), 1);
@@ -180,9 +201,22 @@ fn charges_both_waiting_parts_and_checks_the_assembled_message() -> Result<(), E
     ] {
         let error = pollster::block_on(build(&graph(), limits)?.run(Message::new(1)))
             .expect_err("join too large");
-        assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+        assert_eq!(error.code(), Code::ResourceLimitExceeded);
         assert_eq!(error.node(), Some(node));
         assert!(error.message().contains(reason));
+        if node == "end" {
+            assert_eq!(error.step(), None);
+            assert_eq!(
+                error.join(),
+                Some(&Join::Input {
+                    node: "right".into(),
+                    step: 3
+                })
+            );
+        } else {
+            assert_eq!(error.step(), Some(3));
+            assert_eq!(error.join(), None);
+        }
     }
     Ok(())
 }
@@ -219,4 +253,41 @@ fn cannot_omit_a_third_incoming_source() {
     let error = Plan::from_json(input.to_string(), &Registry::new()).expect_err("missing source");
     assert_eq!(error.node(), Some("end"));
     assert!(error.message().contains("omits"));
+}
+
+#[test]
+fn missing_sources_follow_the_declared_order_without_a_target_step() -> Result<(), Error> {
+    let mut input = graph();
+    input["nodes"][3]["join"] = json!(["third", "left", "right"]);
+    input["nodes"]
+        .as_array_mut()
+        .expect("nodes")
+        .push(json!({"id":"third","kind":"send"}));
+    input["edges"].as_array_mut().expect("edges").extend([
+        json!({"from":"split","to":"third","route":"next"}),
+        json!({"from":"third","to":"end","route":"next"}),
+    ]);
+    let mut registry = Registry::new();
+    registry.bind("send", ["next"], |ctx, message| {
+        Box::pin(async move {
+            if matches!(ctx.node_id(), "right" | "third") {
+                Ok(Outcome::Complete(message))
+            } else {
+                Ok(Outcome::Emit(vec![Emit::new(Route::new("next")?, message)]))
+            }
+        })
+    })?;
+    registry.bind("end", [], |_, _| panic!("incomplete join"))?;
+    let runner = Runner::new(Plan::from_value(input, &registry)?);
+    let failure =
+        pollster::block_on(runner.explain(Context::new(), Message::new(1), Options::new()))
+            .expect_err("two missing inputs");
+    assert_eq!(failure.steps.len(), 4);
+    assert_eq!(failure.error.node(), Some("end"));
+    assert_eq!(failure.error.step(), None);
+    assert_eq!(
+        failure.error.join(),
+        Some(&Join::Missing(vec!["third".into(), "right".into()]))
+    );
+    Ok(())
 }

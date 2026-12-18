@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flows::{
-    BoxFuture, Completion, Component, Context, Emit, Error, ErrorCode, Factory, Limits, Message,
-    Outcome, Plan, Registry, Route, Runner,
+    BoxFuture, Completion, Component, Context, Emit, Error, Factory, Limits, Message, Outcome,
+    Plan, Registry, Route, Runner,
+    error::Code,
     flow::Context as FlowContext,
     run::{Cancellation, Options},
 };
@@ -58,7 +59,7 @@ enum Config {
 impl Factory for Build {
     fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error> {
         let config: Config = serde_json::from_value(config.clone())
-            .map_err(|error| Error::new(ErrorCode::InvalidConfiguration, error.to_string()))?;
+            .map_err(|error| Error::new(Code::InvalidConfiguration, error.to_string()))?;
         let (name, routes, behavior) = match config {
             Config::Emit {
                 name,
@@ -177,11 +178,11 @@ fn empty_and_undeclared_emissions_fail() {
     let cases = [
         (
             r#"{"id":"empty","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"empty","name":"a","declared":"next"}}]}"#,
-            ErrorCode::ComponentExecution,
+            Code::ComponentExecution,
         ),
         (
             r#"{"id":"bad","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"emit","name":"a","declared":"next","actual":"other"}}]}"#,
-            ErrorCode::UnsupportedRoute,
+            Code::UnsupportedRoute,
         ),
     ];
     for (input, expected) in cases {
@@ -238,7 +239,7 @@ fn pending_and_step_limits_fail_without_output() {
         .expect("plan limits should not reject the graph");
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("fan-out should exceed pending limit");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
 
@@ -250,7 +251,7 @@ fn pending_and_step_limits_fail_without_output() {
         .expect("initial pending limit belongs to execution");
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("zero pending limit should fail before entry");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
 
@@ -262,7 +263,7 @@ fn pending_and_step_limits_fail_without_output() {
         .expect("plan limits should not reject the graph");
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("third step should exceed limit");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("c"));
     assert_eq!(error.step(), Some(3));
 
@@ -274,7 +275,7 @@ fn pending_and_step_limits_fail_without_output() {
         .expect("initial step limit belongs to execution");
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("zero step limit should fail before entry");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
 
@@ -286,7 +287,7 @@ fn pending_and_step_limits_fail_without_output() {
         .expect("completion limit should not reject the graph");
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("second completion should exceed limit");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
 
     let explicit = Limits {
         max_completions: 0,
@@ -300,7 +301,7 @@ fn pending_and_step_limits_fail_without_output() {
     .expect("explicit completion limit belongs to execution");
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("explicit completion should exceed zero limit");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
 }
@@ -319,7 +320,7 @@ fn message_limit_rejects_oversized_input_before_component() {
     }))))
     .expect_err("oversized entry message should fail");
 
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
     assert!(
@@ -349,7 +350,7 @@ fn message_limit_rejects_component_growth() {
     let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
         .expect_err("oversized component output should fail");
 
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
 }
@@ -405,7 +406,7 @@ fn message_limit_includes_metadata() {
 
     let error = pollster::block_on(Runner::new(plan).run(message))
         .expect_err("metadata should participate in the size limit");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
 }
 
 #[test]
@@ -423,7 +424,7 @@ fn cancelled_run_stops_before_entry() {
     ))
     .expect_err("cancelled run should fail");
 
-    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert_eq!(error.code(), Code::Cancelled);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
     assert!(
@@ -450,7 +451,7 @@ fn expired_deadline_stops_before_entry() {
     ))
     .expect_err("expired deadline should fail");
 
-    assert_eq!(error.code(), ErrorCode::DeadlineExceeded);
+    assert_eq!(error.code(), Code::DeadlineExceeded);
     assert!(
         visits
             .lock()
@@ -478,12 +479,12 @@ fn buffer_counts_all_copies_and_releases_dequeued_messages() {
     };
 
     let error = run(bytes - 1).expect_err("entry exceeds budget");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!((error.node(), error.step()), (Some("a"), Some(1)));
     assert!(visits.lock().unwrap().is_empty());
 
     let error = run(bytes * 2 - 1).expect_err("fan-out exceeds budget");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!((error.node(), error.step()), (Some("a"), Some(1)));
     assert_eq!(*visits.lock().unwrap(), ["a"]);
 
@@ -516,7 +517,7 @@ fn completed_and_unhandled_messages_keep_their_budget() {
         let plan = Plan::from_json_with_limits(&input, &registry, limits).expect("valid graph");
         let error = pollster::block_on(Runner::new(plan).run(message.clone()))
             .expect_err("last completion is one byte over");
-        assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+        assert_eq!(error.code(), Code::ResourceLimitExceeded);
         assert_eq!((error.node(), error.step()), (Some("c"), Some(3)));
     }
 }

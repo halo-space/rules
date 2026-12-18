@@ -1,4 +1,4 @@
-use rules::{Engine, ErrorCode, Fact};
+use rules::{Engine, Fact, error::Code};
 use serde_json::json;
 
 fn order(id: &str, qty: u64) -> Fact {
@@ -34,7 +34,7 @@ fn guards_skip_variables_and_cache_only_one_candidate() {
     let error = engine("exists(large)")
         .execute(order("zero", 0))
         .unwrap_err();
-    assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    assert_eq!(error.code(), &Code::ExpressionEvaluation);
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn action_scope_reads_the_latest_fact_and_skips_unused_vars() {
         .execute(order("zero", 0))
         .unwrap();
     assert_eq!(decision.events[0].payload["price"], 15.0);
-    assert_eq!(decision.invocations[0].args["price"], 10.0);
+    assert_eq!(decision.commands[0].args["price"], 10.0);
 }
 
 #[test]
@@ -109,5 +109,5 @@ fn quantified_vars_are_visible_only_inside_their_pattern() {
         json!([{"type":"event","event":"test","payload":{"ok":"{{large}}"}}]);
     let error =
         Engine::from_json(input.to_string()).expect_err("quantified candidate cannot escape");
-    assert_eq!(error.code(), &ErrorCode::UnknownExpressionReference);
+    assert_eq!(error.code(), &Code::UnknownExpressionReference);
 }

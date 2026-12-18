@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::limits::resource_limit_error;
 
 /// Counts compact JSON bytes and stops encoding at the first excess write.
@@ -35,14 +35,27 @@ impl Budget {
         Ok(())
     }
 
-    pub(crate) fn charge(&mut self, value: &impl Serialize) -> Result<(), Error> {
+    pub(crate) const fn fits(&self, bytes: usize) -> bool {
+        bytes <= self.maximum - self.used
+    }
+
+    pub(crate) const fn used(&self) -> usize {
+        self.used
+    }
+
+    pub(crate) fn array(&mut self, len: usize) -> Result<(), Error> {
+        self.reserve(2)?;
+        self.reserve(len.saturating_sub(1))
+    }
+
+    pub(crate) fn charge(&mut self, value: &(impl Serialize + ?Sized)) -> Result<(), Error> {
         let mut next = *self;
         serde_json::to_writer(&mut next, value).map_err(|error| {
             if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
                 resource_limit_error(self.resource, self.maximum, next.used)
             } else {
                 Error::new(
-                    ErrorCode::InvalidFact,
+                    Code::InvalidFact,
                     format!("failed to encode {}: {error}", self.resource),
                 )
             }

@@ -1,4 +1,5 @@
-use super::{Engine, IntoFacts};
+use super::Engine;
+use crate::fact::Input;
 use crate::{Decision, Error};
 
 impl Engine {
@@ -9,7 +10,7 @@ impl Engine {
     pub fn batch<I>(&self, inputs: I) -> impl Iterator<Item = Result<Decision, Error>>
     where
         I: IntoIterator,
-        I::Item: IntoFacts,
+        I::Item: Input,
     {
         inputs.into_iter().map(|facts| self.execute(facts))
     }

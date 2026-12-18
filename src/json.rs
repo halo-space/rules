@@ -1,21 +1,33 @@
 //! Strict JSON decoding for rule and workflow definitions.
 
+mod value;
+
+pub use value::normalize;
+pub(crate) use value::prepare;
+
+use std::collections::HashSet;
 use std::fmt::{self, Formatter};
 
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Number, Value};
+use serde_json::Value;
 
-/// Parses JSON and rejects duplicate object keys at every nesting level.
+/// Parses JSON, rejects duplicate decoded keys and sorts objects recursively.
+/// Arrays retain their input order.
 ///
 /// # Errors
 ///
 /// Returns a JSON error for invalid syntax or repeated decoded keys.
 pub fn parse(input: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str::<Unique>(input).map(|value| value.0)
+    // Validate before Value can discard duplicates. Let serde_json decode
+    // numbers itself, including its arbitrary-precision representation.
+    serde_json::from_str::<Unique>(input)?;
+    let mut value: Value = serde_json::from_str(input)?;
+    value.sort_all_objects();
+    Ok(value)
 }
 
-struct Unique(Value);
+struct Unique;
 
 impl<'de> Deserialize<'de> for Unique {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -35,72 +47,46 @@ impl<'de> Visitor<'de> for Reader {
         formatter.write_str("a JSON value without duplicate object keys")
     }
 
-    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
-        Ok(Unique(Value::Bool(value)))
+    fn visit_bool<E>(self, _: bool) -> Result<Unique, E> {
+        Ok(Unique)
     }
 
-    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
-        Ok(Unique(Value::Number(Number::from(value))))
+    fn visit_i64<E>(self, _: i64) -> Result<Unique, E> {
+        Ok(Unique)
     }
 
-    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
-        Ok(Unique(Value::Number(Number::from(value))))
+    fn visit_u64<E>(self, _: u64) -> Result<Unique, E> {
+        Ok(Unique)
     }
 
-    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
-        Number::from_f64(value)
-            .map(Value::Number)
-            .map(Unique)
-            .ok_or_else(|| E::custom("JSON number must be finite"))
+    fn visit_f64<E>(self, _: f64) -> Result<Unique, E> {
+        Ok(Unique)
     }
 
-    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
-        self.visit_string(value.to_owned())
+    fn visit_str<E>(self, _: &str) -> Result<Unique, E> {
+        Ok(Unique)
     }
 
-    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
-        Ok(Unique(Value::String(value)))
+    fn visit_unit<E>(self) -> Result<Unique, E> {
+        Ok(Unique)
     }
 
-    fn visit_none<E>(self) -> Result<Self::Value, E> {
-        Ok(Unique(Value::Null))
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Unique, A::Error> {
+        while sequence.next_element::<Unique>()?.is_some() {}
+        Ok(Unique)
     }
 
-    fn visit_unit<E>(self) -> Result<Self::Value, E> {
-        Ok(Unique(Value::Null))
-    }
-
-    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
-    where
-        A: SeqAccess<'de>,
-    {
-        let mut values = Vec::new();
-        while let Some(value) = sequence.next_element::<Unique>()? {
-            values.push(value.0);
-        }
-        Ok(Unique(Value::Array(values)))
-    }
-
-    fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
-    where
-        A: MapAccess<'de>,
-    {
-        let mut values = Map::new();
+    fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> Result<Unique, A::Error> {
+        let mut keys = HashSet::new();
         while let Some(key) = object.next_key::<String>()? {
-            if values.contains_key(&key) {
-                return Err(<A::Error as de::Error>::custom(format!(
+            if keys.contains(&key) {
+                return Err(de::Error::custom(format!(
                     "duplicate JSON object key `{key}`"
                 )));
             }
-            let value = object.next_value::<Unique>()?;
-            values.insert(key, value.0);
+            keys.insert(key);
+            object.next_value::<Unique>()?;
         }
-        Ok(Unique(Value::Object(values)))
+        Ok(Unique)
     }
 }

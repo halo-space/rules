@@ -502,7 +502,7 @@ Hit 包含：
 }
 ```
 
-规则引擎只渲染 `args` 并把命令写入 `Decision.invocations`，不直接调用宿主函数。
+规则引擎只渲染 `args` 并把命令写入 `Decision.commands`，不直接调用宿主函数。
 宿主或后续 Flow Runtime 负责执行副作用以及超时、重试和幂等控制。
 
 ## 13. Decision 和链路追踪
@@ -525,6 +525,7 @@ Decision 示例：
   ],
   "events": [
     {
+      "ruleId": "high_risk_order",
       "name": "RiskDetected",
       "payload": {
         "orderId": "order_001",
@@ -533,8 +534,13 @@ Decision 示例：
     }
   ],
   "updates": [],
-  "invocations": [],
-  "facts": []
+  "commands": [],
+  "facts": [{"type": "Order", "id": "order_001", "data": {"amount": 10000}}],
+  "stats": {
+    "rules": 1, "patterns": 1, "visits": 1, "bindings": 1,
+    "hits": 1, "selected": 1, "actions": 1,
+    "events": 1, "commands": 0, "updates": 0
+  }
 }
 ```
 
@@ -552,8 +558,10 @@ Observer 或 tracing 埋点需要覆盖：
 
 ## 14. 流程/节点编排
 
-流程编排层由独立的 `flows` crate 提供，不进入 `rules` 的 matcher。流程层把
-`rules::Engine` 执行作为 `decision` 节点，并通过 relation type 选择后续节点。
+独立的 `flows` crate 负责流程编排。`decision` 节点根据 `rules::Engine` 的执行结果，沿 `matched` 或 `unmatched` 路由选择后续节点。
+默认输出完整 Decision。多个规则节点直接串联时，在中间节点设置 `"output": "facts"`，
+下游接收更新后的 Fact 数组和原始 metadata。需要事件或命令时保留完整输出交给宿主消费。
+见[订单流程](../flows/examples/orders/flow.json)。
 
 示例：
 
@@ -605,8 +613,8 @@ Observer 或 tracing 埋点需要覆盖：
 表达式引擎：条件和计算。
 ```
 
-M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`。输入先经过
-`max_definition_bytes` 字节限制和重复 JSON key 校验，再进入组件工厂和图校验。组件显式返回
+流程定义、组件配置和边在执行前编译为不可变 `Plan`。`max_definition_bytes` 限制文本的原始字节数或结构化值的紧凑 JSON 字节数。
+文本入口还会拒绝重复键。图结构校验通过后再构建组件。组件显式返回
 `Outcome`，由 `Runner` 以 FIFO 顺序负责路由、fan-out、运行隔离和资源限制。
 默认串行，可显式开启有界并发或用 `join` 声明汇聚来源。重试和持久化由宿主负责。
 
@@ -625,7 +633,7 @@ M10.1 在执行前把 JSON 定义、组件配置和边编译为不可变 `Plan`�
 - Decision。
 - 调用方持有的有界 Plan 缓存。
 - 逐表达式编译限制，以及 facts、candidate visits、bindings、hits 的执行预算。
-- Flow Engine 预留 `ruleset/execute` 节点规范，不在第一阶段实现流程运行时。
+- 独立的 `flows` 运行时和 `decision` 节点。
 - Decision Table 规范草案。
 
 暂不实现：

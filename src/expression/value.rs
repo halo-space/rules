@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 
 pub(super) fn as_bool(value: &Value) -> Result<bool, Error> {
     value
@@ -9,7 +9,7 @@ pub(super) fn as_bool(value: &Value) -> Result<bool, Error> {
 }
 
 pub(super) fn eval_error(message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::ExpressionEvaluation, message)
+    Error::new(Code::ExpressionEvaluation, message)
 }
 
 pub(crate) fn type_name(value: &Value) -> &'static str {

@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     assert_eq!(decision.facts[0].data["riskLevel"], json!("high"));
     assert_eq!(decision.events[0].name, "RiskDetected");
-    assert_eq!(decision.invocations[0].name, "risk.notify");
+    assert_eq!(decision.commands[0].name, "risk.notify");
     println!("{}", serde_json::to_string_pretty(&decision)?);
 
     Ok(())

@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use serde_json::Value;
+
 use crate::cache::Cache;
 use crate::compiler::{self, Compiler};
 use crate::error::Error;
@@ -36,6 +38,25 @@ impl Engine {
     /// compilation resource limit is exceeded.
     pub fn from_json_with_limits(input: impl AsRef<str>, limits: Limits) -> Result<Self, Error> {
         Compiler::with_limits(limits).compile(input)
+    }
+
+    /// Compiles an owned JSON definition using the default limits.
+    /// Use [`Self::from_json`] when duplicate source keys must be rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid or oversized definition.
+    pub fn from_value(value: Value) -> Result<Self, Error> {
+        Compiler::new().compile_value(value)
+    }
+
+    /// Compiles an owned definition, measuring its compact JSON bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if validation, compilation or a resource check fails.
+    pub fn from_value_with_limits(value: Value, limits: Limits) -> Result<Self, Error> {
+        Compiler::with_limits(limits).compile_value(value)
     }
 
     /// Builds an engine from JSON Rule IR and reuses a cached Plan when present.

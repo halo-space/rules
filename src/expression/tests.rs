@@ -1,9 +1,9 @@
 use serde_json::json;
 
 use super::parser;
+use super::{Budget, Scope, evaluate};
 use super::{Expr, references, split_conjunction};
-use super::{Scope, evaluate};
-use crate::{Error, ErrorCode, Limits};
+use crate::{Error, Limits, error::Code};
 
 fn parse(input: &str) -> Result<Expr, Error> {
     parser::parse(input, &Limits::default(), &super::Functions::default())
@@ -40,7 +40,8 @@ fn collects_unique_references_in_first_source_order() {
 fn evaluates_matching_order() {
     let expr =
         parse("order.amount >= 10000 && order.status == 'paid'").expect("expression should parse");
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert(
         "order".to_owned(),
         json!({
@@ -58,7 +59,8 @@ fn evaluates_matching_order() {
 fn evaluates_non_matching_order() {
     let expr =
         parse("order.amount >= 10000 && order.status == 'paid'").expect("expression should parse");
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert(
         "order".to_owned(),
         json!({
@@ -75,18 +77,20 @@ fn evaluates_non_matching_order() {
 #[test]
 fn rejects_non_boolean_logical_operand() {
     let expr = parse("order.amount && true").expect("expression should parse");
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert("order".to_owned(), json!({ "amount": 10000 }));
 
     let error = evaluate(&expr, &scope).expect_err("logical operand should fail");
 
-    assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    assert_eq!(error.code(), &Code::ExpressionEvaluation);
 }
 
 #[test]
 fn supports_parentheses_and_not() {
     let expr = parse("!(user.level == 'blocked')").expect("expression should parse");
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert("user".to_owned(), json!({ "level": "vip" }));
 
     let result = evaluate(&expr, &scope).expect("expression should evaluate");
@@ -105,7 +109,8 @@ fn compares_integer_float_boundaries_without_overflow() {
 
     for (source, number) in cases {
         let expr = parse(source).expect("expression should parse");
-        let mut scope = Scope::new();
+        let budget = Budget::run(&Limits::default());
+        let mut scope = Scope::new(&budget);
         scope.insert("value".to_owned(), json!({ "number": number }));
 
         let result = evaluate(&expr, &scope).expect("comparison should evaluate");
@@ -117,7 +122,8 @@ fn compares_integer_float_boundaries_without_overflow() {
 #[test]
 fn evaluates_arithmetic_with_precedence_and_negation() {
     let expr = parse("-(value.base + 2) * 3 + 20 / 2").expect("expression should parse");
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert("value".to_owned(), json!({ "base": 1 }));
 
     let result = evaluate(&expr, &scope).expect("expression should evaluate");
@@ -129,7 +135,8 @@ fn evaluates_arithmetic_with_precedence_and_negation() {
 fn evaluates_array_membership_with_strict_types() {
     let matching = parse("user.level in ['vip', 'svip']").expect("expression should parse");
     let not_matching = parse("user.level not in ['blocked']").expect("expression should parse");
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert("user".to_owned(), json!({ "level": "vip" }));
 
     assert_eq!(
@@ -142,13 +149,15 @@ fn evaluates_array_membership_with_strict_types() {
     );
 
     let invalid = parse("1 in ['1']").expect("expression should parse");
-    let error = evaluate(&invalid, &Scope::new()).expect_err("types must remain strict");
-    assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    let error = evaluate(&invalid, &Scope::new(&Budget::run(&Limits::default())))
+        .expect_err("types must remain strict");
+    assert_eq!(error.code(), &Code::ExpressionEvaluation);
 }
 
 #[test]
 fn compares_composite_values_with_recursive_numeric_semantics() {
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert(
         "left".to_owned(),
         json!({
@@ -184,12 +193,13 @@ fn compares_composite_values_with_recursive_numeric_semantics() {
 
     let typed = parse("left.typed == right.typed").expect("expression should parse");
     let error = evaluate(&typed, &scope).expect_err("nested types must remain strict");
-    assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    assert_eq!(error.code(), &Code::ExpressionEvaluation);
 }
 
 #[test]
 fn composite_membership_uses_recursive_equality() {
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert("needle".to_owned(), json!({ "value": [1.0] }));
     scope.insert("collection".to_owned(), json!({ "values": [[1], [2]] }));
 
@@ -218,7 +228,8 @@ fn borrowed_fact_scope_preserves_envelope_data_and_root_paths() {
             "nested": { "status": "paid" }
         }),
     );
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert_fact("order", &fact);
 
     for (source, expected) in [
@@ -263,7 +274,8 @@ fn distinguishes_explicit_null_from_missing_paths() {
         "order-1",
         json!({"status": null, "profile": {"email": "a@example.com"}}),
     );
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert_fact("order", &fact);
 
     for (source, expected) in [
@@ -287,7 +299,8 @@ fn distinguishes_explicit_null_from_missing_paths() {
 fn evaluates_array_indexes_and_quoted_object_keys() {
     let expr = parse("order.items[0].price == 12 && payload[\"risk-level\"] == 'high'")
         .expect("indexed expression should parse");
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert(
         "order".to_owned(),
         json!({"items": [{"price": 12}, {"price": 20}]}),
@@ -314,7 +327,8 @@ fn evaluates_array_indexes_and_quoted_object_keys() {
 
 #[test]
 fn optional_access_suppresses_shape_errors() {
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert("user".to_owned(), json!({"profile": "legacy"}));
     scope.insert("order".to_owned(), json!({"items": null}));
 
@@ -344,7 +358,8 @@ fn evaluates_string_list_and_date_functions() {
             && date.between(user.createdAt, user.createdAt, user.updatedAt)
         ";
     let expr = parse(source).expect("expression should parse");
-    let mut scope = Scope::new();
+    let budget = Budget::run(&Limits::default());
+    let mut scope = Scope::new(&budget);
     scope.insert(
         "user".to_owned(),
         json!({
@@ -373,14 +388,15 @@ fn rejects_invalid_arithmetic_and_function_calls() {
         "date.before('2026-01-01', '2026-01-02')",
     ] {
         let expr = parse(source).expect("expression should parse");
-        let error = evaluate(&expr, &Scope::new()).expect_err("evaluation should fail");
+        let error = evaluate(&expr, &Scope::new(&Budget::run(&Limits::default())))
+            .expect_err("evaluation should fail");
 
-        assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+        assert_eq!(error.code(), &Code::ExpressionEvaluation);
     }
 
     for source in ["host.call(1)", "string.contains('a')"] {
         let error = parse(source).expect_err("function signature should fail parsing");
 
-        assert_eq!(error.code(), &ErrorCode::ExpressionParse);
+        assert_eq!(error.code(), &Code::ExpressionParse);
     }
 }

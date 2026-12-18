@@ -1,4 +1,4 @@
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::limits::resource_limit_error;
 
 pub(super) struct Budget {
@@ -81,7 +81,7 @@ pub(super) fn reserve_bounded<T>(
 
     values.try_reserve(additional).map_err(|_| {
         Error::new(
-            ErrorCode::ResourceLimitExceeded,
+            Code::ResourceLimitExceeded,
             format!("unable to reserve capacity for {resource}"),
         )
     })

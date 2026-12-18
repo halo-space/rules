@@ -2,8 +2,10 @@
 
 use serde::Serialize;
 
+mod failure;
 mod trace;
 use crate::{Decision, Mode, Policy};
+pub use failure::{Failure, Step};
 pub(crate) use trace::Trace;
 
 /// A normal decision and a bounded explanation in declaration order.
@@ -12,6 +14,14 @@ pub struct Report<'a> {
     pub decision: Decision,
     pub policy: Policy,
     pub rules: Vec<Rule<'a>>,
+}
+
+impl Report<'_> {
+    /// Number of pattern stages actually reached across enabled rules.
+    #[must_use]
+    pub fn reached(&self) -> usize {
+        self.rules.iter().map(|rule| rule.patterns.len()).sum()
+    }
 }
 
 /// The last reached pattern identifies where matching stopped.

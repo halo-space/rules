@@ -1,4 +1,4 @@
-use flows::{Completion, Error, ErrorCode, Message, Runner, Stats};
+use flows::{Completion, Error, Message, Runner, Stats, error::Code};
 use serde_json::json;
 
 use super::plan;
@@ -46,7 +46,7 @@ fn each_prefix_completes_at_its_last_node() -> Result<(), Error> {
 fn invalid_lengths_and_inputs_fail_early() -> Result<(), Error> {
     for steps in [0, 5, usize::MAX] {
         let error = plan::build(steps).expect_err("unsupported prefix");
-        assert_eq!(error.code(), ErrorCode::InvalidConfiguration);
+        assert_eq!(error.code(), Code::InvalidConfiguration);
     }
     let runner = Runner::new(plan::build(4)?);
     for input in [
@@ -61,7 +61,7 @@ fn invalid_lengths_and_inputs_fail_early() -> Result<(), Error> {
         ),
     ] {
         let error = pollster::block_on(runner.run(input)).expect_err("invalid document");
-        assert_eq!(error.code(), ErrorCode::InvalidMessage);
+        assert_eq!(error.code(), Code::InvalidMessage);
         assert_eq!(error.node(), Some("parse"));
         assert_eq!(error.step(), Some(1));
     }

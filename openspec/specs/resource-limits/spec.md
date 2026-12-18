@@ -109,7 +109,7 @@ execution-only limits.
 ### Requirement: resource failures are explicit and deterministic
 
 Every configured or allocation resource failure SHALL return
-`ErrorCode::ResourceLimitExceeded`, SHALL identify the active rule when known,
+`error::Code::ResourceLimitExceeded`, SHALL identify the active rule when known,
 and SHALL NOT be converted to a no-match or truncated successful result.
 
 #### Scenario: conditional match exceeds binding limit
@@ -234,7 +234,7 @@ them, and every retained prefix SHALL remain subject to max_bindings.
 ### Requirement: runtime counters reject representational overflow
 
 Runtime counters SHALL use checked increments and SHALL return
-`ErrorCode::ResourceLimitExceeded` when the next counter value cannot be
+`error::Code::ResourceLimitExceeded` when the next counter value cannot be
 represented as a `usize`.
 
 #### Scenario: output counter reaches the representable boundary
@@ -310,3 +310,40 @@ Pending work, waiting join parts and completions SHALL share the existing retain
 
 - **WHEN** requested concurrency exceeds the plan limit
 - **THEN** execution fails before any component runs
+
+### Requirement: Bounded rule inputs and intermediates
+
+The engine SHALL limit aggregate compact input array bytes including fact identities before matching, bound runtime value bytes and container depth, and limit collected argument bytes before invoking functions. Short-circuited expressions SHALL consume no evaluation budget.
+
+#### Scenario: Large combined input
+
+- **WHEN** individual facts fit but the array exceeds its limit
+- **THEN** matching and actions do not start
+
+#### Scenario: Repeated variable expansion
+
+- **WHEN** a variable constructs a value larger or deeper than its limit
+- **THEN** execution fails even if the final decision would be small
+
+#### Scenario: Oversized call arguments
+
+- **WHEN** the compact argument array exceeds its limit
+- **THEN** the callback is not invoked
+
+### Requirement: Incremental template budget
+
+Rendering SHALL enforce remaining output bytes while building strings and containers, including JSON escapes and UTF-8, without double charging the resulting action.
+
+#### Scenario: Interpolation exceeds remaining space
+
+- **WHEN** a prefix exceeds the remaining decision budget
+- **THEN** later template expressions are not evaluated and no partial decision is returned
+
+### Requirement: Phase-local evaluation accounting
+
+All expression scopes SHALL borrow a budget with the phase's value bounds and cumulative call accounting. Compilation and each execution SHALL own independent counters. Arrays, function arguments and callback results SHALL use the same checks in both phases while retaining their own limits.
+
+#### Scenario: Lazy evaluation across repeated runs
+
+- **WHEN** a prepared value and a runtime variable each need the entire call budget in their own phase
+- **THEN** repeated reads in one scope and skipped branches do not call the host again and the next execution starts with a fresh budget

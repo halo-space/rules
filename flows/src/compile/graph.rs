@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::definition::Definition;
-use crate::error::{Error, ErrorCode, invalid};
+use crate::error::{Code, Error, invalid};
 use crate::limits::check;
 use crate::{Limits, Route};
 
@@ -31,7 +31,7 @@ pub(super) fn validate(definition: &Definition, limits: Limits) -> Result<Graph,
         validate_name("component kind", &node.kind)?;
         if indexes.insert(node.id.as_str(), index).is_some() {
             return Err(Error::new(
-                ErrorCode::DuplicateNode,
+                Code::DuplicateNode,
                 format!("node '{}' is defined more than once", node.id),
             ));
         }
@@ -112,7 +112,7 @@ fn validate_reachability(
     }
     if let Some(index) = reached.iter().position(|reached| !reached) {
         return Err(Error::new(
-            ErrorCode::UnreachableNode,
+            Code::UnreachableNode,
             format!(
                 "node '{}' is not reachable from entry '{}'",
                 definition.nodes[index].id, definition.entry
@@ -139,7 +139,7 @@ fn validate_acyclic(mut incoming: Vec<usize>, edges: &[Vec<Edge>]) -> Result<(),
         }
     }
     if visited != edges.len() {
-        return Err(Error::new(ErrorCode::Cycle, "flow graph must be acyclic"));
+        return Err(Error::new(Code::Cycle, "flow graph must be acyclic"));
     }
     Ok(())
 }

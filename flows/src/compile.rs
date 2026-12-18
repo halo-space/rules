@@ -1,5 +1,7 @@
+use serde_json::Value;
+
 use crate::definition::Definition;
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::limits::check;
 use crate::plan::{Node, Plan};
 use crate::{Limits, Registry};
@@ -10,24 +12,34 @@ mod routes;
 
 pub(crate) fn from_json(input: &str, registry: &Registry, limits: Limits) -> Result<Plan, Error> {
     check("definition bytes", limits.max_definition_bytes, input.len())?;
-    let definition: Definition = rules::json::parse(input)
-        .and_then(serde_json::from_value)
-        .map_err(|error| {
-            Error::new(
-                ErrorCode::InvalidJson,
-                format!("invalid flow JSON: {error}"),
-            )
-        })?;
-    compile(definition, registry, limits)
+    let value = rules::json::parse(input).map_err(|error| invalid_json(&error))?;
+    compile(value, registry, limits)
 }
 
-fn compile(definition: Definition, registry: &Registry, limits: Limits) -> Result<Plan, Error> {
+pub(crate) fn from_value(value: Value, registry: &Registry, limits: Limits) -> Result<Plan, Error> {
+    let value = rules::json::normalize(value, limits.max_definition_bytes).map_err(|error| {
+        let code = match error.code() {
+            rules::error::Code::ResourceLimitExceeded => Code::ResourceLimitExceeded,
+            _ => Code::InvalidJson,
+        };
+        Error::new(code, error.to_string())
+    })?;
+    compile(value, registry, limits)
+}
+
+fn invalid_json(error: &serde_json::Error) -> Error {
+    Error::new(Code::InvalidJson, format!("invalid flow JSON: {error}"))
+}
+
+fn compile(value: Value, registry: &Registry, limits: Limits) -> Result<Plan, Error> {
+    let definition: Definition =
+        serde_json::from_value(value).map_err(|error| invalid_json(&error))?;
     let graph = graph::validate(&definition, limits)?;
     let mut nodes = Vec::with_capacity(definition.nodes.len());
     for (node, edges) in definition.nodes.into_iter().zip(graph.edges) {
         let factory = registry.get(&node.kind).ok_or_else(|| {
             Error::new(
-                ErrorCode::UnknownComponent,
+                Code::UnknownComponent,
                 format!("component kind '{}' is not registered", node.kind),
             )
             .at_node(&node.id)

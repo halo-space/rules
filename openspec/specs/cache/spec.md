@@ -65,17 +65,28 @@ create a cache entry.
 
 ### Requirement: cache recency remains deterministic at clock exhaustion
 
-The Plan Cache SHALL preserve least-recently-used ordering when its internal
-recency clock reaches `u64::MAX`.
+The Plan Cache SHALL maintain a total order of access without a finite recency counter. Touch and removal of the oldest entry SHALL take expected constant time per entry. Eviction SHALL preserve the order across any number of accesses.
 
 #### Scenario: access follows the maximum clock value
 
-- **WHEN** a cache access occurs while the recency clock is `u64::MAX`
-- **THEN** existing entries are rebased in recency order before the new access
-- **AND** insertion evicts the least recently used entry
+- **WHEN** an access sequence spans the former u64::MAX clock boundary
+- **THEN** the most recently touched entry survives and insertion removes the least recently touched entry
 
-#### Scenario: equal recency values are resolved stably
+#### Scenario: Serialized concurrent touches
 
-- **WHEN** rebasing encounters entries with equal recency values
-- **THEN** the ordered cache key determines their order
-- **AND** eviction does not depend on `HashMap` iteration order
+- **WHEN** multiple requests access the same cache
+- **THEN** the lock establishes access order without timestamp ties or dependence on hash iteration order
+
+### Requirement: Weighted plan admission
+
+The cache SHALL bound total estimated bytes and entry count atomically. Each estimate SHALL include compact definition bytes and prepared value bytes. Admission SHALL evict in LRU order until both bounds fit.
+
+#### Scenario: Oversized entry
+
+- **WHEN** one plan exceeds the byte limit
+- **THEN** the engine remains usable without inserting the plan or evicting other entries
+
+#### Scenario: Concurrent insertion
+
+- **WHEN** concurrent callers insert or reuse equivalent entries
+- **THEN** each retained key is charged once and neither bound is exceeded

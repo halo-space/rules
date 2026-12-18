@@ -97,10 +97,10 @@ impl Engine {
         limits: Limits,
     ) -> Result<Self, Error>;
 
-    pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error>;
+    pub fn execute(&self, facts: impl fact::Input) -> Result<Decision, Error>;
 }
 
-pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Decision, Error> {
+pub fn evaluate(input: impl AsRef<str>, facts: impl fact::Input) -> Result<Decision, Error> {
     Engine::from_json(input)?.execute(facts)
 }
 ```
@@ -371,26 +371,13 @@ pub struct Fact {
 }
 ```
 
-第一阶段 facts 使用 JSON value 承载，后续再支持 Rust struct adapter。
+[fact::Input](../src/fact/input.rs) 负责输入转换，支持单个 Fact、Fact 数组及宿主自定义类型。
 
-### 5.7 Context 和 Memory
+### 5.7 单次执行
 
-```rust
-pub(crate) struct Context {
-    memory: Memory,
-    matched: Vec<Matched>,
-    events: Vec<Event>,
-    updates: Vec<UpdatedFact>,
-    invocations: Vec<Invocation>,
-}
-
-pub(crate) struct Memory {
-    facts: Vec<Fact>,
-    facts_by_type: HashMap<String, Vec<usize>>,
-}
-```
-
-Observer 生命周期回调通过独立模块接入，避免核心类型强依赖具体 tracing 实现。
+- [Context](../src/runtime/context.rs) 持有事实内存和求值预算，借用编译后的静态值。
+- [Output](../src/runtime/output.rs) 收集命中、事件、`Update` 和 `Command`，计算统计并校验完整决策。
+- [Hooks](../src/runtime/hooks.rs) 负责观察通知或解释记录。
 
 ## 6. 错误类型
 
@@ -398,7 +385,7 @@ Observer 生命周期回调通过独立模块接入，避免核心类型强依�
 
 ```rust
 pub struct Error {
-    code: ErrorCode,
+    code: error::Code,
     message: String,
     path: Option<String>,
     rule_id: Option<String>,
@@ -464,7 +451,7 @@ Engine { plan, limits }
 
 ```rust
 impl Engine {
-    pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error>;
+    pub fn execute(&self, facts: impl fact::Input) -> Result<Decision, Error>;
 }
 ```
 
@@ -617,7 +604,7 @@ policy：
 
 - name 是由宿主或 Flow Runtime 识别的命令名。
 - args 模板求值。
-- 规则引擎只把命令追加到 `Decision.invocations`，不执行外部副作用。
+- 规则引擎只把命令追加到 `Decision.commands`，不执行外部副作用。
 
 ## 13. Observability
 
@@ -762,12 +749,12 @@ ruleset_id + schema::Version + BLAKE3(canonical_json) + compile_limits
 - Decision。
 - updates / events。
 
-### M6：Invocation Command
+### M6：Command
 
 - `invoke` 只产生调用命令，不执行宿主函数。
 - `invoke.args` 模板求值。
-- `Decision.invocations` 记录 name、args、ruleId、bindings。
-- 外部副作用、重试、超时和幂等由宿主或 Flow Runtime 负责。
+- `Decision.commands` 记录 name、args、ruleId、bindings。
+- 外部副作用、重试、超时和幂等由宿主负责。
 
 ### M6.1：运行时加固
 

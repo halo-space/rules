@@ -1,10 +1,13 @@
 use crate::error::{Error, Phase};
-use crate::limits::resource_limit_error;
+use crate::fact::Input;
 use crate::model::Decision;
 use crate::observer::Observer;
-use crate::{explain, runtime};
+use crate::{
+    explain,
+    runtime::{self, Hooks},
+};
 
-use super::{Engine, IntoFacts};
+use super::Engine;
 
 impl Engine {
     /// Executes this engine with facts.
@@ -13,8 +16,8 @@ impl Engine {
     ///
     /// Returns an error when facts cannot be converted into the runtime fact
     /// representation or runtime execution fails.
-    pub fn execute(&self, facts: impl IntoFacts) -> Result<Decision, Error> {
-        self.execute_inner(facts, None, None)
+    pub fn execute(&self, facts: impl Input) -> Result<Decision, Error> {
+        self.run(facts, Hooks::Silent)
     }
 
     /// Executes this engine and emits synchronous lifecycle callbacks.
@@ -24,99 +27,30 @@ impl Engine {
     /// Returns an error when facts, matching, actions, or output limits fail.
     pub fn execute_with_observer(
         &self,
-        facts: impl IntoFacts,
+        facts: impl Input,
         observer: &mut impl Observer,
     ) -> Result<Decision, Error> {
-        self.execute_inner(facts, Some(observer), None)
+        self.run(facts, Hooks::Observe(observer))
     }
 
     /// Executes once, recording the reached patterns and policy selection.
     ///
     /// # Errors
     ///
-    /// Returns the same errors as [`Self::execute`] without a partial report.
-    pub fn explain(&self, facts: impl IntoFacts) -> Result<explain::Report<'_>, Error> {
+    /// Returns the original error and the reached pattern steps, without a decision.
+    pub fn explain(&self, facts: impl Input) -> Result<explain::Report<'_>, explain::Failure> {
         let mut trace = explain::Trace::new(&self.plan);
-        let decision = self.execute_inner(facts, None, Some(&mut trace))?;
-        Ok(trace.finish(decision))
+        match self.run(facts, Hooks::Explain(&mut trace)) {
+            Ok(decision) => Ok(trace.finish(decision)),
+            Err(error) => Err(trace.fail(error)),
+        }
     }
 
-    fn execute_inner<'a>(
-        &'a self,
-        facts: impl IntoFacts,
-        mut observer: Option<&mut dyn Observer>,
-        mut trace: Option<&mut explain::Trace<'a>>,
-    ) -> Result<Decision, Error> {
+    fn run<'a>(&'a self, facts: impl Input, hooks: Hooks<'_, 'a>) -> Result<Decision, Error> {
         let facts = facts
             .into_facts()
             .map_err(|error| error.at(Phase::Fact, "facts"))?;
-        if facts.len() > self.limits.max_facts {
-            return Err(resource_limit_error(
-                "facts",
-                self.limits.max_facts,
-                facts.len(),
-            ));
-        }
-        runtime::validate_facts(&facts)?;
-        for (index, fact) in facts.iter().enumerate() {
-            runtime::validate_fact_bytes(fact, self.limits.max_fact_bytes)
-                .map_err(|error| error.at(Phase::Fact, format!("facts[{index}].data")))?;
-        }
-        if let Some(observer) = observer.as_deref_mut() {
-            observer.on_start(self.plan.id(), facts.len());
-        }
-        let mut ctx = runtime::Context::new(
-            facts,
-            self.limits,
-            std::sync::Arc::clone(self.plan.payloads()),
-        );
-        let (hits, match_stats) =
-            runtime::r#match(self.plan.rules(), &ctx, &self.limits, trace.as_deref_mut())
-                .inspect_err(|error| notify_error(&mut observer, error))?;
-        ctx.set_match_stats(
-            self.plan.rules().len(),
-            self.plan.rules().iter().map(|rule| rule.when.len()).sum(),
-            hits.len(),
-            match_stats.visits,
-            match_stats.bindings,
-        );
-        let hits = runtime::apply_policy(hits, self.plan.policy())
-            .inspect_err(|error| notify_error(&mut observer, error))?;
-        if let Some(trace) = trace {
-            trace.select(hits.iter().map(|hit| hit.sequence));
-        }
-        if let Some(observer) = observer.as_deref_mut() {
-            for hit in &hits {
-                observer.on_hit(&hit.rule_id);
-            }
-        }
-        let execution = match observer.as_deref_mut() {
-            Some(observer) => runtime::execute_hits(self.plan.rules(), &hits, ctx, Some(observer)),
-            None => runtime::execute_hits(self.plan.rules(), &hits, ctx, None),
-        };
-        let ctx = match execution {
-            Ok(ctx) => ctx,
-            Err(error) => {
-                notify_error(&mut observer, &error);
-                return Err(error);
-            }
-        };
-        let decision = ctx
-            .into_decision(
-                self.plan.id().to_owned(),
-                self.plan.version().map(ToOwned::to_owned),
-            )
-            .inspect_err(|error| notify_error(&mut observer, error))?;
-        if let Some(observer) = observer {
-            observer.on_complete(&decision.stats);
-        }
-        Ok(decision)
-    }
-}
-
-fn notify_error(observer: &mut Option<&mut dyn Observer>, error: &Error) {
-    if let Some(observer) = observer.as_deref_mut() {
-        observer.on_error(error);
+        runtime::run(&self.plan, &self.limits, facts, hooks)
     }
 }
 
@@ -125,7 +59,7 @@ fn notify_error(observer: &mut Option<&mut dyn Observer>, error: &Error) {
 /// # Errors
 ///
 /// Returns an error when engine construction or execution fails.
-pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Decision, Error> {
+pub fn evaluate(input: impl AsRef<str>, facts: impl Input) -> Result<Decision, Error> {
     Engine::from_json(input)?.execute(facts)
 }
 
@@ -137,7 +71,7 @@ pub fn evaluate(input: impl AsRef<str>, facts: impl IntoFacts) -> Result<Decisio
 /// when a configured resource limit is exceeded.
 pub fn evaluate_with_limits(
     input: impl AsRef<str>,
-    facts: impl IntoFacts,
+    facts: impl Input,
     limits: crate::Limits,
 ) -> Result<Decision, Error> {
     Engine::from_json_with_limits(input, limits)?.execute(facts)

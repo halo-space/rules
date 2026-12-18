@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use flows::{
-    BoxFuture, Completion, Context, Emit, Error, ErrorCode, Message, Outcome, Plan, Registry,
-    Route, Runner, decision, flow,
+    BoxFuture, Completion, Context, Emit, Error, Message, Outcome, Plan, Registry, Route, Runner,
+    decision, error::Code, flow,
 };
 use serde_json::{Value, json};
 
@@ -27,18 +27,18 @@ fn registration_preserves_the_first_binding() -> Result<(), Error> {
     let mut registry = Registry::new();
     for kind in ["", " task"] {
         let error = registry.bind(kind, [], finish).expect_err("invalid kind");
-        assert_eq!(error.code(), ErrorCode::InvalidDefinition);
+        assert_eq!(error.code(), Code::InvalidDefinition);
     }
     let error = registry
         .bind("task", ["next "], finish)
         .expect_err("invalid route");
-    assert_eq!(error.code(), ErrorCode::InvalidDefinition);
+    assert_eq!(error.code(), Code::InvalidDefinition);
 
     registry.bind("task", [], finish)?;
     let error = registry
-        .register("task", decision::Factory)
+        .register("task", decision::Factory::default())
         .expect_err("duplicate kind");
-    assert_eq!(error.code(), ErrorCode::DuplicateComponent);
+    assert_eq!(error.code(), Code::DuplicateComponent);
     let runner = Runner::new(plan(&registry, &json!({}))?);
     drop(registry);
     let message = Message::new(json!("original"));
@@ -50,7 +50,7 @@ fn registration_preserves_the_first_binding() -> Result<(), Error> {
     let error = registry
         .bind(decision::KIND, [], finish)
         .expect_err("duplicate kind");
-    assert_eq!(error.code(), ErrorCode::DuplicateComponent);
+    assert_eq!(error.code(), Code::DuplicateComponent);
     Ok(())
 }
 
@@ -68,7 +68,7 @@ fn functions_reject_unused_config() -> Result<(), Error> {
         json!(0),
     ] {
         let error = plan(&registry, &config).expect_err("config requires a factory");
-        assert_eq!(error.code(), ErrorCode::InvalidConfiguration);
+        assert_eq!(error.code(), Code::InvalidConfiguration);
         assert_eq!(error.node(), Some("first"));
         assert_eq!(error.step(), None);
     }
@@ -80,12 +80,12 @@ fn functions_obey_route_contracts() -> Result<(), Error> {
     let mut registry = Registry::new();
     registry.bind("task", ["next", "next"], finish)?;
     let error = plan(&registry, &Value::Null).expect_err("duplicate route");
-    assert_eq!(error.code(), ErrorCode::InvalidConfiguration);
+    assert_eq!(error.code(), Code::InvalidConfiguration);
 
     let mut registry = Registry::new();
     registry.bind("task", ["next"], finish)?;
     let error = plan(&registry, &Value::Null).expect_err("missing edge in strict mode");
-    assert_eq!(error.code(), ErrorCode::InvalidDefinition);
+    assert_eq!(error.code(), Code::InvalidDefinition);
 
     let mut registry = Registry::new();
     registry.bind("task", [], |_, message| {
@@ -99,7 +99,7 @@ fn functions_obey_route_contracts() -> Result<(), Error> {
     let runner = Runner::new(plan(&registry, &Value::Null)?);
     let error =
         pollster::block_on(runner.run(Message::new(Value::Null))).expect_err("undeclared emission");
-    assert_eq!(error.code(), ErrorCode::UnsupportedRoute);
+    assert_eq!(error.code(), Code::UnsupportedRoute);
     assert_eq!(error.node(), Some("first"));
     assert_eq!(error.step(), Some(1));
     Ok(())
@@ -124,7 +124,7 @@ fn captured_state_is_shared_and_context_is_per_run() -> Result<(), Error> {
             assert_eq!(ctx.step(), 2);
             assert_eq!(ctx.node_id(), "end");
             if ctx.get("tenant") != Some(message.payload()) {
-                return Err(Error::new(ErrorCode::InvalidMessage, "tenant mismatch"));
+                return Err(Error::new(Code::InvalidMessage, "tenant mismatch"));
             }
             Ok(Outcome::Complete(message))
         })
@@ -144,7 +144,7 @@ fn captured_state_is_shared_and_context_is_per_run() -> Result<(), Error> {
         [Completion::Complete { .. }]
     ));
     let error = pollster::block_on(runner.run(Message::new("a"))).expect_err("missing tenant");
-    assert_eq!(error.code(), ErrorCode::InvalidMessage);
+    assert_eq!(error.code(), Code::InvalidMessage);
     assert_eq!(error.node(), Some("end"));
     assert_eq!(error.step(), Some(2));
     assert_eq!(calls.load(Ordering::Relaxed), 2);

@@ -1,4 +1,4 @@
-use rules::{Engine, ErrorCode, Fact, Limits};
+use rules::{Engine, Fact, Limits, error::Code};
 use serde_json::json;
 
 #[test]
@@ -301,7 +301,7 @@ fn heterogeneous_join_keys_fall_back_and_preserve_type_errors() {
         ])
         .expect_err("heterogeneous keys must use strict expression evaluation");
 
-    assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    assert_eq!(error.code(), &Code::ExpressionEvaluation);
     assert_eq!(error.rule_id(), Some("strict_join"));
 }
 

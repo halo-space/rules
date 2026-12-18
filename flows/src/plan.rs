@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+use serde_json::Value;
+
 use crate::{Component, Error, Limits, Registry, Route};
 
 mod targets;
@@ -47,6 +49,29 @@ impl Plan {
         limits: Limits,
     ) -> Result<Self, Error> {
         crate::compile::from_json(input.as_ref(), registry, limits)
+    }
+
+    /// Builds a graph from an owned JSON value.
+    /// Use [`Self::from_json`] when duplicate source keys must be rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid graph, configuration or resource limit.
+    pub fn from_value(value: Value, registry: &Registry) -> Result<Self, Error> {
+        Self::from_value_with_limits(value, registry, Limits::default())
+    }
+
+    /// Builds a graph using compact JSON bytes for the definition limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid graph, configuration or resource limit.
+    pub fn from_value_with_limits(
+        value: Value,
+        registry: &Registry,
+        limits: Limits,
+    ) -> Result<Self, Error> {
+        crate::compile::from_value(value, registry, limits)
     }
 
     #[must_use]

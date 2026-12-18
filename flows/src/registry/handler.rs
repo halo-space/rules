@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::Registry;
 use crate::flow::Context;
-use crate::{BoxFuture, Component, Error, ErrorCode, Factory, Message, Route};
+use crate::{BoxFuture, Component, Error, Factory, Message, Route, error::Code};
 
 impl Registry {
     /// Binds an async handler shared by all nodes of this kind.
@@ -41,7 +41,7 @@ impl Factory for Bound {
             return Ok(Arc::clone(&self.0));
         }
         Err(Error::new(
-            ErrorCode::InvalidConfiguration,
+            Code::InvalidConfiguration,
             "function nodes do not accept configuration",
         ))
     }

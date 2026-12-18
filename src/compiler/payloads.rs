@@ -1,20 +1,17 @@
-use crate::model::Payloads;
-use crate::model::deps::{Binding, Deps};
-
 use serde_json::Value;
 
-use super::Compiler;
-use crate::error::{Error, ErrorCode, Phase};
+use crate::error::{Code, Error, Phase};
 use crate::expression::{self, Scope};
+use crate::model::Payloads;
+use crate::model::deps::{Binding, Deps};
 use crate::model::raw::Payload;
-use crate::size::Budget;
+
+use super::{Compiler, names};
 
 pub(super) fn prepare(declarations: Vec<Payload>, compiler: &Compiler) -> Result<Payloads, Error> {
-    let limits = &compiler.limits;
-    let calls = expression::Calls::new(limits);
-    let mut scope = Scope::new().with_calls(&calls);
+    let (phase, mut retained) = expression::Budget::prepare(&compiler.limits);
+    let mut scope = Scope::new(&phase);
     let mut bindings = Vec::with_capacity(declarations.len());
-    let mut budget = Budget::new("payload bytes", limits.max_payload_bytes);
     for (index, declaration) in declarations.into_iter().enumerate() {
         let Payload {
             name,
@@ -24,7 +21,7 @@ pub(super) fn prepare(declarations: Vec<Payload>, compiler: &Compiler) -> Result
         } = declaration;
         if !expression::is_identifier(&name) || scope.contains(&name) {
             return Err(Error::new(
-                ErrorCode::InvalidSchema,
+                Code::InvalidSchema,
                 format!("invalid or duplicate payload name `{name}`"),
             )
             .at(Phase::Compile, format!("payloads[{index}].name")));
@@ -39,7 +36,7 @@ pub(super) fn prepare(declarations: Vec<Payload>, compiler: &Compiler) -> Result
             }
             _ => {
                 return Err(Error::new(
-                    ErrorCode::InvalidSchema,
+                    Code::InvalidSchema,
                     format!("payload `{name}` must provide exactly one of value or expression"),
                 )
                 .at(Phase::Compile, format!("payloads[{index}]")));
@@ -51,20 +48,20 @@ pub(super) fn prepare(declarations: Vec<Payload>, compiler: &Compiler) -> Result
                 "string" | "number" | "boolean" | "object" | "array" | "null"
             ) {
                 return Err(Error::new(
-                    ErrorCode::InvalidSchema,
+                    Code::InvalidSchema,
                     format!("unknown payload type `{kind}`"),
                 )
                 .at(Phase::Compile, format!("payloads[{index}].type")));
             }
             if expression::type_name(&value) != kind {
                 return Err(Error::new(
-                    ErrorCode::InvalidSchema,
+                    Code::InvalidSchema,
                     format!("payload `{name}` does not match declared type `{kind}`"),
                 )
                 .at(Phase::Compile, format!("payloads[{index}].{field}")));
             }
         }
-        budget
+        retained
             .charge(&value)
             .map_err(|error| error.at(Phase::Compile, format!("payloads[{index}].{field}")))?;
         bindings.push(Binding {
@@ -74,30 +71,20 @@ pub(super) fn prepare(declarations: Vec<Payload>, compiler: &Compiler) -> Result
         scope.insert(name, value);
     }
     Ok(Payloads {
+        bytes: retained.used(),
         values: scope.into_values(),
         declarations: bindings,
     })
 }
 
 fn eval(source: &str, scope: &Scope<'_>, compiler: &Compiler) -> Result<(Value, Deps), Error> {
-    let limits = &compiler.limits;
     let expr = compiler.parse(source)?;
-    let mut missing = None;
-    expression::visit(&expr, &mut |node| {
-        if let expression::Expr::Path(path) = node
-            && missing.is_none()
-            && !scope.contains(&path.root)
-        {
-            missing = Some(&path.root);
-        }
-    });
-    if let Some(name) = missing {
+    if let Some(name) = names::unknown(&expr, |name| scope.contains(name)) {
         return Err(Error::new(
-            ErrorCode::UnknownPatternReference,
+            Code::UnknownPatternReference,
             format!("undeclared or later payload `{name}`"),
         ));
     }
-    let value = expression::prepare(&expr, scope, limits.max_payload_bytes)?;
-    crate::size::check_depth(&value, 0, limits.max_expression_depth, "payload depth")?;
+    let value = expression::evaluate(&expr, scope)?;
     Ok((value, Deps::expression(&expr)))
 }

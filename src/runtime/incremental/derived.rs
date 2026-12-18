@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::limits::resource_limit_error;
 
 use super::super::memory::FactHandle;
@@ -345,9 +345,9 @@ impl State<'_> {
         let additional = records.dependencies.additional_evaluation(&key);
         let mut next = self
             .usage
-            .with_dependencies(additional, self.limits.max_dependencies)?;
+            .with_dependencies(additional, self.bounds.dependencies)?;
         if is_new {
-            next = next.with_evaluation(self.limits.max_evaluations)?;
+            next = next.with_evaluation(self.bounds.evaluations)?;
         }
 
         let records = &mut self.derived[path.0];
@@ -405,7 +405,7 @@ impl State<'_> {
             .additional_frontier(&key, frontier.stopped_at());
         let mut next = match self
             .usage
-            .with_dependencies(additional, self.limits.max_dependencies)
+            .with_dependencies(additional, self.bounds.dependencies)
         {
             Ok(next) => next,
             Err(error) => {
@@ -414,7 +414,7 @@ impl State<'_> {
             }
         };
         if is_new {
-            next = match next.with_frontier(self.limits.max_frontiers) {
+            next = match next.with_frontier(self.bounds.frontiers) {
                 Ok(next) => next,
                 Err(error) => {
                     self.restore_frontier_state(path, key, previous, before)?;
@@ -496,13 +496,13 @@ fn checked_increment(current: usize, maximum: usize, resource: &str) -> Result<u
 }
 
 fn invariant(message: &str) -> Error {
-    Error::new(ErrorCode::InvalidFact, message)
+    Error::new(Code::InvalidFact, message)
 }
 
 #[cfg(test)]
 mod tests {
     use super::Usage;
-    use crate::ErrorCode;
+    use crate::error::Code;
 
     #[test]
     fn aggregate_dependency_overflow_returns_resource_error() {
@@ -515,6 +515,6 @@ mod tests {
             .with_dependencies(1, usize::MAX)
             .expect_err("overflow should fail");
 
-        assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+        assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     }
 }

@@ -30,26 +30,26 @@ The root pipeline containers SHALL remain named `Raw`, `Typed`, `Compiled`, and
 
 ### Requirement: error variants use natural names
 
-Public `ErrorCode` variants SHALL use natural Rust condition names and SHALL NOT
-repeat `Error` inside `ErrorCode`.
+In each crate, public `error::Code` variants SHALL use natural Rust condition names and SHALL NOT
+repeat `Error` in variant names.
 
 #### Scenario: expression evaluation fails
 
 - GIVEN an expression fails during runtime evaluation
 - WHEN its error code is inspected
-- THEN the variant is `ExpressionEvaluation`
+- THEN the variant is `rules::error::Code::ExpressionEvaluation`
 - AND no `ExpressionEvalError` compatibility variant exists
 
 ### Requirement: execution behavior is unchanged
 
-Naming changes SHALL NOT alter JSON contracts, matching, policy, action, cache,
-or decision semantics.
+The naming change SHALL preserve rule input syntax, matching, policy selection,
+action semantics and caching. Only the agreed decision field names and their
+serialized size SHALL change in output.
 
 #### Scenario: existing rules execute
 
-- GIVEN an existing valid rule definition and facts
-- WHEN it is loaded and executed after the rename
-- THEN its Decision is unchanged
+- **WHEN** a rule containing an `invoke` action runs within the decision byte limit
+- **THEN** the action produces the same command contents and the host retains responsibility for dispatch
 
 ### Requirement: domain modes use explicit types
 
@@ -300,7 +300,7 @@ Both packages SHALL use one duplicate-key rejecting JSON parser. Their packaged 
 
 ### Requirement: Independent consumer checks
 
-The workspace SHALL verify local dependencies, the documented registry release and the packaged candidates independently. The halo-flows package SHALL export flows and depend on halo-rules 0.3.
+The workspace SHALL verify local dependencies, the documented registry release and the packaged candidates independently. The halo-flows package SHALL export flows and depend on the matching workspace version of halo-rules. Registry examples SHALL reference published releases independently of the local candidate versions.
 
 #### Scenario: Registry quick start
 
@@ -311,3 +311,41 @@ The workspace SHALL verify local dependencies, the documented registry release a
 
 - **WHEN** both candidates are packaged before upload
 - **THEN** independent projects run the packaged README examples using the archives and resolve the Flow dependency to the packaged rules candidate
+
+### Requirement: Independent scan storage
+
+Ordinary execution SHALL reuse its dense input vector and SHALL NOT hold revisions, tombstones or incremental-only configuration. The experimental matcher SHALL keep revision overflow protection, stable handles and rollback with private bounds for evaluations, frontiers and dependencies.
+
+#### Scenario: Independent memory
+
+- **WHEN** the same facts are used for a scan and an incremental replay
+- **THEN** the scan preserves input order without allocating revision slots and the replay retains the original mutation limits
+
+### Requirement: Runtime ownership
+
+An execution context SHALL own only the live facts, access to prepared values and a fresh evaluation budget. A separate collector SHALL own staged results and enforce output count and byte budgets. Public naming changes SHALL be reviewed for Rust and JSON impact before adoption.
+
+#### Scenario: An assignment changes the final shape
+
+- **WHEN** an action changes the size of a fact
+- **THEN** staged items are charged once, final JSON includes the resulting facts and a failure exposes no partial decision
+
+### Requirement: Minimum toolchain verification
+
+CI SHALL run an independent consumer of both workspace crates with their declared minimum Rust version separately from stable workspace verification.
+
+#### Scenario: Local candidate dependencies
+
+- **WHEN** the minimum-version job runs
+- **THEN** it compiles the local libraries, runs the client and verifies the Flow and rule integrations
+
+### Requirement: Concise public types
+
+Each crate SHALL provide its own `error::Code`. Rule inputs SHALL implement
+`rules::fact::Input` using `into_facts()`. Assignment and command records SHALL
+be `rules::Update` and `rules::Command`. Replaced names SHALL have no aliases.
+
+#### Scenario: Custom input and typed output
+
+- **WHEN** a client executes a custom input, a single Fact or a vector of facts
+- **THEN** it can read typed updates and commands and inspect both error domains separately

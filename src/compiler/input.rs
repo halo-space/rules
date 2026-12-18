@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode, Phase};
+use crate::error::{Code, Error, Phase};
 use crate::limits::{Limits, resource_limit_error};
 use crate::model::Raw;
 
@@ -12,7 +12,7 @@ use super::validation;
 pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
     if !raw.schema.is_current() {
         return Err(Error::new(
-            ErrorCode::InvalidSchema,
+            Code::InvalidSchema,
             format!("unsupported schema version: {}", raw.schema.as_str()),
         )
         .at(Phase::Compile, "schemaVersion"));
@@ -20,20 +20,20 @@ pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
 
     if raw.id.trim().is_empty() {
         return Err(
-            Error::new(ErrorCode::InvalidSchema, "rule set id is empty").at(Phase::Compile, "id")
+            Error::new(Code::InvalidSchema, "rule set id is empty").at(Phase::Compile, "id")
         );
     }
 
     if raw.mode.as_deref().unwrap_or("stateless") != "stateless" {
         return Err(
-            Error::new(ErrorCode::InvalidSchema, "only stateless mode is supported")
+            Error::new(Code::InvalidSchema, "only stateless mode is supported")
                 .at(Phase::Compile, "mode"),
         );
     }
 
     if !raw.imports.is_empty() {
         return Err(
-            Error::new(ErrorCode::InvalidSchema, "imports are not supported yet")
+            Error::new(Code::InvalidSchema, "imports are not supported yet")
                 .at(Phase::Compile, "imports"),
         );
     }
@@ -43,12 +43,12 @@ pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
     let mut rule_ids = HashSet::new();
     for (index, rule) in raw.rules.iter().enumerate() {
         if rule.id.trim().is_empty() {
-            return Err(Error::new(ErrorCode::InvalidSchema, "rule id is empty")
+            return Err(Error::new(Code::InvalidSchema, "rule id is empty")
                 .at(Phase::Compile, format!("rules[{index}].id")));
         }
         if !rule_ids.insert(&rule.id) {
             return Err(Error::new(
-                ErrorCode::DuplicateRuleId,
+                Code::DuplicateRuleId,
                 format!("duplicate rule id: {}", rule.id),
             )
             .with_rule_id(rule.id.clone())
@@ -59,7 +59,7 @@ pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
     for (index, rule) in raw.rules.iter().enumerate() {
         if rule.when.is_empty() {
             return Err(Error::new(
-                ErrorCode::InvalidSchema,
+                Code::InvalidSchema,
                 format!("rule `{}` must contain at least one pattern", rule.id),
             )
             .with_rule_id(rule.id.clone())
@@ -76,7 +76,7 @@ pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
             || rule.no_loop == Some(true)
         {
             return Err(Error::new(
-                ErrorCode::InvalidSchema,
+                Code::InvalidSchema,
                 format!("rule `{}` uses unsupported runtime options", rule.id),
             )
             .with_rule_id(rule.id.clone())

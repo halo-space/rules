@@ -1,6 +1,7 @@
-use crate::error::{Error, ErrorCode};
+use crate::Fact;
+use crate::error::{Code, Error};
 use crate::limits::{Limits, resource_limit_error};
-use crate::model::{Fact, Plan};
+use crate::model::Plan;
 
 use super::Context;
 use super::incremental::Matches;
@@ -34,7 +35,7 @@ impl ScanOracle {
                     existing.fact_type == fact.fact_type && existing.id == fact.id
                 }) else {
                     return Err(Error::new(
-                        ErrorCode::InvalidFact,
+                        Code::InvalidFact,
                         format!(
                             "oracle update target not found: {}:{}",
                             fact.fact_type, fact.id
@@ -49,7 +50,7 @@ impl ScanOracle {
                     .position(|fact| fact.fact_type == fact_type && fact.id == id)
                 else {
                     return Err(Error::new(
-                        ErrorCode::InvalidFact,
+                        Code::InvalidFact,
                         format!("oracle retract target not found: {fact_type}:{id}"),
                     ));
                 };
@@ -71,14 +72,10 @@ impl ScanOracle {
             ));
         }
 
-        let ctx = Context::new(
-            self.facts.clone(),
-            *limits,
-            std::sync::Arc::clone(plan.payloads()),
-        );
+        let ctx = Context::new(self.facts.clone(), limits, plan.payloads());
         let (hits, _) = r#match(plan.rules(), &ctx, limits, None)?;
         let hits = apply_policy(hits, plan.policy())?;
-        Matches::from_hits(&hits, ctx.memory())
+        Matches::from_hits(&hits, |handle| ctx.memory.fact(handle))
     }
 }
 
@@ -87,9 +84,9 @@ mod tests {
     use serde_json::json;
 
     use super::{FactChange, ScanOracle};
+    use crate::Fact;
     use crate::compiler;
     use crate::limits::Limits;
-    use crate::model::Fact;
 
     const RULES: &str = r#"
     {
@@ -222,7 +219,7 @@ mod tests {
             .snapshot(&plan, &Limits::default())
             .expect_err("strict expression should fail");
 
-        assert_eq!(error.code(), &crate::ErrorCode::ExpressionEvaluation);
+        assert_eq!(error.code(), &crate::error::Code::ExpressionEvaluation);
         assert_eq!(error.rule_id(), Some("strict_rule"));
         assert!(error.message().contains("must evaluate to boolean"));
     }

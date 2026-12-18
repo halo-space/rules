@@ -16,13 +16,13 @@ pub(super) fn run(
     budget: &mut Budget,
 ) -> Result<Vec<Bindings>, Error> {
     let mut selected = Vec::new();
-    let mut scope = Scope::with(stage.payloads).with_calls(stage.calls);
+    let mut scope = Scope::with(stage.payloads, stage.budget);
     'candidate: for &handle in stage.candidates {
         budget.visit_candidate()?;
         let fact = stage
             .memory
             .fact(handle)
-            .ok_or_else(|| Error::new(crate::ErrorCode::InvalidFact, "unknown candidate"))?;
+            .ok_or_else(|| Error::new(crate::error::Code::InvalidFact, "unknown candidate"))?;
         scope.insert_fact(&stage.pattern.binding, fact);
         for predicate in &condition.predicates {
             let Predicate::Alpha(expr) = predicate else {

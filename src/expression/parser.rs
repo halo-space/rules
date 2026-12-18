@@ -3,21 +3,38 @@ use serde_json::Value;
 use super::Functions;
 use super::ast::{BinaryOp, Expr, Path, Segment, UnaryOp};
 use super::lexer::{Token, TokenKind, lex};
-use crate::error::{Error, ErrorCode};
-use crate::limits::Limits;
+use crate::error::{Code, Error};
+use crate::limits::{Limits, resource_limit_error};
 
-pub(crate) fn parse(input: &str, limits: &Limits, functions: &Functions) -> Result<Expr, Error> {
+fn tokens(input: &str, limits: &Limits) -> Result<Vec<Token>, Error> {
     if input.len() > limits.max_expression_bytes {
-        return Err(limit_error(
+        return Err(resource_limit_error(
             "expression bytes",
             limits.max_expression_bytes,
             input.len(),
         ));
     }
 
-    let tokens = lex(input, limits.max_expression_tokens)?;
+    lex(input, limits.max_expression_tokens)
+}
+
+pub(crate) fn parse(input: &str, limits: &Limits, functions: &Functions) -> Result<Expr, Error> {
+    let tokens = tokens(input, limits)?;
     let mut parser = Parser::new(tokens, limits, functions);
     parser.parse()
+}
+
+/// Parse a standalone writable path without accepting arbitrary expressions.
+pub(crate) fn path(input: &str, limits: &Limits) -> Result<Path, Error> {
+    let tokens = tokens(input, limits)?;
+    let functions = Functions::default();
+    let mut parser = Parser::new(tokens, limits, &functions);
+    let TokenKind::Identifier(root) = parser.advance().kind else {
+        return Err(parse_error("expected binding"));
+    };
+    let path = parser.parse_path(root)?;
+    parser.expect_eof()?;
+    Ok(path)
 }
 
 struct Parsed {
@@ -186,6 +203,11 @@ impl<'a> Parser<'a> {
         }
         if self.matches(&TokenKind::Minus) {
             let parsed = self.nested(Parser::parse_unary)?;
+            if let Expr::Literal(Value::Number(number)) = &parsed.expr
+                && number.as_u64().is_some_and(|n| n > i64::MIN.unsigned_abs())
+            {
+                return Err(parse_error("integer literal is outside JSON range"));
+            }
             return self.unary(UnaryOp::Neg, parsed);
         }
 
@@ -212,10 +234,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_path_or_call(&mut self, root: String) -> Result<Parsed, Error> {
+    fn parse_path(&mut self, root: String) -> Result<Path, Error> {
         let mut fields = Vec::new();
         let mut optional = Vec::new();
-        let mut indexed = false;
         let mut safe_next = false;
 
         loop {
@@ -243,7 +264,6 @@ impl<'a> Parser<'a> {
                     }
                 }
             } else if self.matches(&TokenKind::LeftBracket) {
-                indexed = true;
                 let segment = match self.advance().kind {
                     TokenKind::Number(number) => {
                         let text = number.to_string();
@@ -268,8 +288,27 @@ impl<'a> Parser<'a> {
             }
         }
 
+        if safe_next {
+            return Err(parse_error("expected path segment after `?.`"));
+        }
+        Ok(Path {
+            root,
+            fields,
+            optional,
+        })
+    }
+
+    fn parse_path_or_call(&mut self, root: String) -> Result<Parsed, Error> {
+        let path = self.parse_path(root)?;
         if self.matches(&TokenKind::LeftParen) {
-            if indexed || optional.iter().any(|safe| *safe) {
+            let Path {
+                root,
+                fields,
+                optional,
+            } = path;
+            if fields.iter().any(|s| !matches!(s, Segment::Field(_)))
+                || optional.iter().any(|safe| *safe)
+            {
                 return Err(parse_error(
                     "function names cannot contain optional or index access",
                 ));
@@ -296,14 +335,7 @@ impl<'a> Parser<'a> {
             return self.collection(args, |args| Expr::Call { function, args });
         }
 
-        if safe_next {
-            return Err(parse_error("expected path segment after `?.`"));
-        }
-        self.leaf(Expr::Path(Path {
-            root,
-            fields,
-            optional,
-        }))
+        self.leaf(Expr::Path(path))
     }
 
     fn parse_items(&mut self, closing: &TokenKind) -> Result<Vec<Parsed>, Error> {
@@ -360,31 +392,33 @@ impl<'a> Parser<'a> {
     }
 
     fn node(&mut self, expr: Expr, depth: usize) -> Result<Parsed, Error> {
-        let attempted = self
-            .nodes
-            .checked_add(1)
-            .ok_or_else(|| limit_error("expression AST nodes", self.max_nodes, usize::MAX))?;
+        let attempted = self.nodes.checked_add(1).ok_or_else(|| {
+            resource_limit_error("expression AST nodes", self.max_nodes, usize::MAX)
+        })?;
         if attempted > self.max_nodes {
-            return Err(limit_error(
+            return Err(resource_limit_error(
                 "expression AST nodes",
                 self.max_nodes,
                 attempted,
             ));
         }
         if depth > self.max_depth {
-            return Err(limit_error("expression AST depth", self.max_depth, depth));
+            return Err(resource_limit_error(
+                "expression AST depth",
+                self.max_depth,
+                depth,
+            ));
         }
         self.nodes = attempted;
         Ok(Parsed { expr, depth })
     }
 
     fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {
-        let attempted = self
-            .nesting
-            .checked_add(1)
-            .ok_or_else(|| limit_error("expression parser nesting", self.max_depth, usize::MAX))?;
+        let attempted = self.nesting.checked_add(1).ok_or_else(|| {
+            resource_limit_error("expression parser nesting", self.max_depth, usize::MAX)
+        })?;
         if attempted > self.max_depth {
-            return Err(limit_error(
+            return Err(resource_limit_error(
                 "expression parser nesting",
                 self.max_depth,
                 attempted,
@@ -442,19 +476,12 @@ impl<'a> Parser<'a> {
 fn next_depth(depth: usize) -> Result<usize, Error> {
     depth.checked_add(1).ok_or_else(|| {
         Error::new(
-            ErrorCode::ResourceLimitExceeded,
+            Code::ResourceLimitExceeded,
             "expression AST depth cannot be represented",
         )
     })
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::ExpressionParse, message)
-}
-
-fn limit_error(resource: &str, maximum: usize, attempted: usize) -> Error {
-    Error::new(
-        ErrorCode::ResourceLimitExceeded,
-        format!("{resource} limit exceeded: maximum {maximum}, attempted {attempted}"),
-    )
+    Error::new(Code::ExpressionParse, message)
 }

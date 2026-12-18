@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use flows::{Context, ErrorCode, run::Cancellation};
+use flows::{Context, error::Code, run::Cancellation};
 use pollster::block_on;
 
 use super::*;
@@ -36,7 +36,7 @@ fn admitted_peers_settle_and_the_first_logical_error_wins() -> Result<(), Error>
         let calls = calls.clone();
         Box::pin(async move {
             calls.visit(ctx.step()).await;
-            Err(Error::new(ErrorCode::ComponentExecution, "failed"))
+            Err(Error::new(Code::ComponentExecution, "failed"))
         })
     })?;
     registry.bind("end", [], |_, _| panic!("no downstream work"))?;
@@ -69,7 +69,7 @@ fn cancellation_before_a_peer_starts_prevents_its_call_and_dispatch() -> Result<
         options(3).with_cancellation(token),
     ))
     .expect_err("cancelled");
-    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert_eq!(error.code(), Code::Cancelled);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(error.node(), Some("a"));
     Ok(())
@@ -89,14 +89,14 @@ fn admission_checks_width_deadline_and_remaining_steps() -> Result<(), Error> {
             .expect_err("blocked")
     };
     let error = run(options(4));
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), None);
     let error = run(options(2).with_deadline(Instant::now()));
-    assert_eq!(error.code(), ErrorCode::DeadlineExceeded);
+    assert_eq!(error.code(), Code::DeadlineExceeded);
     assert_eq!(error.node(), Some("start"));
     assert_eq!(probe.done(), Vec::<usize>::new());
     let error = run(options(3));
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("c"));
     assert_eq!(error.step(), Some(4));
     assert_eq!(probe.done(), [3, 2]);
@@ -158,7 +158,7 @@ fn combined_staging_overflow_precedes_an_individual_error() -> Result<(), Error>
     registry.bind("work", ["next"], |ctx, _| {
         Box::pin(async move {
             if ctx.step() == 2 {
-                return Err(Error::new(ErrorCode::ComponentExecution, "failed"));
+                return Err(Error::new(Code::ComponentExecution, "failed"));
             }
             send(Message::new("x".repeat(32)))
         })
@@ -171,8 +171,32 @@ fn combined_staging_overflow_precedes_an_individual_error() -> Result<(), Error>
     let runner = fan(registry, limits)?;
     let error = block_on(runner.run_with_options(Context::new(), Message::new(1), options(3)))
         .expect_err("overflow");
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert!(error.message().contains("staged bytes"));
+    Ok(())
+}
+
+#[test]
+fn fast_success_does_not_admit_more_calls_before_a_slow_failure() -> Result<(), Error> {
+    let starts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let calls = starts.clone();
+    let mut registry = Registry::new();
+    registry.bind("work", ["next"], move |ctx, message| {
+        calls.lock().expect("start log").push(ctx.step());
+        Box::pin(async move {
+            if ctx.step() == 3 {
+                pause().await;
+                return Err(Error::new(Code::ComponentExecution, "slow failure"));
+            }
+            send(message)
+        })
+    })?;
+    registry.bind("end", [], |_, _| panic!("downstream must not start"))?;
+    let runner = fan(registry, Limits::default())?;
+    let error = block_on(runner.run_with_options(Context::new(), Message::new(1), options(2)))
+        .expect_err("group must fail");
+    assert_eq!((error.node(), error.step()), (Some("b"), Some(3)));
+    assert_eq!(*starts.lock().expect("start log"), [2, 3]);
     Ok(())
 }

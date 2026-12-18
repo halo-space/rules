@@ -8,6 +8,7 @@ pub(crate) struct Plan {
     id: String,
     version: Option<String>,
     policy: Policy,
+    payload_bytes: usize,
     payloads: Arc<HashMap<String, Value>>,
     declarations: Vec<crate::model::deps::Binding>,
     rules: Vec<compiled::Rule>,
@@ -20,6 +21,7 @@ impl Plan {
             id: compiled.id,
             version: compiled.version,
             policy: compiled.policy,
+            payload_bytes: compiled.payloads.bytes,
             payloads: Arc::new(compiled.payloads.values),
             declarations: compiled.payloads.declarations,
             rules: compiled.rules,
@@ -49,6 +51,10 @@ impl Plan {
 
     pub(crate) fn disabled(&self) -> &[compiled::Disabled] {
         &self.disabled
+    }
+
+    pub(crate) const fn payload_bytes(&self) -> usize {
+        self.payload_bytes
     }
 
     pub(crate) fn payloads(&self) -> &Arc<HashMap<String, Value>> {

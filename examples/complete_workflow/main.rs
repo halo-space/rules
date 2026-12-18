@@ -46,7 +46,7 @@ fn verify_decision(decision: &Decision) {
     assert_eq!(matched, vec!["evaluate_order_risk", "record_user_signal"]);
     assert_eq!(decision.updates.len(), 1);
     assert_eq!(decision.events.len(), 2);
-    assert_eq!(decision.invocations.len(), 1);
+    assert_eq!(decision.commands.len(), 1);
 
     let order = decision
         .facts
@@ -67,8 +67,8 @@ fn consume_decision(decision: &Decision) {
         println!("  {} {}", event.name, event.payload);
     }
 
-    println!("invocations for the host command dispatcher:");
-    for invocation in &decision.invocations {
-        println!("  {} {}", invocation.name, invocation.args);
+    println!("commands for the host command dispatcher:");
+    for command in &decision.commands {
+        println!("  {} {}", command.name, command.args);
     }
 }

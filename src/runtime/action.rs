@@ -1,47 +1,59 @@
-use crate::error::Error;
+use serde_json::{Map, Value};
+
+use crate::error::{Error, Path};
 use crate::expression::evaluate;
-use crate::model::{Event, Invocation, compiled};
+use crate::model::{Command, Event, compiled};
 
 use super::bindings;
 use super::context::Context;
 use super::hit::Hit;
+use super::output::Output;
 use super::template;
 
 mod assign;
 
 pub(super) fn execute(
     action: &compiled::Action,
+    index: usize,
     hit: &Hit,
-    ctx: &mut Context,
+    ctx: &mut Context<'_>,
     vars: &[compiled::Var],
+    output: &mut Output<'_>,
 ) -> Result<(), Error> {
-    let scope = bindings::scope(
-        &hit.bindings,
-        ctx.memory(),
-        ctx.payloads(),
-        vars,
-        &ctx.calls,
-    )?;
+    let scope = bindings::scope(&hit.bindings, &ctx.memory, ctx.payloads, vars, &ctx.budget)?;
     match action {
         compiled::Action::Assign { target, value } => {
             let value = evaluate(value, &scope)?;
-            assign::execute(target, value, hit, ctx)
+            output.update(assign::execute(target, value, hit, &mut ctx.memory)?)
         }
         compiled::Action::Event { event, payload } => {
-            let payload = template::object(payload.as_ref(), &scope)?;
-            ctx.push_event(Event {
+            let mut item = Event {
+                rule_id: hit.rule_id.clone(),
                 name: event.clone(),
-                payload,
-            })
+                payload: Value::Object(Map::new()),
+            };
+            item.payload = template::object(
+                payload.as_ref(),
+                &scope,
+                output.preview(&item)?,
+                &Path::Action(hit.sequence, index, "payload"),
+            )?;
+            output.event(item)
         }
         compiled::Action::Invoke { name, args } => {
-            let args = template::object(args.as_ref(), &scope)?;
-            ctx.push_invocation(Invocation {
+            let mut item = Command {
                 name: name.clone(),
-                args,
+                args: Value::Object(Map::new()),
                 rule_id: hit.rule_id.clone(),
-                bindings: bindings::facts(hit, ctx.memory())?,
-            })
+                bindings: bindings::facts(hit, &ctx.memory)?,
+            };
+            item.args = template::object(
+                args.as_ref(),
+                &scope,
+                output.preview(&item)?,
+                &Path::Action(hit.sequence, index, "args"),
+            )?;
+            output.command(item)
         }
     }
 }

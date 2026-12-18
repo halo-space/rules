@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
-use crate::error::{Error, ErrorCode};
+use crate::Fact;
+use crate::error::{Code, Error};
 use crate::limits::resource_limit_error;
-use crate::model::Fact;
 
 use super::super::input::{validate_fact, validate_fact_bytes};
 use super::super::memory::{FactHandle, ReplaceError, Stored};
+use super::budget::Bounds;
 use super::layout::PathId;
 use super::lookup::{LookupChange, LookupError, LookupIndex, LookupSlot};
 use super::store::State;
@@ -72,18 +73,27 @@ impl<'a> State<'a> {
         limits: crate::Limits,
         facts: Vec<Fact>,
     ) -> Result<Self, Error> {
+        Self::bounded(index, limits, facts, Bounds::default())
+    }
+
+    pub(super) fn bounded(
+        index: &'a super::layout::Index,
+        limits: crate::Limits,
+        facts: Vec<Fact>,
+        bounds: Bounds,
+    ) -> Result<Self, Error> {
         if facts.len() > limits.max_facts {
             return Err(resource_limit_error("facts", limits.max_facts, facts.len()));
         }
 
-        let mut state = Self::empty(index, limits);
+        let mut state = Self::empty(index, limits, bounds);
         for fact in facts {
             validate_fact(&fact)?;
             validate_fact_bytes(&fact, limits.max_fact_bytes)?;
             let identity = (fact.fact_type.clone(), fact.id.clone());
             if state.identities.contains_key(&identity) {
                 return Err(Error::new(
-                    ErrorCode::DuplicateFactId,
+                    Code::DuplicateFactId,
                     format!("duplicate fact identity: {}:{}", identity.0, identity.1),
                 ));
             }
@@ -114,7 +124,7 @@ impl<'a> State<'a> {
         let fact_type = fact.fact_type.clone();
         if self.identities.contains_key(&identity) {
             return Err(Error::new(
-                ErrorCode::DuplicateFactId,
+                Code::DuplicateFactId,
                 format!("duplicate fact identity: {}:{}", identity.0, identity.1),
             ));
         }
@@ -158,7 +168,7 @@ impl<'a> State<'a> {
         let identity = (fact.fact_type.clone(), fact.id.clone());
         let handle = *self.identities.get(&identity).ok_or_else(|| {
             Error::new(
-                ErrorCode::InvalidFact,
+                Code::InvalidFact,
                 format!("update target not found: {}:{}", identity.0, identity.1),
             )
         })?;
@@ -211,7 +221,7 @@ impl<'a> State<'a> {
         let identity = (fact_type.to_owned(), id.to_owned());
         let handle = self.identities.remove(&identity).ok_or_else(|| {
             Error::new(
-                ErrorCode::InvalidFact,
+                Code::InvalidFact,
                 format!("retract target not found: {fact_type}:{id}"),
             )
         })?;
@@ -546,12 +556,12 @@ impl<'a> State<'a> {
 }
 
 fn invariant(message: &str) -> Error {
-    Error::new(ErrorCode::InvalidFact, message)
+    Error::new(Code::InvalidFact, message)
 }
 
 fn revision_limit_error() -> Error {
     Error::new(
-        ErrorCode::ResourceLimitExceeded,
+        Code::ResourceLimitExceeded,
         "fact revision limit exceeded: revision cannot advance beyond u64::MAX",
     )
 }

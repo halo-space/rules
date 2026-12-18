@@ -1,5 +1,5 @@
 use rules::error::Phase;
-use rules::{Engine, Error, ErrorCode, Fact};
+use rules::{Engine, Error, Fact, error::Code};
 use serde_json::{Value, json};
 
 fn compile(rule: &Value) -> Result<Engine, Error> {
@@ -67,6 +67,13 @@ fn errors_point_to_the_failing_var_even_in_a_dependency_chain() {
 #[test]
 fn invalid_targets_fail_before_execution_even_when_disabled() {
     for target in [
+        "o.price + 1",
+        "o.total-fee",
+        "o?.value",
+        "o['id']",
+        "o['type']",
+        "o['data']",
+        "(o.price)",
         "o.items[abc]",
         "o.items[]",
         "o.items[-1]",
@@ -82,7 +89,7 @@ fn invalid_targets_fail_before_execution_even_when_disabled() {
         let rule = json!({"id":"set","enabled":false,"when":[{"type":"order","as":"o"}],
             "then":[{"type":"assign","target":target,"value":"1"}]});
         let error = compile(&rule).expect_err(target);
-        assert_eq!(error.code(), &ErrorCode::ActionTargetNotFound);
+        assert_eq!(error.code(), &Code::ActionTargetNotFound);
         assert_eq!(error.rule_id(), Some("set"));
         assert_location(&error, Phase::Compile, "rules[1].then[0].target");
     }
@@ -107,28 +114,18 @@ fn compiled_indexes_check_the_current_container_and_keep_the_original_path() {
 #[test]
 fn var_declarations_reject_collisions_and_invalid_dependencies() {
     for (name, expr, code, field) in [
-        ("o", "1", ErrorCode::InvalidSchema, "name"),
-        ("not-valid", "1", ErrorCode::InvalidSchema, "name"),
-        ("previous", "1", ErrorCode::InvalidSchema, "name"),
-        ("new", " ", ErrorCode::InvalidSchema, "expression"),
+        ("o", "1", Code::InvalidSchema, "name"),
+        ("not-valid", "1", Code::InvalidSchema, "name"),
+        ("previous", "1", Code::InvalidSchema, "name"),
+        ("new", " ", Code::InvalidSchema, "expression"),
         (
             "new",
             "later",
-            ErrorCode::UnknownExpressionReference,
+            Code::UnknownExpressionReference,
             "expression",
         ),
-        (
-            "new",
-            "new",
-            ErrorCode::UnknownExpressionReference,
-            "expression",
-        ),
-        (
-            "new",
-            "p.qty",
-            ErrorCode::UnknownPatternReference,
-            "expression",
-        ),
+        ("new", "new", Code::UnknownExpressionReference, "expression"),
+        ("new", "p.qty", Code::UnknownPatternReference, "expression"),
     ] {
         let rule = json!({"id":"check","vars":[
             {"name":"previous","expression":"1"},
@@ -172,4 +169,66 @@ fn fact_limit_preserves_the_resource_and_input_path() {
     assert_eq!(location.phase(), Phase::Limit);
     assert_eq!(location.path(), "fact bytes");
     assert_eq!(error.path(), Some("facts[1].data"));
+}
+
+#[test]
+fn templates_keep_keys_indexes_and_the_original_rule() {
+    for (kind, field) in [("event", "payload"), ("invoke", "args")] {
+        for (expr, phase) in [
+            ("{{unknown.value}}", Phase::Compile),
+            ("bad {{o.amount + }}", Phase::Compile),
+            ("{{o.amount / 0}}", Phase::Action),
+            ("value={{o.amount / 0}}", Phase::Action),
+        ] {
+            let mut action = if kind == "event" {
+                json!({"type":"event","event":"seen"})
+            } else {
+                json!({"type":"invoke","name":"send"})
+            };
+            action[field] = json!({"detail":[{"a.b":{"price":expr}}]});
+            let result = compile(&json!({"id":"check","when":[{"type":"order","as":"o"}],
+                "then":[{"type":"event","event":"first"},action]}));
+            let error = if phase == Phase::Compile {
+                result.expect_err("invalid template")
+            } else {
+                result
+                    .expect("valid expression")
+                    .execute(Fact::new("order", "a", json!({"amount":10})))
+                    .expect_err("division")
+            };
+            assert_eq!(error.rule_id(), Some("check"));
+            assert_location(
+                &error,
+                phase,
+                &format!(r#"rules[1].then[1].{field}.detail[0]["a.b"].price"#),
+            );
+        }
+    }
+}
+
+#[test]
+fn template_budget_and_variable_locations_are_preserved() {
+    let mut rule = json!({"id":"vars","when":[{"type":"order","as":"o"}],
+        "vars":[{"name":"price","expression":"o.amount / 0"}],
+        "then":[{"type":"event","event":"fee","payload":{"detail":[{"price":"{{price}}"}]}}]});
+    let error = compile(&rule)
+        .expect("valid rule")
+        .execute(Fact::new("order", "a", json!({"amount":1})))
+        .expect_err("bad variable");
+    assert_location(&error, Phase::Action, "rules[1].vars[0].expression");
+
+    rule["then"][0]["payload"]["detail"][0]["price"] = json!("{{o.amount + 1}}");
+    rule["vars"] = json!([]);
+    let err = Engine::from_value_with_limits(
+        json!({"schemaVersion":"1.0","id":"templates","rules":[rule]}),
+        rules::Limits {
+            max_expression_bytes: 3,
+            ..rules::Limits::default()
+        },
+    )
+    .expect_err("expression bytes");
+    let location = err.location().expect("limit");
+    assert_eq!(location.phase(), Phase::Limit);
+    assert_eq!(location.path(), "expression bytes");
+    assert_eq!(err.path(), Some("rules[0].then[0].payload.detail[0].price"));
 }

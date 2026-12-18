@@ -1,0 +1,7 @@
+- [x] Identify nested template paths on compilation and execution.
+- [x] Preserve join target, source step and missing sources.
+- [x] Charge and expose the originating rule of each event.
+- [x] Observe actual Flow calls and logical routing, including batches.
+- [x] Explain failures without partial business results.
+- [x] Document and test declared and reached counts.
+- [x] Verify examples, consumers, packages and workspace.

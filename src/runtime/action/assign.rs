@@ -1,44 +1,41 @@
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode};
-use crate::model::{
-    Fact, UpdatedFact,
-    compiled::{Step, Target},
-};
+use crate::error::{Code, Error};
+use crate::model::compiled::{Step, Target};
+use crate::runtime::memory::Memory;
+use crate::{Fact, Update};
 
-use super::{Context, Hit};
+use super::Hit;
 
 pub(super) fn execute(
     target: &Target,
     value: Value,
     hit: &Hit,
-    ctx: &mut Context,
-) -> Result<(), Error> {
+    memory: &mut Memory,
+) -> Result<Update, Error> {
     let binding = &target.binding;
     let handle = hit.bindings.get(binding).copied().ok_or_else(|| {
         Error::new(
-            ErrorCode::ActionTargetNotFound,
+            Code::ActionTargetNotFound,
             format!("target binding `{binding}` was not found"),
         )
     })?;
 
     let (fact_type, fact_id) = {
-        let fact = ctx.fact_mut(handle).ok_or_else(|| {
-            Error::new(ErrorCode::ActionTargetNotFound, "target fact was not found")
-        })?;
+        let fact = memory
+            .fact_mut(handle)
+            .ok_or_else(|| Error::new(Code::ActionTargetNotFound, "target fact was not found"))?;
 
         write(fact, &target.steps, value.clone())?;
         (fact.fact_type.clone(), fact.id.clone())
     };
 
-    ctx.push_update(UpdatedFact {
+    Ok(Update {
         fact_type,
         id: fact_id,
         path: target.path.clone(),
         value,
-    })?;
-
-    Ok(())
+    })
 }
 
 fn write(fact: &mut Fact, path: &[Step], value: Value) -> Result<(), Error> {
@@ -46,14 +43,14 @@ fn write(fact: &mut Fact, path: &[Step], value: Value) -> Result<(), Error> {
 
     if !current.is_object() {
         return Err(Error::new(
-            ErrorCode::InvalidFact,
+            Code::InvalidFact,
             "assign target fact data must be an object",
         ));
     }
 
     let (last, parents) = path
         .split_last()
-        .ok_or_else(|| Error::new(ErrorCode::ActionTargetNotFound, "empty assign target"))?;
+        .ok_or_else(|| Error::new(Code::ActionTargetNotFound, "empty assign target"))?;
     for segment in parents {
         current = match segment {
             Step::Field(field) => current
@@ -65,7 +62,7 @@ fn write(fact: &mut Fact, path: &[Step], value: Value) -> Result<(), Error> {
         }
         .ok_or_else(|| {
             Error::new(
-                ErrorCode::ActionTargetNotFound,
+                Code::ActionTargetNotFound,
                 "target path segment does not exist",
             )
         })?;
@@ -73,9 +70,9 @@ fn write(fact: &mut Fact, path: &[Step], value: Value) -> Result<(), Error> {
 
     match last {
         Step::Field(field) => {
-            let object = current.as_object_mut().ok_or_else(|| {
-                Error::new(ErrorCode::ActionTargetNotFound, "target is not an object")
-            })?;
+            let object = current
+                .as_object_mut()
+                .ok_or_else(|| Error::new(Code::ActionTargetNotFound, "target is not an object"))?;
             object.insert(field.clone(), value);
         }
         Step::Index(index) => {
@@ -84,7 +81,7 @@ fn write(fact: &mut Fact, path: &[Step], value: Value) -> Result<(), Error> {
                 .and_then(|array| array.get_mut(*index))
                 .ok_or_else(|| {
                     Error::new(
-                        ErrorCode::ActionTargetNotFound,
+                        Code::ActionTargetNotFound,
                         "target array index does not exist",
                     )
                 })?;

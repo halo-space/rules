@@ -11,9 +11,9 @@ mod support;
 use serde_json::json;
 
 use super::{Index, State};
+use crate::Fact;
 use crate::compiler;
 use crate::limits::Limits;
-use crate::model::Fact;
 use crate::runtime::test_support::{FactChange, ScanOracle};
 
 use fixtures::*;

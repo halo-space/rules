@@ -1,4 +1,4 @@
-use flows::{Emit, Error, ErrorCode, Outcome, Plan, Registry, Route};
+use flows::{Emit, Error, Outcome, Plan, Registry, Route, error::Code};
 use serde_json::json;
 
 use super::stage;
@@ -9,7 +9,7 @@ pub(super) fn build(steps: usize) -> Result<Plan, Error> {
     let stages = STAGES
         .get(..steps)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| Error::new(ErrorCode::InvalidConfiguration, "expected 1 to 4 steps"))?;
+        .ok_or_else(|| Error::new(Code::InvalidConfiguration, "expected 1 to 4 steps"))?;
     let mut registry = Registry::new();
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
@@ -31,12 +31,11 @@ pub(super) fn build(steps: usize) -> Result<Plan, Error> {
             })
         })?;
     }
-    Plan::from_json(
+    Plan::from_value(
         json!({
             "id": "document", "strict": true, "entry": stages[0],
             "nodes": nodes, "edges": edges
-        })
-        .to_string(),
+        }),
         &registry,
     )
 }

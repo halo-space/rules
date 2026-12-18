@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 pub struct Stats {
     /// Number of enabled rules considered by the matcher.
     pub rules: usize,
-    /// Number of patterns in the considered rules.
+    /// Declared patterns in enabled rules, including stages skipped after an empty match.
+    /// See [`crate::explain::Report::reached`] for the executed stage count.
     pub patterns: usize,
     /// Number of candidate facts evaluated by the matcher.
     pub visits: usize,
@@ -14,13 +15,13 @@ pub struct Stats {
     pub bindings: usize,
     /// Number of hits produced before hit policy filtering.
     pub hits: usize,
-    /// Number of hits selected by hit policy.
-    pub selected_hits: usize,
+    /// Post-policy hit count, equal to the length of [`Decision::matched`](crate::Decision::matched).
+    pub selected: usize,
     /// Number of actions completed successfully.
     pub actions: usize,
     /// Number of events produced.
     pub events: usize,
-    /// Number of commands produced.
+    /// Number of entries in [`Decision::commands`](crate::Decision::commands).
     pub commands: usize,
     /// Number of fact updates recorded.
     pub updates: usize,

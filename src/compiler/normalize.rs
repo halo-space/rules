@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::error::{Error, ErrorCode, Phase};
+use crate::error::{Code, Error, Phase};
 use crate::expression;
 use crate::model::{Mode, Policy, Raw, Typed, raw, typed};
 
@@ -101,7 +101,7 @@ fn parse_policy(policy: Option<&str>) -> Result<Policy, Error> {
         "priority" => Ok(Policy::Priority),
         "unique" => Ok(Policy::Unique),
         other => Err(Error::new(
-            ErrorCode::InvalidSchema,
+            Code::InvalidSchema,
             format!("unknown policy: {other}"),
         )),
     }
@@ -129,12 +129,12 @@ fn normalize_pattern(value: &Value, rule_id: &str) -> Result<typed::Pattern, Err
 
 fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error> {
     let action_type = value.get("type").and_then(Value::as_str).ok_or_else(|| {
-        Error::new(ErrorCode::UnknownActionType, "action is missing `type`")
+        Error::new(Code::UnknownActionType, "action is missing `type`")
             .with_rule_id(rule_id.to_owned())
     })?;
     if !matches!(action_type, "assign" | "event" | "invoke") {
         return Err(Error::new(
-            ErrorCode::UnknownActionType,
+            Code::UnknownActionType,
             format!("unknown action type `{action_type}`"),
         )
         .with_rule_id(rule_id.to_owned()));

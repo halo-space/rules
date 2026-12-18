@@ -1,4 +1,4 @@
-use rules::{Cache, Engine, ErrorCode, Fact, Limits, evaluate_with_limits};
+use rules::{Cache, Engine, Fact, Limits, error::Code, evaluate_with_limits};
 use serde_json::{Value, json};
 
 fn pattern_rules(where_expr: Option<&str>) -> String {
@@ -29,7 +29,7 @@ fn expression_source_bytes_are_bounded() {
     let error = Engine::from_json_with_limits(pattern_rules(Some("value.amount > 0")), limits)
         .expect_err("long expression must fail");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("limited_rule"));
     assert!(error.message().contains("expression bytes"));
 }
@@ -44,7 +44,7 @@ fn expression_tokens_are_bounded() {
     let error = Engine::from_json_with_limits(pattern_rules(Some("value.amount > 0")), limits)
         .expect_err("token-heavy expression must fail");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert!(error.message().contains("expression tokens"));
 }
 
@@ -58,7 +58,7 @@ fn recursive_parser_nesting_is_bounded_before_descent() {
     let error = Engine::from_json_with_limits(pattern_rules(Some("(((true)))")), limits)
         .expect_err("deep grouping must fail");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert!(error.message().contains("parser nesting"));
 }
 
@@ -70,7 +70,7 @@ fn expression_ast_nodes_and_depth_are_bounded() {
     };
     let node_error = Engine::from_json_with_limits(pattern_rules(Some("1 + 2")), node_limits)
         .expect_err("large AST must fail");
-    assert_eq!(node_error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(node_error.code(), &Code::ResourceLimitExceeded);
     assert!(node_error.message().contains("AST nodes"));
 
     let depth_limits = Limits {
@@ -79,7 +79,7 @@ fn expression_ast_nodes_and_depth_are_bounded() {
     };
     let depth_error = Engine::from_json_with_limits(pattern_rules(Some("1 + 2 + 3")), depth_limits)
         .expect_err("deep AST must fail");
-    assert_eq!(depth_error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(depth_error.code(), &Code::ResourceLimitExceeded);
     assert!(depth_error.message().contains("AST depth"));
 }
 
@@ -107,7 +107,7 @@ fn action_template_expressions_use_the_same_limits() {
     let error = Engine::from_json_with_limits(input, limits)
         .expect_err("template expression must be bounded");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("template_rule"));
 }
 
@@ -124,7 +124,7 @@ fn execution_fact_count_is_bounded_before_memory_construction() {
         .execute(facts(2))
         .expect_err("fact count must exceed the execution limit");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), None);
     assert!(error.message().contains("facts"));
     assert!(error.message().contains("attempted 2"));
@@ -138,7 +138,7 @@ fn aggregate_rule_limits_are_checked_before_compilation() {
     };
     let error = Engine::from_json_with_limits(pattern_rules(None), limits)
         .expect_err("rule count must exceed the compilation limit");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert!(error.message().contains("rules"));
 }
 
@@ -163,7 +163,7 @@ fn scope_declaration_counts_are_bounded_before_expression_compilation() {
         },
     )
     .expect_err("payload count must be bounded");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert!(error.message().contains("payloads"));
 
     let vars = json!({
@@ -185,7 +185,7 @@ fn scope_declaration_counts_are_bounded_before_expression_compilation() {
         },
     )
     .expect_err("var count must be bounded");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert!(error.message().contains("vars"));
 }
 
@@ -213,7 +213,7 @@ fn output_limits_abort_execution_without_a_decision() {
     let error = engine
         .execute(Fact::new("value", "value-1", json!({})))
         .expect_err("event output must be limited");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert!(error.message().contains("events"));
 }
 
@@ -253,7 +253,7 @@ fn matcher_candidate_visits_are_bounded_across_patterns() {
         .execute(facts)
         .expect_err("fallback matching must exceed the candidate-visit limit");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("visit_rule"));
     assert!(error.message().contains("candidate visits"));
     assert!(error.message().contains("attempted 5"));
@@ -284,7 +284,7 @@ fn cartesian_binding_expansion_is_bounded() {
         .execute(facts(3))
         .expect_err("Cartesian product must exceed the binding limit");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("cartesian_rule"));
     assert!(error.message().contains("partial bindings"));
 }
@@ -318,7 +318,7 @@ fn conditional_binding_growth_is_bounded_at_the_successful_push() {
         .execute(facts(3))
         .expect_err("successful joins must be bounded");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("join_rule"));
     assert!(error.message().contains("attempted 5"));
 }
@@ -354,7 +354,7 @@ fn aggregate_hits_are_bounded_before_first_policy() {
         .execute(facts(2))
         .expect_err("first policy must not hide excess matching");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("second_rule"));
     assert!(error.message().contains("hits"));
 }
@@ -372,7 +372,7 @@ fn cache_does_not_reuse_a_plan_across_compilation_limits() {
     let error = Engine::from_json_cached_with_limits(&input, &cache, strict)
         .expect_err("strict construction must not reuse a permissive Plan");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(cache.len(), 1);
 }
 
@@ -400,7 +400,7 @@ fn cached_plan_is_shared_across_execution_limits() {
             .execute(facts(2))
             .expect_err("strict execution must fail")
             .code(),
-        &ErrorCode::ResourceLimitExceeded
+        &Code::ResourceLimitExceeded
     );
     assert_eq!(
         permissive_engine
@@ -505,7 +505,7 @@ fn decision_limit_counts_final_json_after_assign() {
     assert!(bytes < 4096);
     assert_eq!(execute(bytes).expect("inclusive boundary"), expected);
     let error = execute(bytes - 1).expect_err("one byte over");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(
         error.location().unwrap().phase(),
         rules::error::Phase::Limit
@@ -517,10 +517,19 @@ fn staged_outputs_stop_actions_before_completion() {
     use rules::observer::Event;
 
     let content = "x".repeat(512);
-    for action in [
-        json!({"type":"event","event":"notice","payload":{"text":content}}),
-        json!({"type":"invoke","name":"send","args":{"text":content}}),
-        json!({"type":"assign","target":"o.copy","value":"o.text"}),
+    for (action, path) in [
+        (
+            json!({"type":"event","event":"notice","payload":{"text":content}}),
+            "rules[0].then[1].payload.text",
+        ),
+        (
+            json!({"type":"invoke","name":"send","args":{"text":content}}),
+            "rules[0].then[1].args.text",
+        ),
+        (
+            json!({"type":"assign","target":"o.copy","value":"o.text"}),
+            "rules[0].then[1]",
+        ),
     ] {
         let input = json!({"schemaVersion":"1.0","id":"size","rules":[{
             "id":"repeat","when":[{"type":"order","as":"o"}],"then":vec![action;16]
@@ -539,9 +548,9 @@ fn staged_outputs_stop_actions_before_completion() {
         let error = engine
             .execute_with_observer(fact, &mut observer)
             .expect_err("two items exceed the budget");
-        assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+        assert_eq!(error.code(), &Code::ResourceLimitExceeded);
         assert_eq!(error.rule_id(), Some("repeat"));
-        assert_eq!(error.path(), Some("rules[0].then[1]"));
+        assert_eq!(error.path(), Some(path));
         assert_eq!(error.location().unwrap().path(), "decision bytes");
         assert!(matches!(
             observer.events(),
@@ -580,7 +589,7 @@ fn oversized_match_stops_before_its_actions() {
             &mut observer,
         )
         .expect_err("match alone exceeds budget");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("check"));
     assert!(matches!(
         observer.events(),

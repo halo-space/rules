@@ -1,0 +1,6 @@
+- [x] Separate input, run, observation, collection and output budgets. Test error and callback order.
+- [x] Require a per-phase expression budget. Test short circuits, variable reuse and resets.
+- [x] Separate Flow decision configuration and error translation. Test build and execution causes.
+- [x] Evaluate the six public naming changes, JSON effects and release impact.
+- [x] Verify the minimum toolchain on an external consumer and add CI coverage.
+- [x] Update documentation and run workspace, package and OpenSpec checks.

@@ -26,7 +26,7 @@ fn classifies_first_pattern_condition_as_alpha() {
 
 #[test]
 fn classifies_current_binding_condition_as_alpha() {
-    let exposed = HashSet::from(["user".to_owned()]);
+    let exposed = HashSet::from(["user"]);
 
     let condition = parse_condition(
         Some("order.amount >= 5000"),
@@ -47,7 +47,7 @@ fn classifies_current_binding_condition_as_alpha() {
 
 #[test]
 fn classifies_constant_condition_as_alpha() {
-    let exposed = HashSet::from(["user".to_owned()]);
+    let exposed = HashSet::from(["user"]);
 
     let condition = parse_condition(Some("true"), "order", &exposed, "rule", &Limits::default())
         .expect("condition should compile");
@@ -62,7 +62,7 @@ fn classifies_constant_condition_as_alpha() {
 
 #[test]
 fn classifies_previous_binding_condition_as_join() {
-    let exposed = HashSet::from(["user".to_owned()]);
+    let exposed = HashSet::from(["user"]);
 
     let condition = parse_condition(
         Some("order.userId == user.id && order.amount >= 5000"),
@@ -90,7 +90,7 @@ fn classifies_previous_binding_condition_as_join() {
 
 #[test]
 fn normalizes_reversed_equality_lookup() {
-    let exposed = HashSet::from(["user".to_owned()]);
+    let exposed = HashSet::from(["user"]);
 
     let condition = parse_condition(
         Some("user.id == order.userId"),
@@ -114,7 +114,7 @@ fn normalizes_reversed_equality_lookup() {
 
 #[test]
 fn extracts_leading_composite_equality_lookups_in_source_order() {
-    let exposed = HashSet::from(["user".to_owned()]);
+    let exposed = HashSet::from(["user"]);
 
     let condition = parse_condition(
         Some("order.tenant == user.tenant && user.key == order.userKey"),
@@ -149,7 +149,7 @@ fn extracts_leading_composite_equality_lookups_in_source_order() {
 
 #[test]
 fn lookup_extraction_stops_at_first_non_indexable_predicate() {
-    let exposed = HashSet::from(["user".to_owned()]);
+    let exposed = HashSet::from(["user"]);
 
     let condition = parse_condition(
         Some(
@@ -180,7 +180,7 @@ fn lookup_extraction_stops_at_first_non_indexable_predicate() {
 
 #[test]
 fn keeps_nested_disjunction_as_one_alpha_predicate() {
-    let exposed = HashSet::from(["user".to_owned()]);
+    let exposed = HashSet::from(["user"]);
 
     let condition = parse_condition(
         Some("order.userId == user.id && (order.vip || order.manual)"),
@@ -200,7 +200,7 @@ fn keeps_nested_disjunction_as_one_alpha_predicate() {
 
 #[test]
 fn does_not_extract_lookup_after_an_alpha_predicate() {
-    let exposed = HashSet::from(["user".to_owned()]);
+    let exposed = HashSet::from(["user"]);
 
     let condition = parse_condition(
         Some("order.active == true && order.userId == user.id"),

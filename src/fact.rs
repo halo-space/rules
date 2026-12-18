@@ -1,6 +1,13 @@
+//! Fact data and conversion of caller inputs.
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod input;
+
+pub use input::Input;
+
+/// A typed business fact with an identity and JSON data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fact {

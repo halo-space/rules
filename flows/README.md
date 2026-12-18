@@ -2,7 +2,7 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. The
-crate depends on `halo-rules` 0.3. Both compilers use `rules::json::parse`
+source checkout uses `halo-rules` 0.4. Both text compilers use `rules::json::parse`
 to reject duplicate keys, including keys written with JSON escapes.
 
 ## Quick start
@@ -14,7 +14,7 @@ dependency block for your application's `Cargo.toml`.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.1.0" }
+flows = { package = "halo-flows", version = "=0.2.0" }
 pollster = "0.4"
 ```
 
@@ -61,6 +61,19 @@ Omit `config` for functions. Only `null` and `{}` are also accepted.
 Use `Registry::register` with a `Factory` to validate configuration and
 initialize a component for each node, as in the [pipeline example](examples/pipeline.rs).
 
+## Structured definitions
+
+The quick start works with the published packages. The following sections
+describe the 0.2 source checkout.
+
+Use `Plan::from_value(graph, &registry)?` for an owned `serde_json::Value`
+as in [the document example](examples/document/plan.rs).
+`Plan::from_value_with_limits(graph, &registry, limits)?` checks compact JSON
+bytes against `max_definition_bytes` before building any component. Both
+forms use the same graph and component validation as the text constructors.
+Only the text constructors can reject duplicate source keys and count
+original whitespace. Both forms preserve array order and sort object keys.
+
 ## Execution
 
 The runner assigns logical steps and dispatches results in FIFO order.
@@ -72,7 +85,7 @@ The runner assigns logical steps and dispatches results in FIFO order.
 - every run owns its `Context`, queue, counters, and completions;
 - definition bytes, message bytes, graph growth, and execution growth are
   bounded by `Limits`;
-- duplicate JSON keys and duplicate `(from, route, to)` edges fail before any
+- duplicate keys in JSON text and duplicate `(from, route, to)` edges fail before any
   factory runs. A route may reach several targets, and different routes may
   share a target.
 
@@ -91,6 +104,10 @@ outstanding calls. The default is one. Widths above `Limits.max_concurrency`
   each run. Each input starts with an empty business context and its own
   queue, joins and limits. The deadline and cancellation token are shared.
   Up to one window of inputs may already have started when an item fails.
+- `runner.batch_with(inputs, options)?` accepts `(Context, Message)` pairs.
+  Each item sees only its own business variables. This follows the argument
+  order of `run_with` and uses the same ordered window as `batch`. Neither
+  method copies business variables into message metadata.
 
 Add `futures-util = "0.3"` to consume the stream. For example, with a
 compiled runner and a collection of messages, use the following in an
@@ -122,6 +139,32 @@ staging overflow is reported first at the group's initial step. No further
 group starts after failure. Use serial execution when host effects require
 strict ordering.
 
+## Observation and explanations
+
+In the 0.2 checkout, implement `flows::Observer` and pass a shared instance to
+`run::Options::new().with_observer(Arc::new(log))`. Callbacks execute inline.
+Keep them short. The observer receives no messages or context values.
+
+- `on_start` runs just before an admitted component call. `on_finish` reports
+  its result in actual completion order, before staging or route validation.
+  Dropping a future can leave a start without a finish.
+- `on_route` runs once per successfully dispatched emission in FIFO step
+  order. Its target count is zero for an unhandled route.
+- `on_error` reports the final error once per failed run. A component can
+  finish successfully and dispatch can still fail. Concurrent peers can
+  fail separately. Only the selected error ends the run.
+- `Call.step` starts at one. `Call.item` identifies a zero-based batch input.
+  Individual runs and rejected batch configurations use `None`.
+
+Use `runner.explain(context, message, options).await` to retain started calls
+in logical order, including any admitted peers of a failed branch. The
+success type `explain::Report` contains `output` and `steps`. The error type
+`explain::Failure` contains the original `error` and `steps` only. A rejected
+call has no step in this list. At most `Limits.max_steps` entries are kept,
+with one shared name per reached node. Ordinary runs collect no history.
+See [the observation example](examples/observe.rs) for the original rule
+error under a failed decision node.
+
 ## Joins
 
 An ordinary node runs once per incoming message. To run a node once after
@@ -135,8 +178,12 @@ The list must name all distinct direct predecessors exactly once and have
 at least two entries. The component receives an array of payloads in this
 order with their common metadata. Each source may contribute once per run,
 even when it has several routes. Duplicates, conflicting metadata and
-missing inputs after a partial arrival fail with `ErrorCode::Join` at the
-target. A skipped join with no arrivals stays inactive. See
+missing inputs after a partial arrival fail with `flows::error::Code::Join` at the
+target. For a rejected input, `error.join()` returns `error::Join::Input`
+with the upstream node and its step. A partial join returns
+`error::Join::Missing` in declaration order. The target's own `step()`
+is absent because the join has no invocation for the rejected input.
+A skipped join with no arrivals stays inactive. See
 [the runnable example](examples/join.rs).
 
 ## Routing
@@ -228,17 +275,63 @@ executions, `emits` counts route emissions, and `completions` counts terminal
 branches.
 
 `Runner::run_with_options` accepts an optional `run::Options` deadline and
-cooperative `run::Cancellation`. Controls are checked before and after each
-component; a running component is allowed to finish, but no later node is
-dispatched after cancellation or deadline expiry.
+cooperative `run::Cancellation`. The runner checks controls before invoking a
+component and before dispatching its result. It lets running work finish.
 
-Register the built-in `decision` factory to execute inline Rule IR. It accepts a
-message payload containing a JSON Fact array and emits `matched` or `unmatched`
-with the serialized `rules::Decision` as its new payload.
+For long waits, race the host operation against `ctx.cancelled()` and use
+`ctx.check()?` to report the node and step. Calling `cancel()` wakes all
+waiters on that token. Later calls to `cancelled().await` return immediately.
+Dropping a waiter leaves the other waiters active. Without a token the wait
+stays pending. A deadline does not wake this future, so apply a timeout to
+the host operation separately. See the [cancellation tests](tests/cancellation.rs).
+
+## Decision nodes
+
+Register the default factory with `decision::register(&mut registry)?`.
+Each invocation accepts a JSON Fact array. The rule engine computes a complete
+decision, including its output limits, before the node chooses `matched` or
+`unmatched`. Both routes keep the input metadata.
+
+| Node configuration | Emitted payload |
+| --- | --- |
+| Omit `config.output` or set it to `"decision"` | Full `rules::Decision` |
+| Set `config.output` to `"facts"` | Final Fact array, ready for another decision node |
+
+In the 0.2 source checkout, a full decision includes the ordered `commands`
+array. `stats.commands` counts those commands and `stats.selected` counts
+matches selected by the rule policy. Use `flows::error::Code` to inspect the
+Flow error. A rule failure also exposes the underlying `rules::Error` via
+`source()` with its own `rules::error::Code`.
+
+Use `"facts"` only when the next step needs the updated facts alone.
+Intermediate events, commands, update records, matches and statistics are
+discarded. Keep the full output when a host component needs those records.
+The next node receives its own rule execution budget.
+
+For custom functions or limits, register a factory under the same kind
+in a fresh registry. The [orders example](examples/orders/main.rs) uses
+the source versions of both crates and a rule observer per invocation.
+
+```rust
+let factory = decision::Factory::new(compiler).with_observer(|ctx| Audit {
+    tenant: ctx.get("tenant").and_then(serde_json::Value::as_str)
+        .unwrap_or("guest").to_owned(),
+    node: ctx.node_id().to_owned(),
+});
+registry.register(decision::KIND, factory)?;
+```
+
+The factory compiles inline rules once per node. It keeps the compiler's
+functions and limits isolated from other registries and bypasses the shared
+rule cache. The observer receives synchronous rule callbacks. Its constructor
+can read the current tenant, node and step from `flow::Context`.
 
 ```bash
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example decision
+RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example orders
 ```
+
+## Examples
 
 The `pipeline` example shows the generic integration boundary. A registry
 provides a reusable component kind, and the user-defined DAG decides which
@@ -249,10 +342,15 @@ RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example pipeline
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example document -- 2 invoice-7 req-123 tenant-b
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example events
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example join
+RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example observe
 ```
 
 The examples cover separate host-owned use cases:
 
+- [`observe`](examples/observe.rs) traces a price calculation and identifies a nested template error on zero quantity.
+- [`orders`](examples/orders/flow.json) processes two tenants in one batch.
+  Validation and risk emit final facts. The discount node emits a complete
+  decision. Invalid orders exit at validation.
 - [`join`](examples/join.rs) combines text and tags for one document, then
   reuses the plan for a batch with separate request IDs.
 - `decision` evaluates an inline Rule IR and routes a policy match to a review

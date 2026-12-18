@@ -37,7 +37,7 @@ calling host code.
 
 - GIVEN a matching rule with an `invoke` action
 - WHEN `Engine::execute` is called
-- THEN decision invocations contains the rendered command
+- THEN `Decision.commands` contains the rendered command
 
 ### Requirement: stateless matching uses one input snapshot
 
@@ -65,14 +65,14 @@ current facts including prior assignments.
 
 ### Requirement: invoke emits a directed command
 
-The runtime SHALL render a matching `invoke` action into an invocation command
+The runtime SHALL render a matching `invoke` action into a command
 without calling host code.
 
 #### Scenario: invoke command emitted
 
 - GIVEN a matching rule with an `invoke` action named `risk.notify`
 - WHEN `Engine::execute` is called
-- THEN decision invocations contains `risk.notify`
+- THEN `Decision.commands` contains `risk.notify`
 - AND the command contains rendered args, source rule ID, and matched bindings
 
 ### Requirement: invoke has no external side effects
@@ -99,3 +99,26 @@ The compiler SHALL validate assignment paths and store field and non-negative in
 
 - **WHEN** an index is well formed but absent from the current array
 - **THEN** assignment fails during execution
+
+### Requirement: Writable path syntax
+
+Assign targets SHALL use identifiers, quoted keys and non-negative integer indices on a bound fact. Expressions, optional steps, bare envelopes and root identity writes SHALL fail compilation.
+
+#### Scenario: Arithmetic as a target
+
+- **WHEN** an assign names o.price + 1 as its target
+- **THEN** validation returns a target error before execution
+
+#### Scenario: Quoted key
+
+- **WHEN** a business key containing punctuation is written through a quoted subscript
+- **THEN** subsequent reads using the same syntax see the update
+
+### Requirement: Event provenance
+
+Every decision event SHALL expose the originating rule_id as ruleId in JSON and count it against the decision budget before rendering.
+
+#### Scenario: Same event name
+
+- **WHEN** two rules emit events with the same name
+- **THEN** consumers can identify both rules and an insufficient budget still rejects the entire decision

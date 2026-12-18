@@ -1,47 +1,44 @@
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorCode {
-    InvalidJson,
-    InvalidDefinition,
-    DuplicateNode,
-    DuplicateComponent,
-    UnknownComponent,
-    InvalidConfiguration,
-    UnsupportedRoute,
-    Cycle,
-    UnreachableNode,
-    ResourceLimitExceeded,
-    InvalidMessage,
-    Join,
-    ComponentExecution,
-    Cancelled,
-    DeadlineExceeded,
+mod code;
+
+pub use code::Code;
+
+/// Details for an input rejected by a join or an incomplete join at queue exhaustion.
+/// The receiving node remains available through [`Error::node`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Join {
+    /// Upstream node and its one-based dispatch step.
+    Input { node: String, step: usize },
+    /// Absent upstream nodes, in the join's declaration order.
+    Missing(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
-    code: ErrorCode,
+    code: Code,
     message: String,
     node: Option<String>,
     step: Option<usize>,
     cause: Option<Box<rules::Error>>,
+    join: Option<Box<Join>>,
 }
 
 impl Error {
     #[must_use]
-    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+    pub fn new(code: Code, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
             node: None,
             step: None,
             cause: None,
+            join: None,
         }
     }
 
     #[must_use]
-    pub const fn code(&self) -> ErrorCode {
+    pub const fn code(&self) -> Code {
         self.code
     }
 
@@ -58,6 +55,31 @@ impl Error {
     #[must_use]
     pub const fn step(&self) -> Option<usize> {
         self.step
+    }
+
+    /// Join provenance. The receiving join has no step until its component runs.
+    #[must_use]
+    pub fn join(&self) -> Option<&Join> {
+        self.join.as_deref()
+    }
+
+    pub(crate) fn input(mut self, node: &str, step: usize) -> Self {
+        self.message = format!("{} [source={node}, step={step}]", self.message);
+        self.join = Some(Box::new(Join::Input {
+            node: node.to_owned(),
+            step,
+        }));
+        self
+    }
+
+    pub(crate) fn missing(node: &str, names: Vec<String>) -> Self {
+        let mut error = Self::new(
+            Code::Join,
+            format!("join missing inputs from {}", names.join(", ")),
+        )
+        .at_node(node);
+        error.join = Some(Box::new(Join::Missing(names)));
+        error
     }
 
     pub(crate) fn with_cause(mut self, cause: rules::Error) -> Self {
@@ -96,12 +118,12 @@ impl std::error::Error for Error {
 }
 
 pub(crate) fn invalid(message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::InvalidDefinition, message)
+    Error::new(Code::InvalidDefinition, message)
 }
 
 pub(crate) fn limit(name: &str, max: usize, actual: usize) -> Error {
     Error::new(
-        ErrorCode::ResourceLimitExceeded,
+        Code::ResourceLimitExceeded,
         format!("resource limit '{name}' exceeded: maximum {max}, actual {actual}"),
     )
 }

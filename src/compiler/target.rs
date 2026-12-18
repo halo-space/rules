@@ -1,51 +1,55 @@
 use std::collections::HashSet;
 
-use crate::error::{Error, ErrorCode};
+use crate::Limits;
+use crate::error::{Code, Error};
+use crate::expression::{Segment, parse_path};
 use crate::model::compiled::{Step, Target};
 
-pub(super) fn parse(path: &str, bindings: &HashSet<String>) -> Result<Target, Error> {
+pub(super) fn parse(
+    source: &str,
+    bindings: &HashSet<&str>,
+    limits: &Limits,
+) -> Result<Target, Error> {
     let invalid = || {
         Error::new(
-            ErrorCode::ActionTargetNotFound,
-            format!("invalid assign target `{path}`"),
+            Code::ActionTargetNotFound,
+            format!("invalid assign target `{source}`"),
         )
     };
-    let (binding, fields) = path.split_once('.').ok_or_else(invalid)?;
-    if !bindings.contains(binding) {
+    let path = parse_path(source, limits).map_err(|error| {
+        if error.code() == &Code::ResourceLimitExceeded {
+            error
+        } else {
+            invalid()
+        }
+    })?;
+    if !bindings.contains(path.root.as_str()) || path.optional.contains(&true) {
         return Err(invalid());
     }
-    let mut steps = Vec::new();
-    for (position, part) in fields.split('.').enumerate() {
-        let mut parts = part.split('[');
-        let field = parts.next().ok_or_else(invalid)?;
-        if field.is_empty() || field.contains(']') || field.trim() != field {
-            return Err(invalid());
-        }
-        if position == 0 && matches!(field, "id" | "type") {
-            return Err(invalid());
-        }
-        if position == 0 && field == "data" {
-            if part != "data" {
-                return Err(invalid());
+
+    let mut steps = Vec::with_capacity(path.fields.len());
+    for (index, field) in path.fields.into_iter().enumerate() {
+        match field {
+            Segment::Field(name) | Segment::Key(name) => {
+                if index == 0 {
+                    match name.as_str() {
+                        "id" | "type" => return Err(invalid()),
+                        "data" => continue,
+                        _ => {}
+                    }
+                }
+                steps.push(Step::Field(name));
             }
-            continue;
-        }
-        steps.push(Step::Field(field.to_owned()));
-        for part in parts {
-            let digits = part.strip_suffix(']').ok_or_else(invalid)?;
-            if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(invalid());
-            }
-            let index = digits.parse().map_err(|_| invalid())?;
-            steps.push(Step::Index(index));
+            Segment::Index(_) if steps.is_empty() => return Err(invalid()),
+            Segment::Index(index) => steps.push(Step::Index(index)),
         }
     }
     if steps.is_empty() {
         return Err(invalid());
     }
     Ok(Target {
-        binding: binding.to_owned(),
-        path: path.to_owned(),
+        binding: path.root,
+        path: source.to_owned(),
         steps,
     })
 }

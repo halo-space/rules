@@ -25,5 +25,5 @@ fn bindings_include_discarded_prefixes_and_retained_quantifiers() {
         .execute(orders)
         .unwrap()
         .stats;
-    assert_eq!((stats.bindings, stats.hits, stats.selected_hits), (5, 3, 1));
+    assert_eq!((stats.bindings, stats.hits, stats.selected), (5, 3, 1));
 }

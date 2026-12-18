@@ -42,7 +42,9 @@ JSON Rule ────────────────┘
 6. 运行时执行计划并返回结果。
 ```
 
-这样 JSON 是存储和交换格式，强类型结构和 AST 是运行时执行格式。
+规则和 Flow 定义对每层对象的键先解码再判重，例如 `"a"` 与 `"\u0061"` 重名。
+解析后递归按键排序，保留数组顺序。直接编译和缓存编译采用相同的模板字段顺序。
+[外部消费工程](../ci/consumer/tests/json.rs)覆盖默认配置、`preserve_order`、`arbitrary_precision` 及两者组合，检查小数类型、重复键、完整决策和首个错误。
 
 ```json
 {
@@ -298,7 +300,8 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 
 - `target` 必须指向已绑定 fact。
 - `order.riskLevel` 是 `order.data.riskLevel` 的简写。
-- 编译时检查目标字段和非负整数下标，支持 `order.items[0].price` 和 `order.grid[0][1]`。
+- 点号后只能写标识符，特殊键使用引号下标，例如 `order.items[0]['unit-price']`。数组下标必须是非负整数，允许连续下标 `order.grid[0][1]`。
+- 编译时拒绝算术表达式、可选路径、单独的绑定名和整段 `order.data`。错误定位到对应动作的 `target`。
 - 执行时检查父容器和数组边界。对象末级字段可以新增，数组下标必须已存在。`updates` 保留原始目标路径。
 - `order.id` 和 `order.type` 是只读 envelope 字段；`order.data.id` 和
   `order.data.type` 明确指向业务 data，可以修改。
@@ -501,9 +504,11 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
       }
     }
   ],
-  "events": [],
+  "events": [
+    {"ruleId":"high_risk_order","name":"RiskDetected","payload":{"orderId":"order_001"}}
+  ],
   "updates": [],
-  "invocations": [
+  "commands": [
     {
       "name": "risk.notify",
       "args": { "orderId": "order_001" },
@@ -513,7 +518,12 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
       }
     }
   ],
-  "facts": []
+  "facts": [{"type": "Order", "id": "order_001", "data": {"amount": 10000}}],
+  "stats": {
+    "rules": 1, "patterns": 1, "visits": 1, "bindings": 1,
+    "hits": 1, "selected": 1, "actions": 2,
+    "events": 1, "commands": 1, "updates": 0
+  }
 }
 ```
 
@@ -524,15 +534,15 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `id` | 规则集 ID |
 | `version` | 规则集版本 |
 | `matched` | 命中规则及其 fact bindings |
-| `events` | event 产生的事件 |
-| `updates` | 被 assign 修改过的 facts |
-| `invocations` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
+| `events` | 事件含 `ruleId`、`name` 和 `payload`，同名事件可按来源规则区分 |
+| `updates` | 每次 `assign` 的字段写入记录 |
+| `commands` | invoke 产生的调用命令，包含 name、args、ruleId、bindings |
 | `facts` | action 执行后的最终 facts |
-| `stats` | 匹配和动作计数。`bindings` 累加每个已执行 Pattern 的输出，`hits` 统计策略筛选前的命中数 |
+| `stats` | 匹配和动作计数。`patterns` 统计启用规则声明的全部模式，`bindings` 累加每个已执行 Pattern 的输出，`hits` 和 `selected` 分别统计策略筛选前后的命中数，`stats.commands` 是命令条数 |
 
 执行失败通过 `Result<Decision, Error>` 返回，不在成功的 Decision 中混入 `success/errors`。详细执行链路不放入 Decision，通过 `Observer` 和可选的 `tracing` 适配器采集。
 
-## 14. 当前 ErrorCode
+## 14. 规则错误码 `error::Code`
 
 | 错误码 | 说明 |
 |---|---|
@@ -549,7 +559,7 @@ Action 是规则命中后的动作。第一阶段支持 `assign`、`event`、`in
 | `InvalidFact` | fact envelope 不合法 |
 | `DuplicateFactId` | 同一 fact type 下存在重复 id |
 | `PolicyConflict` | policy 约束与实际命中数量冲突 |
-| `InvalidCacheCapacity` | Plan 缓存容量为零 |
+| `InvalidCacheCapacity` | Plan 缓存条目上限或字节上限为零 |
 | `ResourceLimitExceeded` | 编译或执行超过宿主配置的资源边界 |
 
 ## 15. 版本演进

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::expression::Scope;
 use crate::model::{
     Mode,
@@ -40,7 +40,7 @@ pub(super) fn run(stage: &Stage<'_>, budget: &mut Budget) -> Result<Vec<Bindings
                     stage.memory,
                     stage.payloads,
                     stage.vars,
-                    stage.calls,
+                    stage.budget,
                 )
                 .map(|scope| (condition, scope))
             })
@@ -52,7 +52,7 @@ pub(super) fn run(stage: &Stage<'_>, budget: &mut Budget) -> Result<Vec<Bindings
                 let fact = stage
                     .memory
                     .fact(handle)
-                    .ok_or_else(|| Error::new(ErrorCode::InvalidFact, "unknown candidate"))?;
+                    .ok_or_else(|| Error::new(Code::InvalidFact, "unknown candidate"))?;
                 scope.insert_fact(&pattern.binding, fact);
                 if !matches(condition, scope, handle, &mut cache)? {
                     continue;

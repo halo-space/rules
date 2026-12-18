@@ -2,10 +2,11 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::Fact;
 use crate::expression::{NumberKey, number_key};
-use crate::model::{Fact, compiled::Lookup};
+use crate::model::compiled::Lookup;
 
-use super::super::memory::{FactHandle, Memory};
+use super::super::memory::{FactHandle, Slots};
 use super::layout::Path;
 
 #[derive(Debug)]
@@ -60,7 +61,7 @@ impl LookupIndex {
         path: &Path,
         pattern_index: usize,
         candidate_handles: &[FactHandle],
-        memory: &Memory,
+        memory: &Slots,
     ) -> Option<Self> {
         let descriptors = path.patterns[pattern_index]
             .condition
@@ -98,7 +99,7 @@ impl LookupIndex {
         path: &Path,
         pattern_index: usize,
         prefix: &[FactHandle],
-        memory: &Memory,
+        memory: &Slots,
     ) -> Option<&[FactHandle]> {
         match &self.state {
             State::Empty => Some(&[]),
@@ -348,7 +349,7 @@ fn binding_key(
     path: &Path,
     pattern_index: usize,
     prefix: &[FactHandle],
-    memory: &Memory,
+    memory: &Slots,
     descriptors: &[Lookup],
 ) -> Option<Key> {
     match descriptors {
@@ -368,7 +369,7 @@ fn previous_key(
     path: &Path,
     pattern_index: usize,
     prefix: &[FactHandle],
-    memory: &Memory,
+    memory: &Slots,
     descriptor: &Lookup,
 ) -> Option<Atom> {
     let mut offset = 0;

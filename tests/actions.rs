@@ -84,7 +84,7 @@ fn assign_cannot_update_fact_envelope_identity() {
 
     let error = Engine::from_json(input).expect_err("fact envelope must be read-only");
 
-    assert_eq!(error.code(), &rules::ErrorCode::ActionTargetNotFound);
+    assert_eq!(error.code(), &rules::error::Code::ActionTargetNotFound);
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn assign_rejects_missing_intermediate_objects() {
         .expect("rule should compile")
         .execute(Fact::new("order", "order-1", json!({})))
         .expect_err("missing intermediate object must fail");
-    assert_eq!(error.code(), &rules::ErrorCode::ActionTargetNotFound);
+    assert_eq!(error.code(), &rules::error::Code::ActionTargetNotFound);
 }
 
 #[test]
@@ -241,17 +241,17 @@ fn invoke_action_appends_rendered_command() {
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
 
-    assert_eq!(decision.invocations.len(), 1);
-    let invocation = &decision.invocations[0];
-    assert_eq!(invocation.name, "risk.notify");
-    assert_eq!(invocation.rule_id, "invoke_notify");
-    assert_eq!(invocation.args["orderId"], json!("order-1"));
-    assert_eq!(invocation.args["amount"], json!(10000));
-    assert_eq!(invocation.args["closing"], json!("}}"));
-    assert_eq!(invocation.bindings["order"].fact_type, "order");
-    assert_eq!(invocation.bindings["order"].id, "order-1");
+    assert_eq!(decision.commands.len(), 1);
+    let command = &decision.commands[0];
+    assert_eq!(command.name, "risk.notify");
+    assert_eq!(command.rule_id, "invoke_notify");
+    assert_eq!(command.args["orderId"], json!("order-1"));
+    assert_eq!(command.args["amount"], json!(10000));
+    assert_eq!(command.args["closing"], json!("}}"));
+    assert_eq!(command.bindings["order"].fact_type, "order");
+    assert_eq!(command.bindings["order"].id, "order-1");
 
-    let value = serde_json::to_value(invocation).expect("invocation should serialize");
+    let value = serde_json::to_value(command).expect("command should serialize");
     assert_eq!(value["ruleId"], json!("invoke_notify"));
     assert_eq!(value["bindings"]["order"]["type"], json!("order"));
     assert!(value.get("output").is_none());

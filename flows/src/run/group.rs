@@ -1,7 +1,8 @@
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
 use super::buffer::{Buffer, Work};
-use super::session::{Reply, Session};
+use super::invoke::Reply;
+use super::session::Session;
 use crate::limits::checked_add;
 use crate::{Error, Limits, Outcome};
 

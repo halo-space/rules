@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use rules::{Engine, ErrorCode, Fact, Limits};
+use rules::{Engine, Fact, Limits, error::Code};
 use serde_json::json;
 
 const RULES: &str = r#"
@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ])
         .expect_err("two facts must exceed max_facts");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     println!("{error}");
 
     Ok(())

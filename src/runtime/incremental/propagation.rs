@@ -8,7 +8,6 @@ use super::budget::Visits;
 use super::keys::{Evaluation as CandidateKey, Frontier as FrontierKey};
 use super::layout::{Entry, PathId};
 use super::mode::{Frontier, Quantifier, Transition, is_alpha_only};
-use super::predicate::evaluate_condition;
 use super::store::State;
 
 pub(super) type PropagationStates = BTreeSet<(PathId, usize, Vec<FactHandle>)>;
@@ -266,13 +265,11 @@ impl State<'_> {
             if let Some(result) = self.derived[path_id.0].alpha_results.get(&key) {
                 return result.clone();
             }
-            let result = evaluate_condition(
+            let result = self.condition(
                 &self.index.paths[path_id.0],
                 pattern_index,
                 prefix,
                 candidate,
-                &self.memory,
-                &self.index.payloads,
             );
             self.log_alpha_result(path_id, key);
             self.derived[path_id.0]
@@ -281,13 +278,11 @@ impl State<'_> {
             return result;
         }
 
-        evaluate_condition(
+        self.condition(
             &self.index.paths[path_id.0],
             pattern_index,
             prefix,
             candidate,
-            &self.memory,
-            &self.index.payloads,
         )
     }
 }

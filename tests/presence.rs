@@ -50,7 +50,7 @@ fn fact_and_data_share_strict_and_safe_index_semantics() {
         let error = strict
             .execute(fact.clone())
             .expect_err("object used as an array");
-        assert_eq!(error.code(), &rules::ErrorCode::ExpressionEvaluation);
+        assert_eq!(error.code(), &rules::error::Code::ExpressionEvaluation);
         let condition = format!(
             "is_missing({root}[0]) && {root}?[0] == null && exists({root}['0']) && is_null({root}['0'])"
         );

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::invalid;
 use crate::plan::Targets;
-use crate::{Error, ErrorCode, Route};
+use crate::{Error, Route, error::Code};
 
 use super::graph::Edge;
 
@@ -16,7 +16,7 @@ pub(super) fn index(
     for route in declared {
         if routes.insert(route.clone(), Targets::Exit).is_some() {
             return Err(Error::new(
-                ErrorCode::InvalidConfiguration,
+                Code::InvalidConfiguration,
                 format!("component declares duplicate route '{route}'"),
             ));
         }
@@ -24,7 +24,7 @@ pub(super) fn index(
     for edge in edges {
         let targets = routes.get_mut(&edge.route).ok_or_else(|| {
             Error::new(
-                ErrorCode::UnsupportedRoute,
+                Code::UnsupportedRoute,
                 format!("route '{}' is not declared by its component", edge.route),
             )
         })?;

@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use crate::limits::Limits;
 
-use super::super::memory::{FactHandle, Memory};
+use super::super::memory::{FactHandle, Slots};
+use super::budget::Bounds;
 use super::derived::{RecordLog, Records, Usage};
 use super::layout::{Index, PathId};
 use super::lookup::{LookupIndex, LookupSlot};
@@ -10,11 +11,12 @@ use super::lookup::{LookupIndex, LookupSlot};
 #[derive(Debug)]
 pub(crate) struct State<'a> {
     pub(super) index: &'a Index,
-    pub(super) memory: Memory,
+    pub(super) memory: Slots,
     pub(super) identities: HashMap<(String, String), FactHandle>,
     pub(super) derived: Vec<Records>,
     pub(super) usage: Usage,
     pub(super) limits: Limits,
+    pub(super) bounds: Bounds,
     pub(super) lookups: HashMap<(PathId, usize), LookupSlot>,
     pub(super) record_log: Option<RecordLog>,
     #[cfg(test)]
@@ -22,14 +24,15 @@ pub(crate) struct State<'a> {
 }
 
 impl<'a> State<'a> {
-    pub(super) fn empty(index: &'a Index, limits: Limits) -> Self {
+    pub(super) fn empty(index: &'a Index, limits: Limits, bounds: Bounds) -> Self {
         Self {
             index,
-            memory: Memory::empty(),
+            memory: Slots::default(),
             identities: HashMap::new(),
             derived: (0..index.paths.len()).map(|_| Records::default()).collect(),
             usage: Usage::default(),
             limits,
+            bounds,
             lookups: HashMap::new(),
             record_log: None,
             #[cfg(test)]

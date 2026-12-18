@@ -218,3 +218,49 @@ accept null.
 - WHEN `Engine::from_json` is called
 - THEN construction succeeds
 - AND no unsupported group behavior is enabled
+
+### Requirement: Feature-independent JSON definitions
+
+The JSON decoder SHALL retain numeric types and reject duplicate decoded keys under serde_json default, preserve_order, arbitrary_precision and combined features. Compilers SHALL process definition object keys in deterministic sorted order.
+
+#### Scenario: Decimal input
+
+- **WHEN** a consumer enables arbitrary_precision
+- **THEN** standalone and nested decimals remain JSON numbers
+
+#### Scenario: Reordered template
+
+- **WHEN** a consumer enables preserve_order and loads equivalent definitions in different object orders
+- **THEN** cached and direct compilation produce identical decisions and first errors
+
+### Requirement: Normalized structured inputs
+
+Owned JSON definitions SHALL preserve array order, sort object keys recursively and respect the text decoder's default container nesting limit. Text definitions SHALL still reject duplicate decoded keys. Callers SHALL be informed that duplicates cannot be recovered from an existing value.
+
+#### Scenario: Key order with preserve_order enabled
+
+- **WHEN** equivalent rule and flow values have different object key order
+- **THEN** their results and first validation errors agree with compact text input
+
+### Requirement: Borrowed compiler names
+
+Conditions, variables, assignment expressions and templates SHALL resolve names against shared immutable payload declarations and local scopes without copying the payload set per rule, pattern or action.
+
+#### Scenario: Temporarily visible binding
+
+- **WHEN** a variable depends on an exists or not binding
+- **THEN** its use in that binding's condition is allowed and a later invalid reference reports the original source location
+
+### Requirement: Nested template diagnostics
+
+Event payload and invoke argument errors SHALL retain the input rule, action, field, nested object keys and array positions in compilation and rendering. Quoted keys SHALL be unambiguous. Budget names and more specific variable locations SHALL be preserved.
+
+#### Scenario: Nested expression fails
+
+- **WHEN** a template expression at detail[0].price fails in the first rule and first event action
+- **THEN** the source is rules[0].then[0].payload.detail[0].price with the original phase and code
+
+#### Scenario: Expression compilation exceeds a budget
+
+- **WHEN** expression bytes, tokens, parser depth or AST limits are exceeded
+- **THEN** the structured limit location preserves the budget name and the input path independently identifies the affected expression

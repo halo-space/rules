@@ -7,6 +7,7 @@ use serde_json::json;
 
 mod batch;
 mod branches;
+mod observation;
 
 fn options(width: usize) -> Options {
     Options::new().with_concurrency(width.try_into().expect("positive width"))

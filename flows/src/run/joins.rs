@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 use serde_json::Value;
 
-use crate::{Error, ErrorCode, Message, Plan};
+use crate::{Error, Message, Plan, error::Code};
 
 /// A completed join stays closed for the rest of the run.
 #[derive(Default)]
@@ -42,7 +42,7 @@ impl Joins {
                     && parts.metadata != metadata
                 {
                     return Err(Error::new(
-                        ErrorCode::Join,
+                        Code::Join,
                         "join inputs have different metadata",
                     ));
                 }
@@ -56,11 +56,7 @@ impl Joins {
         for (target, group) in self.0 {
             if let Group::Waiting(parts) = group {
                 let missing = parts.missing(plan, target);
-                return Err(Error::new(
-                    ErrorCode::Join,
-                    format!("join missing inputs from {missing}"),
-                )
-                .at_node(&plan.nodes[target].id));
+                return Err(Error::missing(&plan.nodes[target].id, missing));
             }
         }
         Ok(())
@@ -100,20 +96,20 @@ impl Group {
 }
 
 impl Parts {
-    fn missing(&self, plan: &Plan, target: usize) -> String {
+    fn missing(&self, plan: &Plan, target: usize) -> Vec<String> {
         let mut names = vec![None; self.payloads.len()];
         for (&source, &slot) in &plan.joins[&target] {
             if self.payloads[slot].is_none() {
                 names[slot] = Some(plan.nodes[source].id.as_str());
             }
         }
-        names.into_iter().flatten().collect::<Vec<_>>().join(", ")
+        names.into_iter().flatten().map(str::to_owned).collect()
     }
 }
 
 fn duplicate() -> Error {
     Error::new(
-        ErrorCode::Join,
+        Code::Join,
         "join received more than one message from a source",
     )
 }

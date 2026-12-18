@@ -1,29 +1,38 @@
-use std::collections::HashSet;
-
 use serde_json::Value;
 
-use super::Compiler;
-use crate::error::{Error, ErrorCode};
+use crate::error::{Error, Path, Phase};
 use crate::model::compiled;
 
+use super::Compiler;
+use super::names::Names;
 use super::validation;
 
 pub(super) fn compile(
     value: &Value,
-    bindings: &HashSet<String>,
+    names: &Names<'_>,
     rule_id: &str,
     compiler: &Compiler,
+    path: &Path<'_>,
 ) -> Result<compiled::Template, Error> {
     match value {
-        Value::String(value) => compile_string(value, bindings, rule_id, compiler),
+        Value::String(value) => compile_string(value, names, rule_id, compiler)
+            .map_err(|error| path.locate(error, Phase::Compile)),
         Value::Array(values) => values
             .iter()
-            .map(|value| compile(value, bindings, rule_id, compiler))
+            .enumerate()
+            .map(|(index, value)| {
+                compile(value, names, rule_id, compiler, &Path::Index(path, index))
+            })
             .collect::<Result<Vec<_>, Error>>()
             .map(compiled::Template::Array),
         Value::Object(values) => values
             .iter()
-            .map(|(key, value)| Ok((key.clone(), compile(value, bindings, rule_id, compiler)?)))
+            .map(|(key, value)| {
+                Ok((
+                    key.clone(),
+                    compile(value, names, rule_id, compiler, &Path::Key(path, key))?,
+                ))
+            })
             .collect::<Result<Vec<_>, Error>>()
             .map(compiled::Template::Object),
         value => Ok(compiled::Template::Value(value.clone())),
@@ -32,7 +41,7 @@ pub(super) fn compile(
 
 fn compile_string(
     value: &str,
-    bindings: &HashSet<String>,
+    names: &Names<'_>,
     rule_id: &str,
     compiler: &Compiler,
 ) -> Result<compiled::Template, Error> {
@@ -41,12 +50,7 @@ fn compile_string(
         let expr = compiler
             .parse(expr)
             .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
-        validation::references(
-            &expr,
-            bindings,
-            ErrorCode::UnknownExpressionReference,
-            rule_id,
-        )?;
+        names.check(&expr, rule_id)?;
         return Ok(compiled::Template::Expression(expr));
     }
 
@@ -74,12 +78,7 @@ fn compile_string(
         let expr = compiler
             .parse(after_start[..end].trim())
             .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
-        validation::references(
-            &expr,
-            bindings,
-            ErrorCode::UnknownExpressionReference,
-            rule_id,
-        )?;
+        names.check(&expr, rule_id)?;
         parts.push(compiled::TemplatePart::Expression(expr));
         rest = &after_start[end + 2..];
     }

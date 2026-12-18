@@ -1,26 +1,28 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use super::Compiler;
-use crate::error::{Error, ErrorCode, Phase};
+use serde_json::Value;
+
+use crate::error::{Code, Error, Phase};
 use crate::expression;
 use crate::model::{Mode, compiled, typed};
 
-use super::validation;
+use super::Compiler;
+use super::names::Names;
 
-pub(super) fn compile(
-    rule: &typed::Rule,
+pub(super) fn compile<'a>(
+    rule: &'a typed::Rule,
     compiler: &Compiler,
-    payload_names: &HashSet<String>,
-    var_names: &HashSet<String>,
-) -> Result<(Vec<compiled::Pattern>, HashSet<String>), Error> {
+    payloads: &HashMap<String, Value>,
+    vars: &HashSet<&str>,
+) -> Result<(Vec<compiled::Pattern>, HashSet<&'a str>), Error> {
     let mut seen_bindings = HashSet::new();
     let mut exposed_bindings = HashSet::new();
     let mut patterns = Vec::with_capacity(rule.when.len());
 
     for (index, pattern) in rule.when.iter().enumerate() {
-        if payload_names.contains(&pattern.binding) {
+        if payloads.contains_key(&pattern.binding) {
             return Err(Error::new(
-                ErrorCode::DuplicatePatternBinding,
+                Code::DuplicatePatternBinding,
                 format!(
                     "Pattern binding `{}` conflicts with a payload",
                     pattern.binding
@@ -32,9 +34,9 @@ pub(super) fn compile(
                 format!("rules[{}].when[{index}].as", rule.sequence),
             ));
         }
-        if !seen_bindings.insert(pattern.binding.clone()) {
+        if !seen_bindings.insert(pattern.binding.as_str()) {
             return Err(Error::new(
-                ErrorCode::DuplicatePatternBinding,
+                Code::DuplicatePatternBinding,
                 format!(
                     "duplicate pattern binding `{}` in rule `{}`",
                     pattern.binding, rule.id,
@@ -50,11 +52,13 @@ pub(super) fn compile(
         let condition = parse(
             pattern.where_expr.as_deref(),
             &pattern.binding,
-            &exposed_bindings,
+            &Names {
+                payloads,
+                bindings: &exposed_bindings,
+                vars,
+            },
             &rule.id,
             compiler,
-            payload_names,
-            var_names,
         )
         .map_err(|error| {
             error.at(
@@ -64,7 +68,7 @@ pub(super) fn compile(
         })?;
 
         if pattern.mode == Mode::One {
-            exposed_bindings.insert(pattern.binding.clone());
+            exposed_bindings.insert(pattern.binding.as_str());
         }
 
         patterns.push(compiled::Pattern {
@@ -82,29 +86,29 @@ pub(super) fn compile(
 pub(super) fn parse_condition(
     source: Option<&str>,
     binding: &str,
-    exposed_bindings: &HashSet<String>,
+    exposed_bindings: &HashSet<&str>,
     rule_id: &str,
     limits: &crate::Limits,
 ) -> Result<Option<compiled::Condition>, Error> {
     parse(
         source,
         binding,
-        exposed_bindings,
+        &Names {
+            payloads: &HashMap::new(),
+            bindings: exposed_bindings,
+            vars: &HashSet::new(),
+        },
         rule_id,
         &Compiler::with_limits(*limits),
-        &HashSet::new(),
-        &HashSet::new(),
     )
 }
 
 fn parse(
     source: Option<&str>,
     binding: &str,
-    exposed_bindings: &HashSet<String>,
+    names: &Names<'_>,
     rule_id: &str,
     compiler: &Compiler,
-    payload_names: &HashSet<String>,
-    var_names: &HashSet<String>,
 ) -> Result<Option<compiled::Condition>, Error> {
     let Some(source) = source else {
         return Ok(None);
@@ -113,23 +117,13 @@ fn parse(
     let expr = compiler
         .parse(source)
         .map_err(|error| error.with_rule_id(rule_id.to_owned()))?;
-    let references = expression::references(&expr);
-    let mut allowed = exposed_bindings.clone();
-    allowed.insert(binding.to_owned());
-    allowed.extend(payload_names.iter().cloned());
-    allowed.extend(var_names.iter().cloned());
-    validation::reference_names(
-        &references,
-        &allowed,
-        ErrorCode::UnknownPatternReference,
-        rule_id,
-    )?;
+    names.condition(&expr, rule_id, binding)?;
 
     let predicates = expression::split_conjunction(expr)
         .into_iter()
         .map(|expr| {
             if expression::references(&expr).iter().all(|reference| {
-                !exposed_bindings.contains(reference) && !var_names.contains(reference)
+                !names.bindings.contains(reference) && !names.vars.contains(reference)
             }) {
                 compiled::Predicate::Alpha(expr)
             } else {
@@ -139,7 +133,7 @@ fn parse(
         .collect::<Vec<_>>();
     let lookups = predicates
         .iter()
-        .map_while(|predicate| compile_lookup(predicate, binding, exposed_bindings))
+        .map_while(|predicate| compile_lookup(predicate, binding, names.bindings))
         .collect();
 
     Ok(Some(compiled::Condition {
@@ -151,20 +145,21 @@ fn parse(
 fn compile_lookup(
     predicate: &compiled::Predicate,
     binding: &str,
-    exposed_bindings: &HashSet<String>,
+    exposed_bindings: &HashSet<&str>,
 ) -> Option<compiled::Lookup> {
     let compiled::Predicate::Join(expr) = predicate else {
         return None;
     };
     let (left, right) = expression::equality_paths(expr)?;
 
-    let (current, previous) = if left.root == binding && exposed_bindings.contains(&right.root) {
-        (left, right)
-    } else if right.root == binding && exposed_bindings.contains(&left.root) {
-        (right, left)
-    } else {
-        return None;
-    };
+    let (current, previous) =
+        if left.root == binding && exposed_bindings.contains(right.root.as_str()) {
+            (left, right)
+        } else if right.root == binding && exposed_bindings.contains(left.root.as_str()) {
+            (right, left)
+        } else {
+            return None;
+        };
     let current_fields = plain_fields(&current.fields, &current.optional)?;
     let previous_fields = plain_fields(&previous.fields, &previous.optional)?;
     if current_fields.is_empty() || previous_fields.is_empty() {

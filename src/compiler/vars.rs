@@ -1,28 +1,35 @@
 use std::collections::{HashMap, HashSet};
 
-use super::Compiler;
-use crate::error::{Error, ErrorCode, Phase};
+use serde_json::Value;
+
+use crate::error::{Code, Error, Phase};
 use crate::expression;
 use crate::model::{Mode, compiled, typed};
 
-use super::validation;
+use super::Compiler;
+use super::names::Names;
 
 pub(super) fn compile(
     rule: &typed::Rule,
-    payloads: &HashSet<String>,
+    payloads: &HashMap<String, Value>,
     compiler: &Compiler,
 ) -> Result<Vec<compiled::Var>, Error> {
     if rule.vars.is_empty() {
         return Ok(Vec::new());
     }
-    let mut available = payloads.clone();
-    available.extend(rule.when.iter().map(|pattern| pattern.binding.clone()));
+    let bindings = rule.when.iter().map(|p| p.binding.as_str()).collect();
+    let mut previous = HashSet::new();
     let mut vars = Vec::with_capacity(rule.vars.len());
     for (index, var) in rule.vars.iter().enumerate() {
         let path = format!("rules[{}].vars[{index}].expression", rule.sequence);
-        if !expression::is_identifier(&var.name) || available.contains(&var.name) {
+        let names = Names {
+            payloads,
+            bindings: &bindings,
+            vars: &previous,
+        };
+        if !expression::is_identifier(&var.name) || names.contains(&var.name) {
             return Err(Error::new(
-                ErrorCode::InvalidSchema,
+                Code::InvalidSchema,
                 format!("invalid or conflicting var name `{}`", var.name),
             )
             .at(
@@ -32,7 +39,7 @@ pub(super) fn compile(
         }
         if var.expression.trim().is_empty() {
             return Err(Error::new(
-                ErrorCode::InvalidSchema,
+                Code::InvalidSchema,
                 format!("var `{}` has an empty expression", var.name),
             )
             .at(Phase::Compile, path));
@@ -40,14 +47,10 @@ pub(super) fn compile(
         let value = compiler
             .parse(&var.expression)
             .map_err(|error| error.at(Phase::Compile, &path))?;
-        validation::references(
-            &value,
-            &available,
-            ErrorCode::UnknownExpressionReference,
-            &rule.id,
-        )
-        .map_err(|error| error.at(Phase::Compile, &path))?;
-        available.insert(var.name.clone());
+        names
+            .check(&value, &rule.id)
+            .map_err(|error| error.at(Phase::Compile, &path))?;
+        previous.insert(var.name.as_str());
         vars.push(compiled::Var {
             path,
             name: var.name.clone(),
@@ -59,11 +62,11 @@ pub(super) fn compile(
 
 // Declarations can refer only to earlier vars. A quantified candidate is
 // visible inside its own condition and never escapes into the next scope.
-pub(super) fn visible(
-    vars: &[compiled::Var],
+pub(super) fn visible<'a>(
+    vars: &'a [compiled::Var],
     patterns: &[compiled::Pattern],
-    payloads: &HashSet<String>,
-) -> Result<HashSet<String>, Error> {
+    payloads: &HashMap<String, Value>,
+) -> Result<HashSet<&'a str>, Error> {
     let mut exposed = HashSet::new();
     if vars.is_empty() {
         return Ok(exposed);
@@ -72,21 +75,33 @@ pub(super) fn visible(
         .iter()
         .map(|var| (var.name.as_str(), (var, expression::references(&var.value))))
         .collect::<HashMap<_, _>>();
-    let mut visible = payloads.clone();
+    let mut bindings = HashSet::new();
     for pattern in patterns {
-        visible.insert(pattern.binding.clone());
+        bindings.insert(pattern.binding.as_str());
         if let Some(condition) = &pattern.condition {
-            check(condition, &dependencies, &visible)?;
+            check(
+                condition,
+                &dependencies,
+                &Names {
+                    payloads,
+                    bindings: &bindings,
+                    vars: &exposed,
+                },
+            )?;
         }
         if pattern.mode != Mode::One {
-            visible.remove(&pattern.binding);
+            bindings.remove(pattern.binding.as_str());
         }
     }
     for var in vars {
         let (_, refs) = &dependencies[var.name.as_str()];
-        if refs.iter().all(|name| visible.contains(name)) {
-            visible.insert(var.name.clone());
-            exposed.insert(var.name.clone());
+        let names = Names {
+            payloads,
+            bindings: &bindings,
+            vars: &exposed,
+        };
+        if refs.iter().all(|name| names.contains(name)) {
+            exposed.insert(var.name.as_str());
         }
     }
     Ok(exposed)
@@ -94,8 +109,8 @@ pub(super) fn visible(
 
 fn check(
     condition: &compiled::Condition,
-    dependencies: &HashMap<&str, (&compiled::Var, Vec<String>)>,
-    visible: &HashSet<String>,
+    dependencies: &HashMap<&str, (&compiled::Var, Vec<&str>)>,
+    visible: &Names<'_>,
 ) -> Result<(), Error> {
     let mut checked = HashSet::new();
     let mut pending = Vec::new();
@@ -106,18 +121,18 @@ fn check(
     }
     pending.reverse();
     while let Some(name) = pending.pop() {
-        let Some((var, refs)) = dependencies.get(name.as_str()) else {
+        let Some((var, refs)) = dependencies.get(name) else {
             continue;
         };
         if !checked.insert(var.name.as_str()) {
             continue;
         }
-        for reference in refs {
-            if dependencies.contains_key(reference.as_str()) {
-                pending.push(reference.clone());
+        for &reference in refs {
+            if dependencies.contains_key(reference) {
+                pending.push(reference);
             } else if !visible.contains(reference) {
                 return Err(Error::new(
-                    ErrorCode::UnknownPatternReference,
+                    Code::UnknownPatternReference,
                     format!("var `{name}` references binding `{reference}` before it is visible"),
                 )
                 .at(Phase::Compile, &var.path));

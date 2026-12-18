@@ -23,7 +23,7 @@ enum Frame<'a> {
 
 pub(crate) fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
     let mut stack = Vec::new();
-    run(expr, scope, &mut stack, None).map_err(|error| {
+    run(expr, scope, &mut stack).map_err(|error| {
         for frame in stack.iter().rev() {
             if let Frame::Read(slot, _) = frame {
                 return error.with_path(slot.var.path.clone());
@@ -33,20 +33,17 @@ pub(crate) fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
     })
 }
 
-/// Evaluates a compile-time expression with bounded array construction.
-pub(crate) fn prepare(expr: &Expr, scope: &Scope<'_>, max_bytes: usize) -> Result<Value, Error> {
-    run(expr, scope, &mut Vec::new(), Some(max_bytes))
-}
-
 fn run<'a>(
     mut expr: &'a Expr,
     scope: &'a Scope<'a>,
     stack: &mut Vec<Frame<'a>>,
-    max_bytes: Option<usize>,
 ) -> Result<Value, Error> {
     'eval: loop {
         let mut value = match expr {
-            Expr::Literal(value) => value.clone(),
+            Expr::Literal(value) => {
+                scope.budget.values.check(value)?;
+                value.clone()
+            }
             Expr::Path(_)
             | Expr::Call {
                 function: Function::Builtin(Builtin::Exists | Builtin::IsMissing | Builtin::IsNull),
@@ -59,21 +56,26 @@ fn run<'a>(
                     continue;
                 }
                 match test {
-                    Some(function) => presence(function, path, scope),
+                    Some(function) => scope
+                        .budget
+                        .values
+                        .checked(presence(function, path, scope))?,
                     None => scope.read(path)?,
                 }
             }
             Expr::Array(items) | Expr::Call { args: items, .. } => {
                 let group = match expr {
-                    Expr::Call { function, .. } => Items::args(function, items.len()),
-                    _ => Items::array(items.len(), max_bytes)?,
+                    Expr::Call { function, .. } => {
+                        Items::args(function, items.len(), scope.budget.args)?
+                    }
+                    _ => Items::array(items.len(), scope.budget.values)?,
                 };
                 if let Some((first, rest)) = items.split_first() {
                     stack.push(Frame::Items(group, rest));
                     expr = first;
                     continue;
                 }
-                group.finish(scope.calls)?
+                group.finish(scope)?
             }
             Expr::Unary { op, expr: inner } => {
                 stack.push(Frame::Unary(*op));
@@ -86,15 +88,23 @@ fn run<'a>(
                 continue;
             }
         };
-        while let Some(frame) = stack.pop() {
+        loop {
+            let Some(frame) = stack.pop() else {
+                return Ok(value);
+            };
             value = match frame {
                 Frame::Read(slot, origin) => {
                     let _ = slot.value.set(value);
                     expr = origin;
                     continue 'eval;
                 }
-                Frame::Unary(UnaryOp::Not) => Value::Bool(!as_bool(&value)?),
-                Frame::Unary(UnaryOp::Neg) => negate_number(&value)?,
+                Frame::Unary(UnaryOp::Not) => scope
+                    .budget
+                    .values
+                    .checked(Value::Bool(!as_bool(&value)?))?,
+                Frame::Unary(UnaryOp::Neg) => {
+                    scope.budget.values.checked(negate_number(&value)?)?
+                }
                 Frame::Left(op, right) => {
                     match op {
                         BinaryOp::And if !as_bool(&value)? => continue,
@@ -105,14 +115,14 @@ fn run<'a>(
                     expr = right;
                     continue 'eval;
                 }
-                Frame::Right(op, left) => match op {
+                Frame::Right(op, left) => scope.budget.values.checked(match op {
                     BinaryOp::Add
                     | BinaryOp::Sub
                     | BinaryOp::Mul
                     | BinaryOp::Div
                     | BinaryOp::Rem => evaluate_arithmetic(&left, op, &value)?,
                     _ => evaluate_comparison(&left, op, &value)?,
-                },
+                })?,
                 Frame::Boolean => Value::Bool(as_bool(&value)?),
                 Frame::Items(mut group, rest) => {
                     group.push(value)?;
@@ -121,11 +131,10 @@ fn run<'a>(
                         expr = next;
                         continue 'eval;
                     }
-                    group.finish(scope.calls)?
+                    group.finish(scope)?
                 }
             };
         }
-        return Ok(value);
     }
 }
 

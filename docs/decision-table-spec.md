@@ -712,7 +712,7 @@ Rule IR
 
 ## 17. 诊断标识建议
 
-以下标识属于未来 Decision Table 编译器，不是当前规则运行时的 Rust `ErrorCode`。
+以下标识属于未来 Decision Table 编译器，不是当前规则运行时的 Rust `error::Code`。
 
 | 诊断标识 | 说明 |
 |---|---|

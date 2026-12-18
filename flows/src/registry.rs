@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::{Error, ErrorCode, Factory};
+use crate::{Error, Factory, error::Code};
 
 mod handler;
 
@@ -29,13 +29,13 @@ impl Registry {
         let kind = kind.into();
         if kind.is_empty() || kind.trim() != kind {
             return Err(Error::new(
-                ErrorCode::InvalidDefinition,
+                Code::InvalidDefinition,
                 "component kind must be non-empty and trimmed",
             ));
         }
         if self.factories.contains_key(&kind) {
             return Err(Error::new(
-                ErrorCode::DuplicateComponent,
+                Code::DuplicateComponent,
                 format!("component kind '{kind}' is already registered"),
             ));
         }

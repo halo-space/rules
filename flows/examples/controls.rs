@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use flows::{
-    Context, ErrorCode, Message, Outcome, Plan, Registry, Runner,
+    Context, Message, Outcome, Plan, Registry, Runner,
+    error::Code,
     run::{Cancellation, Options},
 };
 use serde_json::json;
@@ -47,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Options::new().with_cancellation(cancellation),
     ))
     .expect_err("cancelled runs must stop before dispatch");
-    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert_eq!(error.code(), Code::Cancelled);
     assert_eq!(error.node(), Some("report"));
     assert_eq!(error.step(), Some(1));
 

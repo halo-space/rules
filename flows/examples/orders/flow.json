@@ -1,0 +1,61 @@
+{
+  "id": "orders",
+  "entry": "validate",
+  "strict": true,
+  "nodes": [
+    {
+      "id": "validate",
+      "kind": "decision",
+      "unhandled": ["unmatched"],
+      "config": {
+        "output": "facts",
+        "rules": {
+          "schemaVersion": "1.0",
+          "id": "validation",
+          "rules": [{
+            "id": "positive",
+            "when": [{"type": "order", "as": "o", "where": "o.amount > 0"}],
+            "then": [{"type": "assign", "target": "o.valid", "value": "true"}]
+          }]
+        }
+      }
+    },
+    {
+      "id": "risk",
+      "kind": "decision",
+      "unhandled": ["unmatched"],
+      "config": {
+        "output": "facts",
+        "rules": {
+          "schemaVersion": "1.0",
+          "id": "risk",
+          "rules": [{
+            "id": "assess",
+            "when": [{"type": "order", "as": "o", "where": "o.valid"}],
+            "then": [{"type": "assign", "target": "o.risky", "value": "risky(o.amount)"}]
+          }]
+        }
+      }
+    },
+    {
+      "id": "discount",
+      "kind": "decision",
+      "unhandled": ["matched", "unmatched"],
+      "config": {
+        "rules": {
+          "schemaVersion": "1.0",
+          "id": "discount",
+          "rules": [{
+            "id": "eligible",
+            "when": [{"type": "order", "as": "o", "where": "o.valid && !o.risky"}],
+            "then": [{"type": "assign", "target": "o.discount", "value": "10"}]
+          }]
+        }
+      }
+    }
+  ],
+  "edges": [
+    {"from": "validate", "to": "risk", "route": "matched"},
+    {"from": "risk", "to": "discount", "route": "matched"}
+  ]
+}

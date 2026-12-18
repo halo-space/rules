@@ -1,8 +1,8 @@
-use crate::error::Error;
-use crate::model::Fact;
+use super::Fact;
+use crate::Error;
 
-/// Converts supported input forms into runtime facts.
-pub trait IntoFacts {
+/// Converts a single fact, a vector of facts or a host input into runtime facts.
+pub trait Input {
     /// Converts the input into runtime facts.
     ///
     /// # Errors
@@ -11,13 +11,13 @@ pub trait IntoFacts {
     fn into_facts(self) -> Result<Vec<Fact>, Error>;
 }
 
-impl IntoFacts for Vec<Fact> {
+impl Input for Vec<Fact> {
     fn into_facts(self) -> Result<Vec<Fact>, Error> {
         Ok(self)
     }
 }
 
-impl IntoFacts for Fact {
+impl Input for Fact {
     fn into_facts(self) -> Result<Vec<Fact>, Error> {
         Ok(vec![self])
     }

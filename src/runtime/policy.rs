@@ -1,4 +1,4 @@
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::model::Policy;
 
 use super::hit::Hit;
@@ -37,7 +37,7 @@ fn apply_priority(hits: Vec<Hit>) -> Vec<Hit> {
 fn apply_unique(hits: Vec<Hit>) -> Result<Vec<Hit>, Error> {
     if hits.len() > 1 {
         return Err(Error::new(
-            ErrorCode::PolicyConflict,
+            Code::PolicyConflict,
             format!(
                 "unique hit policy expected at most one hit, got {}",
                 hits.len()

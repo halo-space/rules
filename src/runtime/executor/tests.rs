@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use super::execute_hits;
-use crate::ErrorCode;
+use super::{Hooks, Output, execute};
+use crate::error::Code;
 use crate::runtime::context::Context;
 use crate::runtime::hit::Hit;
 
@@ -16,18 +16,16 @@ fn rejects_unknown_rule_index_before_recording_a_match() {
         bindings: HashMap::new(),
     };
 
-    let error = execute_hits(
+    let limits = crate::Limits::default();
+    let error = execute(
         &[],
         &[hit],
-        Context::new(
-            Vec::new(),
-            crate::Limits::default(),
-            std::sync::Arc::default(),
-        ),
-        None,
+        &mut Context::new(Vec::new(), &limits, &HashMap::new()),
+        &mut Output::new(&limits),
+        &mut Hooks::Silent,
     )
     .expect_err("invalid rule index must fail");
 
-    assert_eq!(error.code(), &ErrorCode::InvalidFact);
+    assert_eq!(error.code(), &Code::InvalidFact);
     assert_eq!(error.rule_id(), Some("missing"));
 }

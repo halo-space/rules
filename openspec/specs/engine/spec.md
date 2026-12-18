@@ -126,3 +126,62 @@ Engine::batch SHALL evaluate one input per request, in input order, with separat
 
 - **WHEN** an item contains several facts
 - **THEN** those facts participate in a single decision isolated from other items
+
+### Requirement: Structured rule definitions
+
+An Engine or Compiler SHALL accept an owned JSON value, enforce the compact rule byte limit before compiling expressions and use the same normalization, validation and error paths as the corresponding compact JSON text. The text entry SHALL retain raw byte and duplicate-key validation.
+
+#### Scenario: Invalid rule reference
+
+- **WHEN** equivalent structured and textual rules refer to an unknown binding
+- **THEN** the same rule identifier, error code and source path are reported
+
+#### Scenario: Structured rule budget
+
+- **WHEN** a compact definition fits exactly, or exceeds the byte limit by one byte
+- **THEN** both input forms accept the boundary or reject the excess before preparing payloads
+
+### Requirement: Failed rule explanation
+
+On failure Engine::explain SHALL retain the original execution error and bounded, ordered source positions and counts for reached patterns only. A pattern interrupted during evaluation SHALL have no completed binding count. No Decision or business data SHALL be returned as a partial result.
+
+#### Scenario: Matching aborts
+
+- **WHEN** a reached pattern fails before producing a result
+- **THEN** its position is included, later patterns are absent and the error matches ordinary execution
+
+### Requirement: Declared and reached patterns
+
+Stats.patterns SHALL count declarations in enabled rules. Successful explanation SHALL expose the reached count derived from recorded rows.
+
+#### Scenario: First pattern stops matching
+
+- **WHEN** the first pattern of a two-pattern rule rejects every candidate
+- **THEN** the declared count is two and the reached count is one
+
+### Requirement: Single execution lifecycle
+
+Input conversion and validation SHALL precede observation. After start the engine SHALL publish selected hits before any actions, report only completed actions and send exactly one terminal notification after success or failure. Explaining and ordinary execution SHALL preserve error order.
+
+#### Scenario: Failure after an action
+
+- **WHEN** a later action or final decision validation fails
+- **THEN** prior completed actions are observed, the original error is reported once and completion is omitted
+
+### Requirement: Decision command and selection fields
+
+`Decision.commands` SHALL contain the ordered command array. `Stats.selected`
+SHALL count post-policy matches, `Stats.hits` all hits and `Stats.commands`
+emitted commands. JSON SHALL require `commands` and `stats.selected` with
+no aliases or defaults for replaced fields.
+
+#### Scenario: One selected hit emits two commands
+
+- **WHEN** a first policy selects one of two hits with two invoke actions
+- **THEN** the JSON has two commands, two hits, one selection and a command count of two
+- **AND** replacing either required key with its previous name fails deserialization
+
+#### Scenario: Decision budget at the exact serialized length
+
+- **WHEN** a caller sets the limit to the compact size of the renamed decision
+- **THEN** that size succeeds and one byte less fails

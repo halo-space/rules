@@ -1,10 +1,11 @@
-use super::{Pattern, Reason, Report, Rule};
+use super::{Failure, Pattern, Reason, Report, Rule, Step};
 use crate::model::{Plan, compiled};
 use crate::{Decision, Mode, Policy};
 
 pub(crate) struct Trace<'a> {
     policy: Policy,
     rules: Vec<Rule<'a>>,
+    interrupted: Option<Step>,
 }
 
 impl<'a> Trace<'a> {
@@ -26,6 +27,7 @@ impl<'a> Trace<'a> {
 
         Self {
             policy: plan.policy(),
+            interrupted: None,
             rules,
         }
     }
@@ -38,6 +40,34 @@ impl<'a> Trace<'a> {
         for index in selected {
             // Selection is a subset of the already bounded hit vector.
             self.rules[index].selected += 1;
+        }
+    }
+
+    pub(crate) fn interrupt(&mut self, rule: usize, pattern: usize, candidates: usize) {
+        self.interrupted = Some(Step {
+            rule,
+            pattern,
+            candidates,
+            bindings: None,
+        });
+    }
+
+    pub(crate) fn fail(self, error: crate::Error) -> Failure {
+        let mut steps = Vec::new();
+        for rule in self.rules {
+            for (pattern, row) in rule.patterns.into_iter().enumerate() {
+                steps.push(Step {
+                    rule: rule.index,
+                    pattern,
+                    candidates: row.candidates,
+                    bindings: Some(row.bindings),
+                });
+            }
+        }
+        steps.extend(self.interrupted);
+        Failure {
+            error: Box::new(error),
+            steps,
         }
     }
 

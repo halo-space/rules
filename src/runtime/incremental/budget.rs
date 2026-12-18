@@ -1,6 +1,24 @@
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::limits::resource_limit_error;
 use crate::runtime::memory::FactHandle;
+
+/// Bounds on retained incremental records, separate from scan limits.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Bounds {
+    pub evaluations: usize,
+    pub frontiers: usize,
+    pub dependencies: usize,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Self {
+            evaluations: 1_000_000,
+            frontiers: 100_000,
+            dependencies: 4_000_000,
+        }
+    }
+}
 
 pub(super) struct Visits {
     count: usize,
@@ -86,7 +104,7 @@ pub(super) fn reserve_bounded<T>(
     }
     values.try_reserve(additional).map_err(|_| {
         Error::new(
-            ErrorCode::ResourceLimitExceeded,
+            Code::ResourceLimitExceeded,
             format!("unable to reserve capacity for {resource}"),
         )
     })

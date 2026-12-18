@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::Fact;
 use crate::error::Error;
 use crate::expression::{NumberKey, number_key};
-use crate::model::{Fact, compiled::Lookup};
+use crate::model::compiled::Lookup;
 
 use super::budget::Budget;
 use crate::runtime::hit::Bindings;

@@ -1,55 +1,81 @@
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::error::Error;
+use crate::error::{Error, Path, Phase};
 use crate::expression::{Scope, evaluate};
-use crate::model::compiled;
+use crate::model::compiled::Template;
+use crate::size::Budget;
 
+mod text;
+
+/// The caller already reserved the surrounding action, including an empty
+/// object. Only its fields need space in this rendering pass.
 pub(super) fn object(
-    template: Option<&compiled::Template>,
+    template: Option<&Template>,
     scope: &Scope<'_>,
+    mut budget: Budget,
+    path: &Path<'_>,
 ) -> Result<Value, Error> {
     match template {
-        Some(template) => render(template, scope),
-        None => Ok(Value::Object(serde_json::Map::new())),
+        Some(Template::Object(items)) => fields(items, scope, &mut budget, path)
+            .map_err(|error| path.locate(error, Phase::Action)),
+        None => Ok(Value::Object(Map::new())),
+        Some(_) => unreachable!("action templates are validated as objects"),
     }
 }
 
-fn render(template: &compiled::Template, scope: &Scope<'_>) -> Result<Value, Error> {
+fn fields(
+    items: &[(String, Template)],
+    scope: &Scope<'_>,
+    budget: &mut Budget,
+    path: &Path<'_>,
+) -> Result<Value, Error> {
+    budget.reserve(items.len().saturating_sub(1))?;
+    budget.reserve(items.len())?;
+    let mut object = Map::new();
+    for (key, item) in items {
+        let field = Path::Key(path, key);
+        budget
+            .charge(key)
+            .map_err(|error| field.locate(error, Phase::Action))?;
+        let value = render(item, scope, budget, &field)
+            .map_err(|error| field.locate(error, Phase::Action))?;
+        object.insert(key.clone(), value);
+    }
+    Ok(Value::Object(object))
+}
+
+fn render(
+    template: &Template,
+    scope: &Scope<'_>,
+    budget: &mut Budget,
+    path: &Path<'_>,
+) -> Result<Value, Error> {
     match template {
-        compiled::Template::Value(value) => Ok(value.clone()),
-        compiled::Template::Expression(expr) => evaluate(expr, scope),
-        compiled::Template::Interpolation(parts) => {
-            let mut rendered = String::new();
-            for part in parts {
-                match part {
-                    compiled::TemplatePart::Text(text) => rendered.push_str(text),
-                    compiled::TemplatePart::Expression(expr) => {
-                        let value = evaluate(expr, scope)?;
-                        rendered.push_str(&template_value_to_string(&value));
-                    }
-                }
-            }
-            Ok(Value::String(rendered))
+        Template::Value(value) => {
+            budget.charge(value)?;
+            Ok(value.clone())
         }
-        compiled::Template::Array(values) => values
-            .iter()
-            .map(|value| render(value, scope))
-            .collect::<Result<Vec<_>, Error>>()
-            .map(Value::Array),
-        compiled::Template::Object(values) => values
-            .iter()
-            .map(|(key, value)| Ok((key.clone(), render(value, scope)?)))
-            .collect::<Result<serde_json::Map<_, _>, Error>>()
-            .map(Value::Object),
-    }
-}
-
-fn template_value_to_string(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        Value::Bool(value) => value.to_string(),
-        Value::Number(value) => value.to_string(),
-        Value::String(value) => value.clone(),
-        Value::Array(_) | Value::Object(_) => value.to_string(),
+        Template::Expression(expr) => {
+            let value = evaluate(expr, scope)?;
+            budget.charge(&value)?;
+            Ok(value)
+        }
+        Template::Interpolation(parts) => text::render(parts, scope, budget),
+        Template::Array(items) => {
+            budget.array(items.len())?;
+            let mut values = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let child = Path::Index(path, index);
+                values.push(
+                    render(item, scope, budget, &child)
+                        .map_err(|error| child.locate(error, Phase::Action))?,
+                );
+            }
+            Ok(Value::Array(values))
+        }
+        Template::Object(items) => {
+            budget.reserve(2)?;
+            fields(items, scope, budget, path)
+        }
     }
 }

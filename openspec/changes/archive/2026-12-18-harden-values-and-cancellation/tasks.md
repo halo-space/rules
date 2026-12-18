@@ -1,0 +1,8 @@
+- [x] Reproduce and fix integer bounds and assign target parsing.
+- [x] Normalize definitions and verify JSON and cache behavior across feature combinations.
+- [x] Check total input size before matching.
+- [x] Bound runtime values and argument collection, preserving lazy evaluation.
+- [x] Check template size while rendering, including nested and escaped content.
+- [x] Bound cache weight and test LRU, oversize bypass and concurrent writes.
+- [x] Notify all cancellation waiters without requiring a specific executor.
+- [x] Update docs and issues, run workspace, consumer, package and specification checks.

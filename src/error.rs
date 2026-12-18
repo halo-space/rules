@@ -1,8 +1,14 @@
 use std::fmt::{self, Display, Formatter};
 
+mod code;
+mod path;
+
+pub use code::Code;
+pub(crate) use path::Path;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
-    code: ErrorCode,
+    code: Code,
     message: String,
     path: Option<String>,
     rule_id: Option<String>,
@@ -47,7 +53,7 @@ impl Location {
 
 impl Error {
     #[must_use]
-    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+    pub fn new(code: Code, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -97,7 +103,7 @@ impl Error {
     }
 
     #[must_use]
-    pub const fn code(&self) -> &ErrorCode {
+    pub const fn code(&self) -> &Code {
         &self.code
     }
 
@@ -150,22 +156,3 @@ impl Display for Error {
 }
 
 impl std::error::Error for Error {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorCode {
-    InvalidJson,
-    InvalidSchema,
-    DuplicateRuleId,
-    DuplicatePatternBinding,
-    UnknownPatternReference,
-    UnknownExpressionReference,
-    ExpressionParse,
-    ExpressionEvaluation,
-    UnknownActionType,
-    ActionTargetNotFound,
-    InvalidFact,
-    DuplicateFactId,
-    PolicyConflict,
-    InvalidCacheCapacity,
-    ResourceLimitExceeded,
-}

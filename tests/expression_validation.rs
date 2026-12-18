@@ -1,4 +1,4 @@
-use rules::{Engine, ErrorCode, Fact};
+use rules::{Engine, Fact, error::Code};
 use serde_json::json;
 
 #[test]
@@ -118,7 +118,7 @@ fn equality_rejects_values_of_different_types() {
         .execute(Fact::new("value", "value-1", json!({ "number": 1 })))
         .expect_err("cross-type equality must fail");
 
-    assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    assert_eq!(error.code(), &Code::ExpressionEvaluation);
     assert_eq!(error.rule_id(), Some("different_types"));
 }
 
@@ -146,7 +146,7 @@ fn function_arguments_participate_in_reference_validation() {
 
     let error = Engine::from_json(input).expect_err("unknown argument binding must fail");
 
-    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
+    assert_eq!(error.code(), &Code::UnknownPatternReference);
     assert_eq!(error.rule_id(), Some("unknown_function_argument"));
 }
 
@@ -173,7 +173,7 @@ fn unknown_functions_and_invalid_arity_fail_compilation() {
 
         let error = Engine::from_json(input).expect_err("function must fail compilation");
 
-        assert_eq!(error.code(), &ErrorCode::ExpressionParse);
+        assert_eq!(error.code(), &Code::ExpressionParse);
         assert_eq!(error.rule_id(), Some("invalid_function"));
     }
 }
@@ -197,6 +197,6 @@ fn var_cannot_reference_a_future_pattern_binding() {
     "#;
 
     let error = Engine::from_json(input).expect_err("future binding must be rejected");
-    assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
+    assert_eq!(error.code(), &Code::UnknownPatternReference);
     assert_eq!(error.rule_id(), Some("future_binding"));
 }

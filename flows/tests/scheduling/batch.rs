@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use flows::{ErrorCode, run::Cancellation};
+use flows::{error::Code, run::Cancellation};
 use futures_util::StreamExt;
 use pollster::block_on;
 
@@ -15,7 +15,7 @@ fn build(probe: Arc<Probe>) -> Result<Runner, Error> {
             let id = serde_json::from_value(message.payload().clone()).expect("numeric id");
             probe.visit(id).await;
             if id == 1 {
-                return Err(Error::new(ErrorCode::ComponentExecution, "rejected item"));
+                return Err(Error::new(Code::ComponentExecution, "rejected item"));
             }
             Ok(Outcome::Complete(message))
         })
@@ -36,7 +36,7 @@ fn ordered_results_include_independent_errors() -> Result<(), Error> {
     for (id, result) in outputs.into_iter().enumerate() {
         if id == 1 {
             let error = result.expect_err("second item failed");
-            assert_eq!(error.code(), ErrorCode::ComponentExecution);
+            assert_eq!(error.code(), Code::ComponentExecution);
             assert_eq!(error.step(), Some(1));
         } else {
             assert_eq!(result?.completions()[0].message().payload(), &json!(id));
@@ -86,7 +86,7 @@ fn validates_width_up_front_and_checks_shared_cancellation_per_input() -> Result
     let probe = Arc::new(Probe::default());
     let runner = build(probe.clone())?;
     assert!(
-        matches!(runner.batch([],options(17)), Err(error) if error.code() == ErrorCode::ResourceLimitExceeded)
+        matches!(runner.batch([],options(17)), Err(error) if error.code() == Code::ResourceLimitExceeded)
     );
     let token = Cancellation::new();
     let batch = runner.batch(
@@ -97,8 +97,75 @@ fn validates_width_up_front_and_checks_shared_cancellation_per_input() -> Result
     let outputs = block_on(batch.collect::<Vec<_>>());
     assert_eq!(outputs.len(), 3);
     for result in outputs {
-        assert_eq!(result.expect_err("cancelled").code(), ErrorCode::Cancelled);
+        assert_eq!(result.expect_err("cancelled").code(), Code::Cancelled);
     }
     assert_eq!(probe.done(), Vec::<usize>::new());
+    Ok(())
+}
+
+#[test]
+fn interleaved_contexts_match_independent_runs() -> Result<(), Error> {
+    use flows::Context;
+    use std::collections::BTreeMap;
+
+    let mut registry = Registry::new();
+    registry.bind("read", [], |ctx, message| {
+        Box::pin(async move {
+            let tenant = ctx.get("tenant");
+            if tenant == Some(&json!("a")) {
+                pause().await;
+            }
+            if message.payload() == 1 {
+                return Err(Error::new(
+                    Code::ComponentExecution,
+                    format!("denied {tenant:?}"),
+                ));
+            }
+            Ok(Outcome::Complete(Message::new(json!([
+                ctx.get("tenant"),
+                message.payload(),
+                ctx.step()
+            ]))))
+        })
+    })?;
+    let graph = json!({"id":"batch","entry":"read","nodes":[{"id":"read","kind":"read"}]});
+    let runner = Runner::new(Plan::from_value(graph, &registry)?);
+    let mut inputs: Vec<_> = ["a", "b", "a", "b"]
+        .into_iter()
+        .enumerate()
+        .map(|(id, tenant)| {
+            (
+                Context::from_variables(BTreeMap::from([("tenant".into(), json!(tenant))])),
+                Message::new(id),
+            )
+        })
+        .collect();
+    inputs.push((Context::new(), Message::new(4)));
+    let expected: Vec<_> = inputs
+        .iter()
+        .cloned()
+        .map(|(ctx, message)| block_on(runner.run_with(ctx, message)))
+        .collect();
+    let actual = block_on(runner.batch_with(inputs, options(2))?.collect::<Vec<_>>());
+    assert_eq!(actual, expected);
+    assert_eq!(
+        actual[0].as_ref().unwrap().completions()[0]
+            .message()
+            .payload(),
+        &json!(["a", 0, 1])
+    );
+    assert_eq!(actual[1].as_ref().unwrap_err().node(), Some("read"));
+    assert_eq!(
+        actual[3].as_ref().unwrap().completions()[0]
+            .message()
+            .payload(),
+        &json!(["b", 3, 1])
+    );
+    assert_eq!(
+        actual[4].as_ref().unwrap().completions()[0]
+            .message()
+            .payload(),
+        &json!([null, 4, 1])
+    );
     Ok(())
 }

@@ -32,7 +32,7 @@ struct Stage<'a> {
     max_bindings: usize,
     payloads: &'a HashMap<String, Value>,
     vars: &'a [compiled::Var],
-    calls: &'a crate::expression::Calls,
+    budget: &'a crate::expression::Budget,
 }
 
 impl Stage<'_> {
@@ -57,7 +57,7 @@ impl Stage<'_> {
 
 pub(crate) fn r#match<'a>(
     rules: &'a [compiled::Rule],
-    ctx: &Context,
+    ctx: &Context<'_>,
     limits: &Limits,
     mut trace: Option<&mut explain::Trace<'a>>,
 ) -> Result<(Vec<Hit>, Stats), Error> {
@@ -65,9 +65,14 @@ pub(crate) fn r#match<'a>(
     let mut budget = Budget::new(limits.max_visits);
 
     for (rule_index, rule) in rules.iter().enumerate() {
-        let row = trace.as_deref_mut().map(|trace| trace.rule(rule.sequence));
-        let rule_bindings = match_patterns(rule, ctx, limits.max_bindings, &mut budget, row)
-            .map_err(|error| error.with_rule_id(rule.id.clone()))?;
+        let rule_bindings = match_patterns(
+            rule,
+            ctx,
+            limits.max_bindings,
+            &mut budget,
+            trace.as_deref_mut(),
+        )
+        .map_err(|error| error.with_rule_id(rule.id.clone()))?;
 
         reserve_bounded(&mut hits, rule_bindings.len(), limits.max_hits, "hits")
             .map_err(|error| error.with_rule_id(rule.id.clone()))?;
@@ -95,12 +100,12 @@ pub(crate) fn r#match<'a>(
 
 fn match_patterns<'a>(
     rule: &'a compiled::Rule,
-    ctx: &Context,
+    ctx: &Context<'_>,
     max_bindings: usize,
     budget: &mut Budget,
-    mut trace: Option<&mut explain::Rule<'a>>,
+    mut trace: Option<&mut explain::Trace<'a>>,
 ) -> Result<Vec<Bindings>, Error> {
-    let memory = ctx.memory();
+    let memory = &ctx.memory;
     let mut bindings = vec![Bindings::new()];
 
     for (index, pattern) in rule.when.iter().enumerate() {
@@ -111,16 +116,26 @@ fn match_patterns<'a>(
             candidates,
             memory,
             max_bindings,
-            payloads: ctx.payloads(),
-            calls: &ctx.calls,
+            payloads: ctx.payloads,
+            budget: &ctx.budget,
             vars: &rule.vars,
         };
         let next_bindings = stage
             .run(budget)
-            .map_err(|error| condition::locate(error, rule.sequence, index))?;
-        budget.record(next_bindings.len())?;
-        if let Some(row) = &mut trace {
-            row.record(pattern, candidates.len(), next_bindings.len());
+            .and_then(|next| {
+                budget.record(next.len())?;
+                Ok(next)
+            })
+            .map_err(|error| {
+                if let Some(trace) = &mut trace {
+                    trace.interrupt(rule.sequence, index, candidates.len());
+                }
+                condition::locate(error, rule.sequence, index)
+            })?;
+        if let Some(trace) = &mut trace {
+            trace
+                .rule(rule.sequence)
+                .record(pattern, candidates.len(), next_bindings.len());
         }
         bindings = next_bindings;
         if bindings.is_empty() {

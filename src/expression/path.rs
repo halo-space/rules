@@ -1,9 +1,10 @@
 use serde_json::Value;
 
 use super::ast::{Path, Segment};
+use super::bounds::Bounds;
 use super::value::{eval_error, type_name};
+use crate::Fact;
 use crate::error::Error;
-use crate::model::Fact;
 
 pub(super) enum Presence {
     Missing,
@@ -19,13 +20,25 @@ pub(super) enum Node<'a> {
 }
 
 impl Node<'_> {
-    pub(super) fn read(self, path: &Path) -> Result<Value, Error> {
-        Ok(match self.walk(path)? {
-            Some(Self::Fact(fact)) => project_fact(fact),
-            Some(Self::Text(text)) => Value::String(text.to_owned()),
-            Some(Self::Json(value)) => value.clone(),
-            None => Value::Null,
-        })
+    pub(super) fn read(self, path: &Path, mut bounds: Bounds) -> Result<Value, Error> {
+        match self.walk(path)? {
+            Some(Self::Fact(fact)) => {
+                // The envelope is a lower bound on the expanded root projection.
+                bounds.child(&fact.data)?;
+                let mut envelope = bounds.bytes;
+                envelope.charge(fact)?;
+                bounds.checked(project_fact(fact))
+            }
+            Some(Self::Text(text)) => {
+                bounds.bytes.charge(text)?;
+                Ok(Value::String(text.to_owned()))
+            }
+            Some(Self::Json(value)) => {
+                bounds.check(value)?;
+                Ok(value.clone())
+            }
+            None => bounds.checked(Value::Null),
+        }
     }
 
     pub(super) fn presence(self, path: &Path) -> Presence {

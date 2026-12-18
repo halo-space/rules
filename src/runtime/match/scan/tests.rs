@@ -6,9 +6,10 @@ use crate::runtime::r#match::{
     lookup::Index,
 };
 use crate::{
-    ErrorCode,
+    Fact,
+    error::Code,
     model::{
-        Fact, Mode,
+        Mode,
         compiled::{self, Lookup},
     },
     runtime::memory::{FactHandle, Memory},
@@ -19,7 +20,7 @@ fn binding_growth_rejects_usize_overflow() {
     let error =
         expanded_count(usize::MAX, 2, usize::MAX).expect_err("overflowing growth must fail");
 
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
 }
 
 #[test]
@@ -41,7 +42,7 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
             max_bindings: 1,
             payloads: &std::collections::HashMap::new(),
             vars: &[],
-            calls: &crate::expression::Calls::new(&crate::Limits::default()),
+            budget: &crate::expression::Budget::run(&crate::Limits::default()),
         };
         context
             .run(&mut Budget::new(usize::MAX))

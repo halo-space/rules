@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use flows::{
-    BoxFuture, Component, Error, ErrorCode, Factory, Limits, Message, Outcome, Plan, Registry,
-    Route, flow::Context,
+    BoxFuture, Component, Error, Factory, Limits, Message, Outcome, Plan, Registry, Route,
+    error::Code, flow::Context,
 };
 use serde_json::Value;
 
@@ -21,7 +21,7 @@ impl Factory for Build {
         self.count.fetch_add(1, Ordering::Relaxed);
         if self.reject {
             return Err(Error::new(
-                ErrorCode::InvalidConfiguration,
+                Code::InvalidConfiguration,
                 "configuration rejected",
             ));
         }
@@ -89,7 +89,7 @@ fn duplicate_registration_preserves_the_first_factory() {
         )
         .expect_err("duplicate kind should fail");
 
-    assert_eq!(error.code(), ErrorCode::DuplicateComponent);
+    assert_eq!(error.code(), Code::DuplicateComponent);
     Plan::from_json(
         r#"{"id":"sample","entry":"a","nodes":[{"id":"a","kind":"test"}]}"#,
         &registry,
@@ -104,15 +104,15 @@ fn invalid_graphs_fail_before_execution() {
     let cases = [
         (
             r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test"},{"id":"a","kind":"test"}]}"#,
-            ErrorCode::DuplicateNode,
+            Code::DuplicateNode,
         ),
         (
             r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test"},{"id":"b","kind":"test"}]}"#,
-            ErrorCode::UnreachableNode,
+            Code::UnreachableNode,
         ),
         (
             r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test"},{"id":"b","kind":"test"}],"edges":[{"from":"a","to":"b","route":"next"},{"from":"b","to":"a","route":"next"}]}"#,
-            ErrorCode::Cycle,
+            Code::Cycle,
         ),
     ];
 
@@ -130,14 +130,14 @@ fn unknown_components_and_routes_are_rejected() {
         &registry,
     )
     .expect_err("unknown component should fail");
-    assert_eq!(unknown.code(), ErrorCode::UnknownComponent);
+    assert_eq!(unknown.code(), Code::UnknownComponent);
 
     let route = Plan::from_json(
         r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test"},{"id":"b","kind":"test"}],"edges":[{"from":"a","to":"b","route":"other"}]}"#,
         &registry,
     )
     .expect_err("unsupported edge route should fail");
-    assert_eq!(route.code(), ErrorCode::UnsupportedRoute);
+    assert_eq!(route.code(), Code::UnsupportedRoute);
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn node_limit_is_checked_before_factories_build() {
     )
     .expect_err("one-past node limit should fail");
 
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(count.load(Ordering::Relaxed), 0);
 }
 
@@ -183,7 +183,7 @@ fn definition_byte_limit_is_checked_before_factories_build() {
     )
     .expect_err("one-past definition byte limit should fail");
 
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("definition bytes"));
     assert_eq!(count.load(Ordering::Relaxed), 1);
 }
@@ -205,7 +205,7 @@ fn duplicate_json_keys_are_rejected_before_factories_build() {
 
     for (input, key) in inputs {
         let error = Plan::from_json(input, &registry).expect_err("duplicate key should fail");
-        assert_eq!(error.code(), ErrorCode::InvalidJson);
+        assert_eq!(error.code(), Code::InvalidJson);
         assert!(
             error
                 .message()
@@ -250,7 +250,7 @@ fn edge_limit_accepts_exact_and_rejects_one_past() {
     )
     .expect_err("one-past edge limit should fail");
 
-    assert_eq!(error.code(), ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
 }
 
 #[test]
@@ -271,7 +271,7 @@ fn factory_errors_include_the_node() {
     )
     .expect_err("factory rejection should fail compilation");
 
-    assert_eq!(error.code(), ErrorCode::InvalidConfiguration);
+    assert_eq!(error.code(), Code::InvalidConfiguration);
     assert!(error.message().contains("node 'bad'"));
 }
 
@@ -287,7 +287,7 @@ fn duplicate_edges_fail_before_building_components() {
         ]
     }"#;
     let error = Plan::from_json(input, &registry(Arc::clone(&count))).expect_err("duplicate edge");
-    assert_eq!(error.code(), ErrorCode::InvalidDefinition);
+    assert_eq!(error.code(), Code::InvalidDefinition);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(count.load(Ordering::Relaxed), 0);
 }
@@ -303,4 +303,38 @@ fn different_routes_can_reach_the_same_target() {
         ]
     }"#;
     Plan::from_json(input, &registry(Arc::new(AtomicUsize::new(0)))).expect("distinct routes");
+}
+
+#[test]
+fn structured_definitions_share_limits_and_factory_order() -> Result<(), Error> {
+    let count = Arc::new(AtomicUsize::new(0));
+    let registry = registry(count.clone());
+    let value = serde_json::json!({"id":"flow","entry":"a","nodes":[
+        {"id":"a","kind":"test","config":{"label":"中文\"\n"}}
+    ]});
+    let text = value.to_string();
+    let limits = Limits {
+        max_definition_bytes: text.len(),
+        ..Limits::default()
+    };
+    let plan = Plan::from_value_with_limits(value.clone(), &registry, limits)?;
+    assert_eq!(
+        plan.id(),
+        Plan::from_json_with_limits(&text, &registry, limits)?.id()
+    );
+    assert!(Plan::from_json_with_limits(format!(" {text}"), &registry, limits).is_err());
+    let short = Limits {
+        max_definition_bytes: text.len() - 1,
+        ..limits
+    };
+    let error = Plan::from_value_with_limits(value.clone(), &registry, short).unwrap_err();
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
+    assert!(error.message().contains("definition bytes"));
+    assert_eq!(count.load(Ordering::Relaxed), 2);
+    let mut invalid = value;
+    invalid["entry"] = "unknown".into();
+    let reference = Plan::from_json(invalid.to_string(), &registry).unwrap_err();
+    assert_eq!(Plan::from_value(invalid, &registry).unwrap_err(), reference);
+    assert_eq!(count.load(Ordering::Relaxed), 2);
+    Ok(())
 }

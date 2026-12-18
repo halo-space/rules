@@ -1,14 +1,28 @@
+use crate::Observer;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::time::Instant;
 
 use super::cancellation::Cancellation;
 
 /// Optional execution controls for one Flow run.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Options {
     concurrency: NonZeroUsize,
     deadline: Option<Instant>,
     cancellation: Option<Cancellation>,
+    pub(super) observer: Option<Arc<dyn Observer>>,
+}
+
+impl std::fmt::Debug for Options {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Options")
+            .field("concurrency", &self.concurrency)
+            .field("deadline", &self.deadline)
+            .field("cancellation", &self.cancellation)
+            .field("observer", &self.observer.is_some())
+            .finish()
+    }
 }
 
 impl Default for Options {
@@ -24,6 +38,7 @@ impl Options {
             concurrency: NonZeroUsize::MIN,
             deadline: None,
             cancellation: None,
+            observer: None,
         }
     }
 
@@ -53,6 +68,26 @@ impl Options {
         self
     }
 
+    /// Registers synchronous lifecycle callbacks shared by all items of a batch.
+    #[must_use]
+    pub fn with_observer(mut self, observer: Arc<dyn Observer>) -> Self {
+        self.observer = Some(observer);
+        self
+    }
+
+    pub(super) fn failed(&self, item: Option<usize>, error: &crate::Error) {
+        if let Some(observer) = &self.observer {
+            observer.on_error(item, error);
+        }
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        match &self.cancellation {
+            Some(token) => token.cancelled().await,
+            None => std::future::pending().await,
+        }
+    }
+
     pub(crate) fn check(&self, node: &str, step: usize) -> Result<(), crate::Error> {
         if self
             .cancellation
@@ -60,7 +95,7 @@ impl Options {
             .is_some_and(Cancellation::is_cancelled)
         {
             return Err(crate::Error::new(
-                crate::ErrorCode::Cancelled,
+                crate::error::Code::Cancelled,
                 "flow execution was cancelled",
             )
             .with_context(node, Some(step)));
@@ -70,7 +105,7 @@ impl Options {
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             return Err(crate::Error::new(
-                crate::ErrorCode::DeadlineExceeded,
+                crate::error::Code::DeadlineExceeded,
                 "flow execution deadline exceeded",
             )
             .with_context(node, Some(step)));

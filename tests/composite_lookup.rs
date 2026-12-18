@@ -1,4 +1,4 @@
-use rules::{Engine, ErrorCode, Fact, Limits};
+use rules::{Engine, Fact, Limits, error::Code};
 use serde_json::json;
 
 const COMPOSITE_RULE: &str = r#"
@@ -208,7 +208,7 @@ fn heterogeneous_composite_component_falls_back_and_preserves_type_errors() {
         ])
         .expect_err("heterogeneous component must preserve strict evaluation");
 
-    assert_eq!(error.code(), &ErrorCode::ExpressionEvaluation);
+    assert_eq!(error.code(), &Code::ExpressionEvaluation);
     assert_eq!(error.rule_id(), Some("strict_composite_join"));
 }
 

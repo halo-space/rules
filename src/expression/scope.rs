@@ -4,15 +4,16 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::Calls;
+use super::Budget;
 use super::ast::Path;
 use super::path::{Node, Presence};
+use crate::Fact;
 use crate::error::Error;
-use crate::model::{Fact, compiled};
+use crate::model::compiled;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Scope<'a> {
-    pub(super) calls: Option<&'a Calls>,
+    pub(super) budget: &'a Budget,
     values: Cow<'a, HashMap<String, Value>>,
     facts: HashMap<&'a str, &'a Fact>,
     vars: HashMap<&'a str, Slot<'a>>,
@@ -25,20 +26,20 @@ pub(super) struct Slot<'a> {
 }
 
 impl<'a> Scope<'a> {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn with(payloads: &'a HashMap<String, Value>) -> Self {
+    pub(crate) fn new(budget: &'a Budget) -> Self {
         Self {
-            values: Cow::Borrowed(payloads),
-            ..Self::default()
+            budget,
+            values: Cow::Owned(HashMap::new()),
+            facts: HashMap::new(),
+            vars: HashMap::new(),
         }
     }
 
-    pub(crate) fn with_calls(mut self, calls: &'a Calls) -> Self {
-        self.calls = Some(calls);
-        self
+    pub(crate) fn with(payloads: &'a HashMap<String, Value>, budget: &'a Budget) -> Self {
+        Self {
+            values: Cow::Borrowed(payloads),
+            ..Self::new(budget)
+        }
     }
 
     pub(crate) fn contains(&self, name: &str) -> bool {
@@ -93,8 +94,10 @@ impl<'a> Scope<'a> {
     }
 
     pub(super) fn read(&self, path: &Path) -> Result<Value, Error> {
-        self.node(&path.root)
-            .map_or(Ok(Value::Null), |node| node.read(path))
+        match self.node(&path.root) {
+            Some(node) => node.read(path, self.budget.values),
+            None => self.budget.values.checked(Value::Null),
+        }
     }
 
     pub(super) fn presence(&self, path: &Path) -> Presence {

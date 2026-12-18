@@ -1,10 +1,8 @@
 mod batch;
 mod build;
 mod execute;
-mod facts;
 
 pub use execute::{evaluate, evaluate_with_limits};
-pub use facts::IntoFacts;
 
 use std::sync::Arc;
 

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
 use crate::model::{FactRef, Matched, Mode};
 
 use super::super::condition;
@@ -13,7 +13,7 @@ use super::budget::{
 use super::keys::Evaluation as CandidateKey;
 use super::layout::{Path, PathId};
 use super::mode::{is_alpha_only, quantifier, quantifier_active};
-use super::predicate::{evaluate_condition, missing_handle_error};
+use super::predicate::missing_handle_error;
 use super::store::State;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,16 +22,15 @@ pub(crate) struct Matches {
 }
 
 impl Matches {
-    pub(crate) fn from_hits(
+    pub(crate) fn from_hits<'a>(
         hits: &[Hit],
-        memory: &super::super::memory::Memory,
+        resolve: impl Fn(FactHandle) -> Option<&'a crate::Fact>,
     ) -> Result<Self, Error> {
         let mut matched = Vec::with_capacity(hits.len());
         for hit in hits {
             let mut bindings = BTreeMap::new();
             for (binding, handle) in &hit.bindings {
-                let fact = memory
-                    .fact(*handle)
+                let fact = resolve(*handle)
                     .ok_or_else(|| missing_handle_error("settled Hit handle does not resolve"))?;
                 bindings.insert(
                     binding.clone(),
@@ -53,7 +52,7 @@ impl Matches {
 fn build_bindings(
     path: &Path,
     handles: &[FactHandle],
-    memory: &super::super::memory::Memory,
+    memory: &super::super::memory::Slots,
 ) -> Result<Bindings, Error> {
     let mut bindings = Bindings::new();
     let mut handles = handles.iter();
@@ -131,7 +130,7 @@ impl State<'_> {
         }
 
         let hits = apply_policy(hits, self.index.policy)?;
-        Matches::from_hits(&hits, &self.memory)
+        Matches::from_hits(&hits, |handle| self.memory.fact(handle))
     }
 
     fn settle_alpha_one(
@@ -335,16 +334,7 @@ impl State<'_> {
             .alpha_results
             .get(&key)
             .cloned()
-            .unwrap_or_else(|| {
-                evaluate_condition(
-                    path,
-                    pattern_index,
-                    &[],
-                    handle,
-                    &self.memory,
-                    &self.index.payloads,
-                )
-            })
+            .unwrap_or_else(|| self.condition(path, pattern_index, &[], handle))
     }
 
     fn evaluation(
@@ -359,7 +349,7 @@ impl State<'_> {
             .cloned()
             .ok_or_else(|| {
                 Error::new(
-                    ErrorCode::InvalidFact,
+                    Code::InvalidFact,
                     format!(
                         "missing index evaluation for rule `{}` Pattern {}",
                         path.terminal.rule_id, key.pattern_index

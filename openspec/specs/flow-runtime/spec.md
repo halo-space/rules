@@ -146,3 +146,100 @@ A join node SHALL declare all distinct incoming sources exactly once and at leas
 
 - **WHEN** no source reaches a join
 - **THEN** it never runs and does not fail the flow
+
+### Requirement: Awaitable cooperative cancellation
+
+A token SHALL notify all current waiters and resolve subsequent waits immediately. Dropping a waiter SHALL leave other waiters intact. Components SHALL be able to await the shared token through their invocation context.
+
+#### Scenario: Waiting component
+
+- **WHEN** cancellation fires during an asynchronous wait
+- **THEN** the component can finish cooperatively and no later node starts
+
+### Requirement: Context per batch item
+
+An ordered batch SHALL support an immutable business context per message. Each item SHALL see only its own context and yield results in input order with the same controls, independent budgets and errors as an individual serial run.
+
+#### Scenario: Interleaved tenants
+
+- **WHEN** two tenant contexts alternate and a later item finishes first or fails
+- **THEN** the stream preserves input order and context isolation, including after failure
+
+### Requirement: Explicit decision output
+
+A decision node SHALL accept a Fact array and select either a full decision by default or the final Fact array through an explicit facts output. Both outputs SHALL preserve metadata and the matched or unmatched route. Invalid selections SHALL fail graph construction.
+
+#### Scenario: Three consecutive decisions
+
+- **WHEN** validation and risk nodes emit facts to a discount node
+- **THEN** the final node sees earlier assignments and the original metadata
+
+#### Scenario: Projected decision exceeds a rule budget
+
+- **WHEN** a full decision exceeds its rule output budget but only facts are requested
+- **THEN** execution fails before projection and retains the rule cause
+
+#### Scenario: Shared command contract
+
+- **WHEN** a decision node returns its complete decision
+- **THEN** its payload has the same commands array and stats.selected count as direct rule execution
+- **AND** the facts projection still contains only facts
+
+### Requirement: Host-configured decisions
+
+A registered decision factory SHALL compile each node with its own configured compiler, isolate plans across registries and create an optional rule observer per invocation from the current context. Rule errors SHALL retain their typed causes and flow locations.
+
+#### Scenario: Different implementations of one function
+
+- **WHEN** two registries compile the same rule text with different functions of the same name
+- **THEN** each graph executes its own implementation and configured limits
+
+#### Scenario: Concurrent observation
+
+- **WHEN** a reusable node is executed in a batch
+- **THEN** each item receives independent observer state for its own context
+
+### Requirement: Structured flow definitions
+
+A plan SHALL accept an owned JSON graph, enforce its compact definition byte limit before invoking factories and use the same graph validation, configuration and error paths as the compact text form.
+
+#### Scenario: Oversized graph
+
+- **WHEN** a structured definition exceeds the limit
+- **THEN** no component is built and a resource limit error is returned
+
+### Requirement: Join input diagnostics
+
+A duplicate or metadata mismatch SHALL identify the join target and the input node with its logical step. A partial join SHALL list missing sources in declared order without a fabricated step.
+
+#### Scenario: Bad second input
+
+- **WHEN** a message conflicts with earlier metadata
+- **THEN** the error identifies the receiving join and separately the source of the conflicting input
+
+### Requirement: Optional run observation
+
+Flow SHALL support opt-in synchronous observation of actual starts and finishes, successfully dispatched emissions in FIFO order and the final run error. Batch events SHALL identify the input index. Observation SHALL NOT change scheduling or budgets.
+
+#### Scenario: Later branch finishes first
+
+- **WHEN** two admitted components return in reverse order
+- **THEN** finishes reflect actual completion and dispatched routes still follow logical step order
+
+### Requirement: Flow explanation
+
+A single explained Flow SHALL record only started invocations, at most max_steps, in logical order. Failure SHALL carry the original error and reached steps without any partial output.
+
+#### Scenario: Admission rejected
+
+- **WHEN** cancellation or a limit prevents a component call
+- **THEN** the error is preserved and no invocation is recorded for that component
+
+### Requirement: Decision error provenance
+
+Decision registration, configuration parsing, construction and invocation SHALL be separate responsibilities. Compilation and execution failures SHALL retain their original rules error as a typed cause.
+
+#### Scenario: Build and runtime failures
+
+- **WHEN** a decision rule fails at compile time or invocation time
+- **THEN** the Flow error identifies the node, supplies a step only for invocation, and preserves the underlying rule code, path and phase

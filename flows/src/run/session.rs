@@ -1,33 +1,69 @@
 use super::Options;
-use super::buffer::{Buffer, Work};
+use super::buffer::Buffer;
+use super::invoke::Reply;
 use super::{dispatch, group};
-use crate::flow::Context as Invocation;
+use crate::explain::Trace;
 use crate::limits::checked_add;
-use crate::{Context, Error, Message, Outcome, Output, Plan, Stats};
+use crate::observer::Call;
+use crate::{Context, Error, Message, Output, Plan, Stats};
 
-pub(super) struct Session<'a> {
-    pub plan: &'a Plan,
-    context: &'a Context,
-    options: &'a Options,
+pub(super) enum Mode<'a> {
+    Single,
+    Item(usize),
+    Explain(&'a Trace),
 }
 
-pub(super) struct Reply {
-    pub source: usize,
-    pub step: usize,
-    pub bytes: usize,
-    pub result: Result<Outcome, Error>,
+impl Mode<'_> {
+    fn item(&self) -> Option<usize> {
+        match self {
+            Self::Item(index) => Some(*index),
+            Self::Single | Self::Explain(_) => None,
+        }
+    }
+}
+
+pub(super) struct Session<'a> {
+    pub(super) plan: &'a Plan,
+    pub(super) context: &'a Context,
+    pub(super) options: &'a Options,
+    pub(super) mode: Mode<'a>,
 }
 
 impl<'a> Session<'a> {
-    pub(super) fn new(plan: &'a Plan, context: &'a Context, options: &'a Options) -> Self {
+    pub(super) fn new(
+        plan: &'a Plan,
+        context: &'a Context,
+        options: &'a Options,
+        mode: Mode<'a>,
+    ) -> Self {
         Self {
             plan,
             context,
             options,
+            mode,
         }
     }
 
-    pub(super) async fn run(&self, message: Message, width: usize) -> Result<Output, Error> {
+    pub(super) fn call(&self, source: usize, step: usize) -> Call<'_> {
+        Call {
+            item: self.mode.item(),
+            node: &self.plan.nodes[source].id,
+            step,
+        }
+    }
+
+    pub(super) async fn run(&self, message: Message) -> Result<Output, Error> {
+        self.execute(message)
+            .await
+            .inspect_err(|error| self.options.failed(self.mode.item(), error))
+    }
+
+    async fn execute(&self, message: Message) -> Result<Output, Error> {
+        let width = if matches!(self.mode, Mode::Item(_)) {
+            1
+        } else {
+            self.options.width(&self.plan.limits)?
+        };
         let entry = &self.plan.nodes[self.plan.entry];
         let mut buffer = Buffer::new(self.plan, message)
             .map_err(|error| error.with_context(&entry.id, Some(1)))?;
@@ -55,22 +91,6 @@ impl<'a> Session<'a> {
         Ok(Output::new(self.plan.id.clone(), stats, completions))
     }
 
-    pub(super) async fn invoke(&self, work: Work, step: usize) -> Reply {
-        let source = work.node;
-        let node = &self.plan.nodes[source];
-        let context = Invocation::new(self.context, self.options, &node.id, step);
-        let result = match context.check() {
-            Ok(()) => node.component.execute(&context, work.message).await,
-            Err(error) => Err(error),
-        };
-        Reply {
-            source,
-            step,
-            bytes: work.bytes,
-            result,
-        }
-    }
-
     fn commit(
         &self,
         reply: Reply,
@@ -87,7 +107,12 @@ impl<'a> Session<'a> {
         let outcome = result.map_err(|error| error.with_context(&node.id, Some(step)))?;
         self.options.check(&node.id, step)?;
         buffer.release(bytes);
-        let emits = dispatch::apply(source, node, outcome, buffer).map_err(|error| {
+        let emits = dispatch::apply(source, step, node, outcome, buffer, |route, targets| {
+            if let Some(observer) = &self.options.observer {
+                observer.on_route(self.call(source, step), route, targets);
+            }
+        })
+        .map_err(|error| {
             if error.node().is_some() {
                 error
             } else {

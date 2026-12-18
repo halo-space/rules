@@ -19,9 +19,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{}", serde_json::to_string_pretty(&plan)?);
 
     let report = engine.explain(Fact::new("order", "o-7", json!({"amount":120})))?;
+    assert_eq!(report.reached(), 3);
+    assert_eq!(report.decision.events[0].rule_id, "review");
     assert_eq!(report.decision.events[0].payload["order"], "o-7");
     assert_eq!(report.rules[1].reason, Some(Reason::Policy));
     assert_eq!(report.rules[2].reason, Some(Reason::NoFacts));
     println!("{}", serde_json::to_string_pretty(&report.rules)?);
+
+    // An interrupted comparison has a position and no completed binding count.
+    let failure = engine
+        .explain(Fact::new("order", "bad", json!({"amount":false})))
+        .expect_err("invalid comparison");
+    assert_eq!(failure.error.path(), Some("rules[0].when[0].where"));
+    assert_eq!(failure.steps[0].bindings, None);
+    println!("{} {:?}", failure.error, failure.steps);
     Ok(())
 }

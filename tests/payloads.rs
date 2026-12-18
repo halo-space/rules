@@ -1,4 +1,4 @@
-use rules::{Cache, Engine, ErrorCode, Fact, Limits, error::Phase};
+use rules::{Cache, Engine, Fact, Limits, error::Code, error::Phase};
 use serde_json::{Value, json};
 
 fn config(payloads: &Value) -> String {
@@ -9,11 +9,11 @@ fn config(payloads: &Value) -> String {
 fn failures_are_compile_errors_and_are_never_cached() {
     let cache = Cache::new(4).expect("valid cache");
     for (expression, code) in [
-        ("1 / 0", ErrorCode::ExpressionEvaluation),
-        ("base + 2", ErrorCode::InvalidSchema),
-        ("later", ErrorCode::UnknownPatternReference),
-        ("value", ErrorCode::UnknownPatternReference),
-        ("true || unknown", ErrorCode::UnknownPatternReference),
+        ("1 / 0", Code::ExpressionEvaluation),
+        ("base + 2", Code::InvalidSchema),
+        ("later", Code::UnknownPatternReference),
+        ("value", Code::UnknownPatternReference),
+        ("true || unknown", Code::UnknownPatternReference),
     ] {
         let source = config(&json!([
             {"name":"base","value":3},
@@ -50,7 +50,7 @@ fn prepared_values_are_bounded_across_declarations_and_cache_entries() {
     };
     compile(12).expect("three plus nine bytes");
     let error = compile(11).expect_err("smaller compilation budget");
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
     assert_eq!(error.path(), Some("payloads[1].expression"));
     assert_eq!(error.location().expect("limit error").phase(), Phase::Limit);
     assert_eq!(cache.len(), 1);
@@ -103,7 +103,7 @@ fn temporary_arrays_and_cross_declaration_depth_are_bounded() {
     compile(9).expect("temporary array fits exactly");
     let error = compile(8).expect_err("array too large even though length is small");
     assert_eq!(error.path(), Some("payloads[1].expression"));
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
 
     let input = config(&json!([
         {"name":"a","value":[1]},
@@ -119,5 +119,5 @@ fn temporary_arrays_and_cross_declaration_depth_are_bounded() {
     )
     .expect_err("composed array too deep");
     assert_eq!(error.path(), Some("payloads[2].expression"));
-    assert_eq!(error.code(), &ErrorCode::ResourceLimitExceeded);
+    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
 }

@@ -1,6 +1,6 @@
 use std::thread;
 
-use rules::{Cache, Engine, ErrorCode, Fact, Limits};
+use rules::{Cache, Engine, Fact, Limits, error::Code};
 use serde_json::json;
 
 const RULES: &str = r#"
@@ -107,7 +107,7 @@ fn failed_compilation_is_not_cached() {
     for _ in 0..2 {
         let error = Engine::from_json_cached(&invalid, &cache)
             .expect_err("invalid rule should fail every time");
-        assert_eq!(error.code(), &ErrorCode::UnknownPatternReference);
+        assert_eq!(error.code(), &Code::UnknownPatternReference);
     }
 
     assert_eq!(cache.len(), 0);
@@ -120,7 +120,7 @@ fn invalid_json_is_not_cached() {
     for _ in 0..2 {
         let error =
             Engine::from_json_cached("{", &cache).expect_err("invalid JSON should fail every time");
-        assert_eq!(error.code(), &ErrorCode::InvalidJson);
+        assert_eq!(error.code(), &Code::InvalidJson);
     }
 
     assert_eq!(cache.len(), 0);
@@ -149,5 +149,51 @@ fn concurrent_loads_share_one_cache_entry() {
 fn zero_capacity_is_rejected() {
     let error = Cache::new(0).expect_err("zero capacity should fail");
 
-    assert_eq!(error.code(), &ErrorCode::InvalidCacheCapacity);
+    assert_eq!(error.code(), &Code::InvalidCacheCapacity);
+}
+
+#[test]
+fn estimated_bytes_include_prepared_values_and_skip_large_entries() -> Result<(), rules::Error> {
+    let source = json!({"schemaVersion":"1.0","id":"value","rules":[],
+        "payloads":[{"name":"x","expression":"[1,2]"}]})
+    .to_string();
+    let size = source.len() + "[1,2]".len();
+    assert!(Cache::with_bytes(1, 0).is_err());
+    let cache = Cache::with_bytes(4, size)?;
+    for _ in 0..2 {
+        Engine::from_json_cached(format!("  {source}  "), &cache)?;
+        assert_eq!(cache.bytes(), size);
+    }
+    let large = source.replace("value", "larger");
+    let engine = Engine::from_json_cached(&large, &cache)?;
+    assert_eq!(engine.execute(vec![])?.id, "larger");
+    assert_eq!(cache.bytes(), size);
+    assert_eq!(cache.len(), 1);
+
+    let small = Cache::with_bytes(3, size - 1)?;
+    Engine::from_json_cached(&source, &small)?;
+    assert_eq!(small.bytes(), 0);
+    assert!(small.is_empty());
+    Ok(())
+}
+
+#[test]
+fn concurrent_writes_charge_each_key_once() -> Result<(), rules::Error> {
+    let source = json!({"schemaVersion":"1.0","id":"0","rules":[]}).to_string();
+    let cache = Cache::with_bytes(5, source.len() * 3)?;
+    thread::scope(|scope| {
+        for i in 0..8 {
+            let value = source.replace("\"0\"", &format!("\"{}\"", i % 4));
+            let cache = cache.clone();
+            scope.spawn(move || {
+                for _ in 0..20 {
+                    Engine::from_json_cached(&value, &cache).expect("valid definition");
+                    assert!(cache.bytes() <= cache.max_bytes());
+                }
+            });
+        }
+    });
+    assert_eq!(cache.len(), 3);
+    assert_eq!(cache.bytes(), cache.max_bytes());
+    Ok(())
 }

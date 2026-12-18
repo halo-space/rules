@@ -2,8 +2,8 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use flows::{
-    BoxFuture, Component, Emit, Error, ErrorCode, Factory, Message, Outcome, Plan, Registry, Route,
-    Runner, flow::Context,
+    BoxFuture, Component, Emit, Error, Factory, Message, Outcome, Plan, Registry, Route, Runner,
+    error::Code, flow::Context,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,7 +28,7 @@ impl Factory for StageFactory {
     fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error> {
         let config: StageConfig = serde_json::from_value(config.clone()).map_err(|error| {
             Error::new(
-                ErrorCode::InvalidConfiguration,
+                Code::InvalidConfiguration,
                 format!("invalid stage configuration: {error}"),
             )
         })?;

@@ -1,6 +1,7 @@
 use serde_json::Number;
 
-use crate::error::{Error, ErrorCode};
+use crate::error::{Code, Error};
+use crate::limits::resource_limit_error;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Token {
@@ -129,7 +130,11 @@ impl<'a> Lexer<'a> {
             }
 
             if tokens.len() > max_tokens {
-                return Err(limit_error("expression tokens", max_tokens, tokens.len()));
+                return Err(resource_limit_error(
+                    "expression tokens",
+                    max_tokens,
+                    tokens.len(),
+                ));
             }
         }
 
@@ -218,6 +223,9 @@ impl<'a> Lexer<'a> {
         }
 
         let source: String = self.chars[start..self.current].iter().collect();
+        if !source.contains('.') && source.parse::<u64>().is_err() {
+            return Err(parse_error("integer literal is outside JSON range"));
+        }
         serde_json::from_str::<Number>(&source)
             .map_err(|_| parse_error(format!("invalid number literal: {source}")))
     }
@@ -281,14 +289,7 @@ fn token(kind: TokenKind) -> Token {
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::ExpressionParse, message)
-}
-
-fn limit_error(resource: &str, maximum: usize, attempted: usize) -> Error {
-    Error::new(
-        ErrorCode::ResourceLimitExceeded,
-        format!("{resource} limit exceeded: maximum {maximum}, attempted {attempted}"),
-    )
+    Error::new(Code::ExpressionParse, message)
 }
 
 pub(super) fn is_identifier(value: &str) -> bool {

@@ -2,14 +2,14 @@ use std::collections::HashSet;
 
 use super::ast::{BinaryOp, Expr, Path};
 
-pub(crate) fn references(expr: &Expr) -> Vec<String> {
+pub(crate) fn references(expr: &Expr) -> Vec<&str> {
     let mut seen = HashSet::new();
     let mut references = Vec::new();
     visit(expr, &mut |node| {
         if let Expr::Path(path) = node
             && seen.insert(path.root.as_str())
         {
-            references.push(path.root.clone());
+            references.push(path.root.as_str());
         }
     });
     references

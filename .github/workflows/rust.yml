@@ -10,6 +10,29 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  minimum:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Read the minimum Rust version
+      shell: python
+      run: |
+        import os, tomllib
+        from pathlib import Path
+        versions = {
+            tomllib.loads(Path(path).read_text())["package"]["rust-version"]
+            for path in ("Cargo.toml", "flows/Cargo.toml")
+        }
+        minimum = max(versions, key=lambda v: tuple(map(int, v.split("."))))
+        with open(os.environ["GITHUB_ENV"], "a") as env:
+            print(f"RUSTUP_TOOLCHAIN={minimum}", file=env)
+    - name: Test both libraries from the independent consumer
+      run: |
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+        rustc -V
+        cargo run --manifest-path ci/consumer/Cargo.toml
+        cargo test --manifest-path ci/consumer/Cargo.toml --all-features
+
   build:
 
     runs-on: ubuntu-latest
@@ -32,6 +55,11 @@ jobs:
       run: RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
     - name: Run local consumer
       run: cargo run --manifest-path ci/consumer/Cargo.toml
+    - name: Check JSON feature combinations
+      run: |
+        for features in '' ordered precision ordered,precision; do
+          cargo test --manifest-path ci/consumer/Cargo.toml --features "$features"
+        done
     - name: Run registry quick start
       run: python3 ci/quickstart.py registry
     - name: Verify package archives
@@ -51,4 +79,6 @@ jobs:
         cargo run -p halo-flows --example document
         cargo run -p halo-flows --example events
         cargo run -p halo-flows --example join
+        cargo run -p halo-flows --example orders
+        cargo run -p halo-flows --example observe
         cargo run -p halo-flows --example pipeline

@@ -155,14 +155,14 @@ mod tests {
     use serde_json::json;
 
     use super::Dependencies;
-    use crate::model::Fact;
-    use crate::runtime::memory::Memory;
+    use crate::Fact;
+    use crate::runtime::memory::Slots;
 
     use super::super::keys::Evaluation;
 
     #[test]
     fn count_overflow_does_not_mutate_the_index() {
-        let mut memory = Memory::empty();
+        let mut memory = Slots::default();
         let handle = memory.insert(Fact::new("order", "order-1", json!({})));
         let key = Evaluation {
             rule_index: 0,

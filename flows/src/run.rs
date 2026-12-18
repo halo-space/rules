@@ -7,7 +7,9 @@ mod batch;
 mod buffer;
 mod cancellation;
 mod dispatch;
+mod explain;
 mod group;
+mod invoke;
 mod joins;
 mod options;
 mod session;
@@ -65,9 +67,8 @@ impl Runner {
         message: Message,
         options: Options,
     ) -> Result<Output, Error> {
-        let width = options.width(&self.plan.limits)?;
-        session::Session::new(&self.plan, &context, &options)
-            .run(message, width)
+        session::Session::new(&self.plan, &context, &options, session::Mode::Single)
+            .run(message)
             .await
     }
 }

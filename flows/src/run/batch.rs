@@ -1,6 +1,9 @@
 use futures_util::stream::{self, Stream, StreamExt};
 
-use super::{Options, Runner, session::Session};
+use super::{
+    Options, Runner,
+    session::{Mode, Session},
+};
 use crate::{Context, Error, Message, Output};
 
 impl Runner {
@@ -20,14 +23,38 @@ impl Runner {
         messages: impl IntoIterator<Item = Message>,
         options: Options,
     ) -> Result<impl Stream<Item = Result<Output, Error>>, Error> {
-        let width = options.width(&self.plan.limits)?;
-        Ok(stream::iter(messages)
-            .map(move |message| {
+        self.batch_with(
+            messages
+                .into_iter()
+                .map(|message| (Context::new(), message)),
+            options,
+        )
+    }
+
+    /// Runs independent context and message pairs in input order.
+    ///
+    /// Each item owns its context and runs serially. The concurrency window,
+    /// cancellation token and deadline apply across the batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for excessive concurrency. The stream reports each
+    /// item's execution error independently, just like [`Self::batch`].
+    pub fn batch_with(
+        &self,
+        inputs: impl IntoIterator<Item = (Context, Message)>,
+        options: Options,
+    ) -> Result<impl Stream<Item = Result<Output, Error>>, Error> {
+        let width = options
+            .width(&self.plan.limits)
+            .inspect_err(|error| options.failed(None, error))?;
+        Ok(stream::iter(inputs)
+            .enumerate()
+            .map(move |(item, (context, message))| {
                 let options = options.clone();
                 async move {
-                    let context = Context::new();
-                    Session::new(&self.plan, &context, &options)
-                        .run(message, 1)
+                    Session::new(&self.plan, &context, &options, Mode::Item(item))
+                        .run(message)
                         .await
                 }
             })

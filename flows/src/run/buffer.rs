@@ -57,26 +57,32 @@ impl<'a> Buffer<'a> {
     pub(super) fn enqueue(
         &mut self,
         source: usize,
+        step: usize,
         others: &[usize],
         last: usize,
         message: Message,
     ) -> Result<(), Error> {
         let bytes = self.reserve(&message, others.len() + 1)?;
         for &target in others {
-            self.send(source, target, message.clone(), bytes)?;
+            self.send(source, step, target, message.clone(), bytes)?;
         }
-        self.send(source, last, message, bytes)
+        self.send(source, step, last, message, bytes)
     }
 
     fn send(
         &mut self,
         source: usize,
+        step: usize,
         node: usize,
         message: Message,
         bytes: usize,
     ) -> Result<(), Error> {
         let (message, bytes) = if let Some(slots) = self.plan.joins.get(&node) {
-            let at = |error: Error| error.at_node(&self.plan.nodes[node].id);
+            let at = |error: Error| {
+                error
+                    .at_node(&self.plan.nodes[node].id)
+                    .input(&self.plan.nodes[source].id, step)
+            };
             let Some((message, held)) = self
                 .joins
                 .push(node, slots[&source], slots.len(), message, bytes)

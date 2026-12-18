@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use super::ast::Builtin;
 use super::value::eval_error;
-use super::{Calls, builtins, is_identifier};
-use crate::{Error, ErrorCode};
+use super::{builtins, calls::Calls, is_identifier};
+use crate::{Error, error::Code};
 
 type Callback = dyn Fn(&[Value]) -> Result<Value, String> + Send + Sync;
 
@@ -23,13 +23,13 @@ impl Functions {
     ) -> Result<(), Error> {
         if !name.split('.').all(is_identifier) {
             return Err(Error::new(
-                ErrorCode::InvalidSchema,
+                Code::InvalidSchema,
                 format!("invalid function name `{name}`"),
             ));
         }
         if Builtin::parse(name).is_some() || self.0.contains_key(name) {
             return Err(Error::new(
-                ErrorCode::InvalidSchema,
+                Code::InvalidSchema,
                 format!("function `{name}` is already defined"),
             ));
         }
@@ -87,11 +87,10 @@ impl Function {
         }
     }
 
-    pub(super) fn call(&self, args: &[Value], calls: Option<&Calls>) -> Result<Value, Error> {
+    pub(super) fn call(&self, args: &[Value], calls: &Calls) -> Result<Value, Error> {
         match self {
             Self::Builtin(f) => builtins::call(*f, args),
             Self::Custom(f) => {
-                let calls = calls.ok_or_else(|| eval_error("missing function budget"))?;
                 calls.reserve()?;
                 let result = (f.call)(args)
                     .map_err(|message| eval_error(format!("function `{}`: {message}", f.name)))?;
