@@ -4,12 +4,12 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.3.0](https://crates.io/crates/halo-rules/0.3.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.1.0](https://crates.io/crates/halo-flows/0.1.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.4.0](https://crates.io/crates/halo-rules/0.4.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.2.0](https://crates.io/crates/halo-flows/0.2.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-两个包均从提交 [ce4dc6d](https://github.com/halo-space/rules/commit/ce4dc6d73a9b3a3f570f280ce1f7bee55d63adde) 发布。Flow 使用 `rules::json::parse` 校验重复键，依赖 `halo-rules = "0.3"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
+两个包均从提交 [5461293](https://github.com/halo-space/rules/commit/5461293) 发布。Flow 依赖 `halo-rules = "0.4"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
 
-工作区候选版本为 `halo-rules 0.4.0` 和 `halo-flows 0.2.0`，尚未发布。新版流程使用 `Compiler::compile_value` 和 `rules::json::normalize`，依赖下限已更新至 0.4。试用时从同一份源码引入两个包。直接构造 `Limits` 可用 `..Limits::default()` 补齐新增字段。默认规则节点用 `decision::register`，单独注册工厂时用 `decision::Factory::default()` 或 `decision::Factory::new(compiler)`。
+直接构造 `Limits` 可用 `..Limits::default()` 补齐新增字段。默认规则节点用 `decision::register`，单独注册工厂时用 `decision::Factory::default()` 或 `decision::Factory::new(compiler)`。
 
 升级到 0.4 时，删除 `Limits` 初始化中的 `max_evaluations`、`max_frontiers`、`max_dependencies`。它们只用于内部增量实验，公开扫描执行不受影响。计划缓存改用链式 LRU，容量和字节上限的语义不变。性能样本及限制见[实测结果](benchmarks.md#17-发布后复查)。
 
@@ -19,7 +19,7 @@ Flow 0.2 可通过 `Options::with_observer` 观察节点与路由，通过 `Runn
 
 两份包都包含源码、示例、测试、基准、根 README 和 Cargo 生成的清单等文件。CI、OpenSpec 和内部文档留在仓库中。文档解析、Embedding、存储、重试和消息投递由宿主实现。
 
-候选版已采用[六项公开命名变更](naming.md)，没有兼容别名。完整决策的命令数组使用 `commands`，策略筛选后的命中数使用 `stats.selected`。这两个字段均为必填项。升级前请同步调整宿主中的 Rust 导入、历史决策数据和 JSON 查询。规则定义和 Flow 的 `"facts"` 投影保持不变。
+0.4 版已采用[六项公开命名变更](naming.md)，没有兼容别名。完整决策的命令数组使用 `commands`，策略筛选后的命中数使用 `stats.selected`。这两个字段均为必填项。升级前请同步调整宿主中的 Rust 导入、历史决策数据和 JSON 查询。规则定义和 Flow 的 `"facts"` 投影保持不变。
 
 ## Rust 版本
 
