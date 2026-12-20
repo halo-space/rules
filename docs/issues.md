@@ -85,7 +85,7 @@
 
 #### P1 · 接入和运行边界
 
-- [ ] **P1.1 结构化校验对称**　`Engine::validate` 和 `Compiler::validate` 只接受文本，宿主持有 `serde_json::Value` 时只能编译后丢弃 `Engine`。增加职责单一的 Value 校验入口并复用同一编译路径。
+- [x] **P1.1 结构化校验对称**　`Engine::validate` 和 `Compiler::validate` 只接受文本，宿主持有 `serde_json::Value` 时只能编译后丢弃 `Engine`。现在提供 `Engine::validate_value` 和 `Compiler::validate_value`，复用同一编译路径。
 - [ ] **P1.2 限制预检**　规则和 Flow 的限制只能在编译或运行中触发，宿主无法在提交任务前读取有效上限和预估输入大小。补充不改变执行语义的预检接口或明确拒绝增加此类 API 的边界。
 - [ ] **P1.3 取消和错误边界**　批量取消、截止时间、组件失败和规则失败已有运行时语义，但跨进程宿主接入文档没有给出统一分类和恢复建议。补充 Code、source、取消和重试责任的接入契约。
 

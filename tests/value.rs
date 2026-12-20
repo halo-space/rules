@@ -29,6 +29,31 @@ fn values_and_text_share_validation_and_execution() -> Result<(), Error> {
 }
 
 #[test]
+fn value_validation_matches_owned_compilation() {
+    let valid = rules("o.price >= 1.25");
+    assert!(Engine::validate_value(valid.clone()).is_ok());
+    assert!(Compiler::new().validate_value(valid).is_ok());
+
+    let invalid = rules("other.price > 1");
+    assert_eq!(
+        Engine::validate_value(invalid.clone()).unwrap_err(),
+        Engine::from_value(invalid).unwrap_err()
+    );
+
+    let limited = Limits {
+        max_rule_bytes: 1,
+        ..Limits::default()
+    };
+    assert_eq!(
+        Compiler::with_limits(limited)
+            .validate_value(rules("true"))
+            .unwrap_err()
+            .code(),
+        &Code::ResourceLimitExceeded
+    );
+}
+
+#[test]
 fn value_budget_counts_compact_bytes_before_compilation() -> Result<(), Error> {
     let mut definition = rules("true");
     definition["payloads"] = json!([{"name":"amount","expression":"rate()"}]);

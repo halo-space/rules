@@ -20,6 +20,16 @@ impl Engine {
         Compiler::new().validate(input)
     }
 
+    /// Validates an owned JSON definition with built-in functions and default
+    /// limits without retaining an engine.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same first compilation error as [`Self::from_value`].
+    pub fn validate_value(value: Value) -> Result<(), Error> {
+        Compiler::new().validate_value(value)
+    }
+
     /// Builds an engine from JSON Rule IR.
     ///
     /// # Errors

@@ -12,7 +12,7 @@
 | 策略和模式 | `Policy`, `Mode`, `Limits` |
 | 错误 | `Error`, `error::Code`, `error::Phase`, `error::Location` |
 | 观察 | `Observer`, `Collector`, `observer::Event` |
-| 静态检查 | `inspect::Plan` |
+| 静态检查 | `Engine::validate*`, `Compiler::validate*`, `inspect::Plan` |
 | 解释 | `explain::Report`, `explain::Failure`, `explain::Reason` |
 | 缓存 | `Cache` |
 | JSON 工具 | `json::parse`, `json::normalize` |
@@ -25,6 +25,10 @@
 
 原先的一次性调用应改为 `Engine::from_json(rules)?.execute(facts)?`，需要自定义
 限制时使用 `Engine::from_json_with_limits(rules, limits)?.execute(facts)?`。
+
+宿主持有结构化 `serde_json::Value` 时，使用 `Engine::validate_value(value)` 或
+`Compiler::validate_value(value)` 做无引擎校验。文本入口继续使用 `validate`，并保留
+重复 JSON 键检查。
 
 规则编译器、匹配器、动作调度器、运行时内存和增量实验模块属于实现细节。业务代码不应依赖这些模块。`benchmark` 只在 `internal-bench` 特性下提供内部基准支持。
 

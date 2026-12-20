@@ -73,6 +73,15 @@ impl Compiler {
         self.plan(input.as_ref()).map(drop)
     }
 
+    /// Checks an owned JSON definition, including static payload expressions.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same first compilation error as [`Self::compile_value`].
+    pub fn validate_value(&self, value: Value) -> Result<(), Error> {
+        self.compile_value(value).map(drop)
+    }
+
     /// Compiles a definition and binds the functions it uses into the plan.
     ///
     /// # Errors
