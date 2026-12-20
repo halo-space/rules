@@ -63,6 +63,8 @@ jobs:
         done
     - name: Run registry quick start
       run: python3 ci/quickstart.py registry
+    - name: Run published consumer contract
+      run: python3 ci/registry_contract.py
     - name: Verify package archives
       run: cargo package --workspace
     - name: Run packaged quick starts
