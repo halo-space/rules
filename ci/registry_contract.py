@@ -2,8 +2,6 @@
 
 import os
 import argparse
-import json
-from urllib.request import urlopen
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,9 +17,13 @@ def version(path: Path) -> str:
 
 
 def published(name: str, version: str) -> bool:
-    with urlopen(f"https://crates.io/api/v1/crates/{name}") as response:
-        data = json.load(response)
-    return any(item["num"] == version for item in data["versions"])
+    result = subprocess.run(
+        ["cargo", "info", f"{name}@{version}"],
+        cwd=Path("/tmp"),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return result.returncode == 0
 
 
 def main() -> None:

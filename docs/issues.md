@@ -74,7 +74,7 @@
 - [x] **保留扩展点**　`flows::BoxFuture` 是 `Component` 的 trait 签名，`flow::Context` 是组件节点上下文，`decision::KIND` 是注册协议，均有外部实现或图配置依赖，不能为了减少导出而合并。
 - [x] **保留跨 crate JSON 边界**　`rules::json::parse` 和 `rules::json::normalize` 被 Flow 的 `Plan` 编译器复用，继续保持单一的重复键、排序和字节限制语义。它们不与规则执行入口合并。
 
-上一轮发布版本为 `halo-rules 0.5.0` 和 `halo-flows 0.3.0`。0.5.0 删除了两个重复的一次性规则执行入口，使用 `Engine` 构建后执行。当前候选版本为 `halo-rules 0.6.0` 和 `halo-flows 0.4.0`，包含结构化 Value 校验入口，尚未发布。
+上一轮发布版本为 `halo-rules 0.5.0` 和 `halo-flows 0.3.0`。0.5.0 删除了两个重复的一次性规则执行入口，使用 `Engine` 构建后执行。本轮发布版本为 `halo-rules 0.6.0` 和 `halo-flows 0.4.0`，包含结构化 Value 校验入口。
 
 ### P7 · 使用者与架构复查
 

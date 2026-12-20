@@ -4,10 +4,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | 0.6.0（待发布） | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | 0.4.0（待发布） | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.6.0](https://crates.io/crates/halo-rules/0.6.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.4.0](https://crates.io/crates/halo-flows/0.4.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-当前候选版本是 `halo-rules 0.6.0` 和 `halo-flows 0.4.0`。Flow 依赖 `halo-rules = "0.6"`。上一版已发布版本为 `0.5.0` 和 `0.3.0`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
+两个包均从提交 [d61a882](https://github.com/halo-space/rules/commit/d61a882) 发布。Flow 依赖 `halo-rules = "0.6"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
 
 直接构造 `Limits` 可用 `..Limits::default()` 补齐新增字段。默认规则节点用 `decision::register`，单独注册工厂时用 `decision::Factory::default()` 或 `decision::Factory::new(compiler)`。
 
