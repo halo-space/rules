@@ -66,6 +66,7 @@
 - [x] 三个真实业务示例。订单风控和优惠见 [`order_business`](../examples/order_business.rs)，文档处理见 [`document_business`](../flows/examples/document_business.rs)，租户事件分流见 [`events_business`](../flows/examples/events_business.rs)。示例只调用框架并返回宿主可消费的结果，持久化、I/O、Embedding、对象存储和消息投递仍由宿主负责。
 - [x] 公开 API 检查。新增[公开接口清单](api.md)和[独立消费测试](../ci/consumer/tests/surface.rs)，覆盖规则与 Flow 的核心入口。内部编译器、匹配器、运行时内存和调度实现没有加入公开使用路径。
 - [x] 版本规则。所有包使用 `major.minor.patch` 三段格式。当前版本保持 `0.x.y`，修复使用 patch 位，新能力使用 minor 位。
+- [x] 公开 API 收缩。`Stats` 只从两个 crate 根导出，重复的 `stats` 模块和仅供编译使用的 `schema` 模块已设为私有。其余公开模块分别承担错误、观察、诊断、扩展点或运行控制职责。
 
 ## 上一轮记录
 

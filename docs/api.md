@@ -15,7 +15,7 @@
 | 静态检查 | `inspect::Plan` |
 | 解释 | `explain::Report`, `explain::Failure`, `explain::Reason` |
 | 缓存 | `Cache` |
-| JSON 和 schema | `json::parse`, `json::normalize`, `schema::Version` |
+| JSON 工具 | `json::parse`, `json::normalize` |
 
 `Compiler`, `Engine`, `Cache` 和 `Limits` 负责运行配置。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
 
@@ -41,3 +41,7 @@
 ## 版本
 
 所有 Cargo 包和文档中的包版本都使用 `major.minor.patch` 三段格式，例如 `0.4.0`。修复使用 patch 位。向使用者提供新能力时增加 minor 位。项目当前保持 `0.x.y`，不通过省略版本段表达版本变化。
+
+`Stats` 只从两个 crate 根导出，两个 `stats` 实现模块均为私有，因此结果类型只有一个公开路径。
+
+Rule IR 的 schema 版本只在编译阶段内部使用，不属于公开 API。

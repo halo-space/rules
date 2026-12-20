@@ -7,7 +7,6 @@ use rules::{
     Cache, Command, Compiler, Decision, Engine, Event, Fact, FactRef, Limits, Matched, Mode,
     Policy, Stats, Update, error::Code, error::Location, error::Phase, fact::Input,
     explain::Reason, inspect::Plan as InspectPlan, observer::Event as ObserverEvent,
-    schema::Version,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -36,7 +35,6 @@ type RulesSurface<'a> = (
     Reason,
     InspectPlan<'a>,
     ObserverEvent,
-    Version,
 );
 
 type FlowSurface<'a> = (

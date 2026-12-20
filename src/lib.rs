@@ -13,9 +13,9 @@ mod limits;
 mod model;
 pub mod observer;
 mod runtime;
-pub mod schema;
+mod schema;
 mod size;
-pub mod stats;
+mod stats;
 #[cfg(feature = "tracing")]
 mod tracing_observer;
 

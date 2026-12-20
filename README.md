@@ -155,7 +155,7 @@ built-ins only. A host can supply its own compiler to
 - Edition 2024
 - JSON Rule IR first
 - OpenSpec-style change tracking under `openspec/`
-- Internal schema parsing is owned by `schema::Version`
+- Rule IR schema parsing is owned by an internal version type
 - Internal expression engine for `where` parsing and JSON-backed evaluation
 - Stateless multi-Fact matcher with ordered Alpha/Join predicates
 - Hit policy ordering: `all` / `first` / `priority` / `unique`

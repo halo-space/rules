@@ -1,0 +1,4 @@
+- [x] Make duplicate stats modules private while retaining root exports.
+- [x] Make the internal schema version module private.
+- [x] Add a public surface consumer test and document remaining public modules.
+- [x] Run workspace, consumer, documentation and OpenSpec checks.
