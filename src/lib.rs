@@ -25,7 +25,7 @@ pub mod benchmark;
 
 pub use cache::Cache;
 pub use compiler::Compiler;
-pub use engine::{Engine, evaluate, evaluate_with_limits};
+pub use engine::Engine;
 pub use error::Error;
 pub use fact::Fact;
 pub use limits::Limits;

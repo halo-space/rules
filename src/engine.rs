@@ -2,8 +2,6 @@ mod batch;
 mod build;
 mod execute;
 
-pub use execute::{evaluate, evaluate_with_limits};
-
 use std::sync::Arc;
 
 use crate::limits::Limits;

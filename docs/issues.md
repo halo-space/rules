@@ -68,6 +68,14 @@
 - [x] 版本规则。所有包使用 `major.minor.patch` 三段格式。当前版本保持 `0.x.y`，修复使用 patch 位，新能力使用 minor 位。
 - [x] 公开 API 收缩。`Stats` 只从两个 crate 根导出，重复的 `stats` 模块和仅供编译使用的 `schema` 模块已设为私有。其余公开模块分别承担错误、观察、诊断、扩展点或运行控制职责。
 
+### P6.1 · 公开入口复查
+
+- [x] **移除重复执行入口**　`rules::evaluate` 和 `rules::evaluate_with_limits` 只是构建 `Engine` 后立即调用 `execute`，与 `Engine::from_json*` 加 `execute` 重复。统一使用 `Engine` 作为编译、复用和执行入口，保留带限制的构建变体，不增加兼容别名。
+- [x] **保留扩展点**　`flows::BoxFuture` 是 `Component` 的 trait 签名，`flow::Context` 是组件节点上下文，`decision::KIND` 是注册协议，均有外部实现或图配置依赖，不能为了减少导出而合并。
+- [x] **保留跨 crate JSON 边界**　`rules::json::parse` 和 `rules::json::normalize` 被 Flow 的 `Plan` 编译器复用，继续保持单一的重复键、排序和字节限制语义。它们不与规则执行入口合并。
+
+本轮发布版本为 `halo-rules 0.5.0` 和 `halo-flows 0.3.0`。0.5.0 删除了两个重复的一次性规则执行入口，使用 `Engine` 构建后执行。
+
 ## 上一轮记录
 
 基线为 `halo-rules 0.2.0` 和工作区 `flows`，复现于提交 `bcc0de4`。先解决决策正确性和运行可靠性，再推进结构、接入体验及新能力。每项以可复现的验收条件跟踪。

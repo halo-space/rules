@@ -4,10 +4,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.4.0](https://crates.io/crates/halo-rules/0.4.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.2.0](https://crates.io/crates/halo-flows/0.2.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.5.0](https://crates.io/crates/halo-rules/0.5.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.3.0](https://crates.io/crates/halo-flows/0.3.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-两个包均从提交 [5461293](https://github.com/halo-space/rules/commit/5461293) 发布。Flow 依赖 `halo-rules = "0.4"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
+两个包均从提交 [5461293](https://github.com/halo-space/rules/commit/5461293) 发布。Flow 依赖 `halo-rules = "0.5"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
 
 直接构造 `Limits` 可用 `..Limits::default()` 补齐新增字段。默认规则节点用 `decision::register`，单独注册工厂时用 `decision::Factory::default()` 或 `decision::Factory::new(compiler)`。
 
@@ -15,7 +15,10 @@
 
 0.4 的 Event 新增必填 `rule_id`，JSON 对应 `ruleId`。宿主需更新手动构造的事件、旧事件数据和完整决策的字节预算。`Engine::explain` 的错误类型改为 `rules::explain::Failure`，通过 `failure.error` 读取装箱的原始错误，`failure.steps` 仅保留已到达的模式。`execute` 的错误类型不变。模板错误路径细化到字段和数组下标，表达式预算错误的 `location()` 标记预算名。
 
-Flow 0.2 可通过 `Options::with_observer` 观察节点与路由，通过 `Runner::explain` 获取调用步骤。汇聚错误的目标与输入来源可分别从 `node()`、`join()` 读取。[观察示例](../flows/examples/observe.rs)展示了如何取回底层规则错误。
+升级到 0.5 时，移除重复的 `rules::evaluate` 和 `rules::evaluate_with_limits`。使用
+`Engine::from_json*` 或 `Engine::from_value*` 构建后调用 `execute`。
+
+Flow 0.3 可通过 `Options::with_observer` 观察节点与路由，通过 `Runner::explain` 获取调用步骤。汇聚错误的目标与输入来源可分别从 `node()`、`join()` 读取。[观察示例](../flows/examples/observe.rs)展示了如何取回底层规则错误。
 
 两份包都包含源码、示例、测试、基准、根 README 和 Cargo 生成的清单等文件。CI、OpenSpec 和内部文档留在仓库中。文档解析、Embedding、存储、重试和消息投递由宿主实现。
 

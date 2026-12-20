@@ -64,12 +64,6 @@ let engine = Engine::from_json(rule_json)?;
 let decision = engine.execute(facts)?;
 ```
 
-一次性执行可以提供便捷函数：
-
-```rust
-let decision = rules::evaluate(rule_json, facts)?;
-```
-
 推荐公共 API：
 
 ```rust
@@ -100,9 +94,6 @@ impl Engine {
     pub fn execute(&self, facts: impl fact::Input) -> Result<Decision, Error>;
 }
 
-pub fn evaluate(input: impl AsRef<str>, facts: impl fact::Input) -> Result<Decision, Error> {
-    Engine::from_json(input)?.execute(facts)
-}
 ```
 
 API 取向：

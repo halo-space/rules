@@ -53,26 +53,3 @@ impl Engine {
         runtime::run(&self.plan, &self.limits, facts, hooks)
     }
 }
-
-/// Builds an engine from JSON Rule IR and executes it once.
-///
-/// # Errors
-///
-/// Returns an error when engine construction or execution fails.
-pub fn evaluate(input: impl AsRef<str>, facts: impl Input) -> Result<Decision, Error> {
-    Engine::from_json(input)?.execute(facts)
-}
-
-/// Builds an engine with explicit limits and executes it once.
-///
-/// # Errors
-///
-/// Returns an error when engine construction or execution fails, including
-/// when a configured resource limit is exceeded.
-pub fn evaluate_with_limits(
-    input: impl AsRef<str>,
-    facts: impl Input,
-    limits: crate::Limits,
-) -> Result<Decision, Error> {
-    Engine::from_json_with_limits(input, limits)?.execute(facts)
-}

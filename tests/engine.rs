@@ -1,4 +1,4 @@
-use rules::{Engine, Error, Fact, Observer, Stats, error::Code, evaluate};
+use rules::{Engine, Error, Fact, Observer, Stats, error::Code};
 use serde_json::json;
 
 const RULE_JSON: &str = r#"
@@ -253,12 +253,11 @@ fn observer_receives_failure_without_completion() {
 }
 
 #[test]
-fn evaluate_is_a_shortcut() {
-    let decision = evaluate(
-        RULE_JSON,
-        Fact::new("order", "order-1", json!({ "amount": 10000 })),
-    )
-    .expect("evaluate should work");
+fn engine_executes_a_rule() {
+    let decision = Engine::from_json(RULE_JSON)
+        .expect("rules should compile")
+        .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
+        .expect("evaluation should work");
 
     assert_eq!(decision.id, "order_risk_rules");
     assert_eq!(decision.facts.len(), 1);

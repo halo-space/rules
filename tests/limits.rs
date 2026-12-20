@@ -1,4 +1,4 @@
-use rules::{Cache, Engine, Fact, Limits, error::Code, evaluate_with_limits};
+use rules::{Cache, Engine, Fact, Limits, error::Code};
 use serde_json::{Value, json};
 
 fn pattern_rules(where_expr: Option<&str>) -> String {
@@ -449,12 +449,10 @@ fn candidate_visit_limits_do_not_split_cache_entries() {
 
 #[test]
 fn one_shot_evaluation_accepts_explicit_limits() {
-    let decision = evaluate_with_limits(
-        pattern_rules(None),
-        Fact::new("value", "value-0", json!({ "group": "same" })),
-        Limits::default(),
-    )
-    .expect("one-shot evaluation should work");
+    let decision = Engine::from_json_with_limits(pattern_rules(None), Limits::default())
+        .expect("rule compilation should work")
+        .execute(Fact::new("value", "value-0", json!({ "group": "same" })))
+        .expect("evaluation should work");
 
     assert_eq!(decision.matched.len(), 1);
 }

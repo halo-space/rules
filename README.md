@@ -12,7 +12,7 @@ dependency block for your application's `Cargo.toml`.
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.4.0" }
+rules = { package = "halo-rules", version = "=0.5.0" }
 serde_json = "1"
 ```
 

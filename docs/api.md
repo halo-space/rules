@@ -6,7 +6,7 @@
 
 | 用途 | 入口 |
 |---|---|
-| 编译和执行 | `Engine`, `Compiler`, `evaluate`, `evaluate_with_limits` |
+| 编译和执行 | `Engine`, `Compiler` |
 | 输入事实 | `Fact`, `fact::Input` |
 | 决策结果 | `Decision`, `Matched`, `Event`, `Update`, `Command`, `FactRef`, `Stats` |
 | 策略和模式 | `Policy`, `Mode`, `Limits` |
@@ -18,6 +18,13 @@
 | JSON 工具 | `json::parse`, `json::normalize` |
 
 `Compiler`, `Engine`, `Cache` 和 `Limits` 负责运行配置。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
+
+规则执行统一使用 `Engine::from_json*` 或 `Engine::from_value*` 构建引擎，再调用
+`execute`、`execute_with_observer`、`explain` 或 `batch`。不再提供只执行一次的
+自由函数，避免和可复用引擎重复。
+
+原先的一次性调用应改为 `Engine::from_json(rules)?.execute(facts)?`，需要自定义
+限制时使用 `Engine::from_json_with_limits(rules, limits)?.execute(facts)?`。
 
 规则编译器、匹配器、动作调度器、运行时内存和增量实验模块属于实现细节。业务代码不应依赖这些模块。`benchmark` 只在 `internal-bench` 特性下提供内部基准支持。
 
@@ -40,7 +47,7 @@
 
 ## 版本
 
-所有 Cargo 包和文档中的包版本都使用 `major.minor.patch` 三段格式，例如 `0.4.0`。修复使用 patch 位。向使用者提供新能力时增加 minor 位。项目当前保持 `0.x.y`，不通过省略版本段表达版本变化。
+所有 Cargo 包和文档中的包版本都使用 `major.minor.patch` 三段格式，例如 `0.5.0`。修复使用 patch 位。向使用者提供新能力时增加 minor 位。项目当前保持 `0.x.y`，不通过省略版本段表达版本变化。
 
 `Stats` 只从两个 crate 根导出，两个 `stats` 实现模块均为私有，因此结果类型只有一个公开路径。
 

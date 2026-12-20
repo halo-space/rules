@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use rules::{Fact, evaluate};
+use rules::{Engine, Fact};
 use serde_json::json;
 
 const SOURCE: &str = r#"
@@ -24,22 +24,19 @@ const SOURCE: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let decision = evaluate(
-        SOURCE,
-        Fact::new(
-            "calculation",
-            "calculation-1",
-            json!({
-                "disabled": false,
-                "offset": -2,
-                "left": 5,
-                "right": 2,
-                "status": "ready",
-                "ready": true,
-                "override": false
-            }),
-        ),
-    )?;
+    let decision = Engine::from_json(SOURCE)?.execute(Fact::new(
+        "calculation",
+        "calculation-1",
+        json!({
+            "disabled": false,
+            "offset": -2,
+            "left": 5,
+            "right": 2,
+            "status": "ready",
+            "ready": true,
+            "override": false
+        }),
+    ))?;
 
     assert_eq!(decision.matched.len(), 1);
     println!("matched rule: {}", decision.matched[0].rule_id);
