@@ -74,14 +74,14 @@
 - [x] **保留扩展点**　`flows::BoxFuture` 是 `Component` 的 trait 签名，`flow::Context` 是组件节点上下文，`decision::KIND` 是注册协议，均有外部实现或图配置依赖，不能为了减少导出而合并。
 - [x] **保留跨 crate JSON 边界**　`rules::json::parse` 和 `rules::json::normalize` 被 Flow 的 `Plan` 编译器复用，继续保持单一的重复键、排序和字节限制语义。它们不与规则执行入口合并。
 
-本轮发布版本为 `halo-rules 0.5.0` 和 `halo-flows 0.3.0`。0.5.0 删除了两个重复的一次性规则执行入口，使用 `Engine` 构建后执行。
+上一轮发布版本为 `halo-rules 0.5.0` 和 `halo-flows 0.3.0`。0.5.0 删除了两个重复的一次性规则执行入口，使用 `Engine` 构建后执行。当前候选版本为 `halo-rules 0.6.0` 和 `halo-flows 0.4.0`，包含结构化 Value 校验入口，尚未发布。
 
 ### P7 · 使用者与架构复查
 
 #### P0 · 发布与最低版本
 
 - [ ] **P0.1 最低版本全量验证**　最低 Rust 任务当前只运行独立消费工程，workspace 内的测试、示例和基准可能在 Rust 1.97 上回归而不被发现。增加最小版本下的全工作区全特性测试，保持稳定版任务的完整检查。
-- [x] **P0.2 发布契约回归**　发布检查已经验证 README 快速入门，但没有把两个 crate 的公开 API、序列化字段和错误路径集中成一套可重复的发布契约。现在由 [`ci/registry_contract.py`](../ci/registry_contract.py) 从两个清单读取精确版本，在无路径依赖的临时工程中运行全部消费测试和特性组合。
+- [x] **P0.2 发布契约回归**　发布检查已经验证 README 快速入门，但没有把两个 crate 的公开 API、序列化字段和错误路径集中成一套可重复的发布契约。现在由 [`ci/registry_contract.py`](../ci/registry_contract.py) 从两个清单读取精确版本，在无路径依赖的临时工程中运行全部消费测试和特性组合。未发布候选版本时普通 CI 会跳过，正式发布校验使用 `--require`。
 
 #### P1 · 接入和运行边界
 

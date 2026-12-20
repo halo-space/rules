@@ -4,10 +4,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.5.0](https://crates.io/crates/halo-rules/0.5.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.3.0](https://crates.io/crates/halo-flows/0.3.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | 0.6.0（待发布） | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | 0.4.0（待发布） | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-两个包均从提交 [3c441b4](https://github.com/halo-space/rules/commit/3c441b4) 发布。Flow 依赖 `halo-rules = "0.5"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
+当前候选版本是 `halo-rules 0.6.0` 和 `halo-flows 0.4.0`。Flow 依赖 `halo-rules = "0.6"`。上一版已发布版本为 `0.5.0` 和 `0.3.0`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
 
 直接构造 `Limits` 可用 `..Limits::default()` 补齐新增字段。默认规则节点用 `decision::register`，单独注册工厂时用 `decision::Factory::default()` 或 `decision::Factory::new(compiler)`。
 
@@ -18,7 +18,10 @@
 升级到 0.5 时，移除重复的 `rules::evaluate` 和 `rules::evaluate_with_limits`。使用
 `Engine::from_json*` 或 `Engine::from_value*` 构建后调用 `execute`。
 
-Flow 0.3 可通过 `Options::with_observer` 观察节点与路由，通过 `Runner::explain` 获取调用步骤。汇聚错误的目标与输入来源可分别从 `node()`、`join()` 读取。[观察示例](../flows/examples/observe.rs)展示了如何取回底层规则错误。
+升级到 0.6 时，新增 `Engine::validate_value` 和 `Compiler::validate_value`，用于在不
+保留引擎的情况下校验结构化 JSON 定义。
+
+Flow 0.4 可通过 `Options::with_observer` 观察节点与路由，通过 `Runner::explain` 获取调用步骤。汇聚错误的目标与输入来源可分别从 `node()`、`join()` 读取。[观察示例](../flows/examples/observe.rs)展示了如何取回底层规则错误。
 
 两份包都包含源码、示例、测试、基准、根 README 和 Cargo 生成的清单等文件。CI、OpenSpec 和内部文档留在仓库中。文档解析、Embedding、存储、重试和消息投递由宿主实现。
 
@@ -42,6 +45,7 @@ cargo +1.97.0 test --manifest-path ci/consumer/Cargo.toml --all-features
 ```bash
 cargo run --manifest-path ci/consumer/Cargo.toml
 python3 ci/quickstart.py registry
+python3 ci/registry_contract.py --require
 cargo package --workspace
 python3 ci/quickstart.py archives
 cargo publish --workspace --dry-run

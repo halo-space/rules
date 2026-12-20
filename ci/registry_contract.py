@@ -1,6 +1,9 @@
 """Run the consumer contract against the exact crates.io package versions."""
 
 import os
+import argparse
+import json
+from urllib.request import urlopen
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,9 +18,32 @@ def version(path: Path) -> str:
     return tomllib.loads(path.read_text())["package"]["version"]
 
 
+def published(name: str, version: str) -> bool:
+    with urlopen(f"https://crates.io/api/v1/crates/{name}") as response:
+        data = json.load(response)
+    return any(item["num"] == version for item in data["versions"])
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--require",
+        action="store_true",
+        help="fail when the manifest versions are not published yet",
+    )
+    args = parser.parse_args()
     rules = version(ROOT / "Cargo.toml")
     flows = version(ROOT / "flows/Cargo.toml")
+    available = published("halo-rules", rules) and published("halo-flows", flows)
+    if not available:
+        message = (
+            f"Registry contract skipped because halo-rules {rules} or "
+            f"halo-flows {flows} is not published"
+        )
+        if args.require:
+            raise RuntimeError(message)
+        print(message)
+        return
     with tempfile.TemporaryDirectory(prefix="halo-registry-") as directory:
         client = Path(directory) / "consumer"
         (client / "src").mkdir(parents=True)

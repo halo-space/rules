@@ -2,7 +2,7 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. The
-source checkout uses `halo-rules` 0.5. Both text compilers use `rules::json::parse`
+source checkout uses `halo-rules` 0.6. Both text compilers use `rules::json::parse`
 to reject duplicate keys, including keys written with JSON escapes.
 
 ## Quick start
@@ -14,7 +14,7 @@ dependency block for your application's `Cargo.toml`.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.3.0" }
+flows = { package = "halo-flows", version = "=0.4.0" }
 pollster = "0.4"
 ```
 
@@ -64,7 +64,7 @@ initialize a component for each node, as in the [pipeline example](examples/pipe
 ## Structured definitions
 
 The quick start works with the published packages. The following sections
-describe the 0.3 source checkout.
+describe the 0.4 source checkout.
 
 Use `Plan::from_value(graph, &registry)?` for an owned `serde_json::Value`
 as in [the document example](examples/document/plan.rs).
@@ -297,7 +297,7 @@ decision, including its output limits, before the node chooses `matched` or
 | Omit `config.output` or set it to `"decision"` | Full `rules::Decision` |
 | Set `config.output` to `"facts"` | Final Fact array, ready for another decision node |
 
-In the 0.3 source checkout, a full decision includes the ordered `commands`
+In the 0.4 source checkout, a full decision includes the ordered `commands`
 array. `stats.commands` counts those commands and `stats.selected` counts
 matches selected by the rule policy. Use `flows::error::Code` to inspect the
 Flow error. A rule failure also exposes the underlying `rules::Error` via
