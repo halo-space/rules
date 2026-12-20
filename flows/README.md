@@ -329,6 +329,8 @@ can read the current tenant, node and step from `flow::Context`.
 ```bash
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example decision
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example orders
+RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example document_business
+RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example events_business
 ```
 
 ## Examples
@@ -349,6 +351,8 @@ The examples cover separate host-owned use cases:
 
 - [`observe`](examples/observe.rs) traces a price calculation and identifies a nested template error on zero quantity.
 - [`orders`](examples/orders/flow.json) processes two tenants in one batch.
+- [`document_business`](examples/document_business.rs) shows document stages and metadata passing.
+- [`events_business`](examples/events_business.rs) routes tenant events to notify or archive.
   Validation and risk emit final facts. The discount node emits a complete
   decision. Invalid orders exit at validation.
 - [`join`](examples/join.rs) combines text and tags for one document, then

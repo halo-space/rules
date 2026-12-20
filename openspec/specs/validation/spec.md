@@ -4,7 +4,6 @@
 
 Define strict Canonical Rule IR, Fact, reference, template, and deterministic
 diagnostic validation requirements.
-
 ## Requirements
 ### Requirement: invalid conditions cannot become unconditional
 
@@ -264,3 +263,12 @@ Event payload and invoke argument errors SHALL retain the input rule, action, fi
 
 - **WHEN** expression bytes, tokens, parser depth or AST limits are exceeded
 - **THEN** the structured limit location preserves the budget name and the input path independently identifies the affected expression
+
+### Requirement: Three-part versions
+
+Every published workspace package SHALL use a version in `major.minor.patch` form. Release documentation and package metadata SHALL use the same three-part form.
+
+#### Scenario: Package metadata is checked
+
+- **WHEN** package manifests are inspected
+- **THEN** their versions parse as three numeric components

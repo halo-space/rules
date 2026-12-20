@@ -49,6 +49,10 @@ cargo publish --workspace --dry-run
 - 候选包检查在临时目录解压两个 `.crate`，逐个运行包内 README 的源码接入示例。仅在 Flow 的临时工程里用 `[patch.crates-io]` 将传递依赖指向解压后的规则包。锁文件必须解析到工作区候选版本，且不能混入已发布的同名包。
 - 发布预演检查两个包的构建和依赖顺序，不上传文件。
 
+## 版本规则
+
+所有包使用 `major.minor.patch` 三段版本。当前项目保持 `0.x.y`，修复增加 patch 位，新能力增加 minor 位。发布前同步更新根包、Flow 包、README 和接入工程中的版本。
+
 ## 正式发布顺序
 
 发布前更新两个 README 的注册表依赖示例。先发布 `halo-rules`，等注册表可解析后再发布依赖它的 `halo-flows`。发布后执行 `python3 ci/quickstart.py registry`，从空工程验证两个包。

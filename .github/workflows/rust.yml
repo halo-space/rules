@@ -71,6 +71,7 @@ jobs:
         cargo run -p halo-rules --example batch
         cargo run -p halo-rules --example explain
         cargo run -p halo-rules --example functions
+        cargo run -p halo-rules --example order_business
     - name: Run Flow examples
       run: |
         cargo run -p halo-flows --example controls
@@ -82,3 +83,5 @@ jobs:
         cargo run -p halo-flows --example orders
         cargo run -p halo-flows --example observe
         cargo run -p halo-flows --example pipeline
+        cargo run -p halo-flows --example document_business
+        cargo run -p halo-flows --example events_business

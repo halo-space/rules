@@ -8,6 +8,7 @@ are focused references for individual public capabilities.
 |---|---|
 | `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Decision consumption |
 | [`batch`](batch.rs) | Compile a JSON value directly and run independent order decisions with per-item error handling |
+| [`order_business`](order_business.rs) | Order risk, discount assignment and host command output |
 | `basic` | `Engine::from_json`, `Fact`, and `Engine::execute` |
 | `expression` | Arithmetic, membership, and built-in pure functions |
 | [`explain`](explain.rs) | Validate a definition, inspect dependencies, compare reached stages and handle a failed comparison |
@@ -30,6 +31,7 @@ Run one example from the repository root:
 RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
 RUSTUP_TOOLCHAIN=stable cargo run --example basic
 RUSTUP_TOOLCHAIN=stable cargo run --example batch
+RUSTUP_TOOLCHAIN=stable cargo run --example order_business
 RUSTUP_TOOLCHAIN=stable cargo run --example operators
 RUSTUP_TOOLCHAIN=stable cargo run --example explain
 RUSTUP_TOOLCHAIN=stable cargo run --example functions

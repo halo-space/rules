@@ -61,6 +61,12 @@
 - [x] **P5.4 公开命名**　[六项变更](naming.md)统一使用 `error::Code`、`fact::Input`、`Update`、`Command`、`Decision.commands` 和 `Stats.selected`。[决策测试](../tests/decision.rs)覆盖命令顺序、统计和旧字段拒收。[外部测试](../ci/consumer/tests/api.rs)核对自定义输入与完整 Flow 输出。
 - [x] **P5.5 最低 Rust 版本**　[CI](../.github/workflows/rust.yml) 从两个清单读取最低版本，独立运行消费工程。本地隔离的 Rust 1.97.0 通过默认及全特性两组消费测试，每组 6 项。开发工具链仍为 stable 1.100.0。[验证步骤](release.md#rust-版本)可独立复现。
 
+### P6 · 使用者接入与公开 API
+
+- [x] 三个真实业务示例。订单风控和优惠见 [`order_business`](../examples/order_business.rs)，文档处理见 [`document_business`](../flows/examples/document_business.rs)，租户事件分流见 [`events_business`](../flows/examples/events_business.rs)。示例只调用框架并返回宿主可消费的结果，持久化、I/O、Embedding、对象存储和消息投递仍由宿主负责。
+- [x] 公开 API 检查。新增[公开接口清单](api.md)和[独立消费测试](../ci/consumer/tests/surface.rs)，覆盖规则与 Flow 的核心入口。内部编译器、匹配器、运行时内存和调度实现没有加入公开使用路径。
+- [x] 版本规则。所有包使用 `major.minor.patch` 三段格式。当前版本保持 `0.x.y`，修复使用 patch 位，新能力使用 minor 位。
+
 ## 上一轮记录
 
 基线为 `halo-rules 0.2.0` 和工作区 `flows`，复现于提交 `bcc0de4`。先解决决策正确性和运行可靠性，再推进结构、接入体验及新能力。每项以可复现的验收条件跟踪。

@@ -1,0 +1,5 @@
+- [x] Add and run three business examples.
+- [x] Add a host-boundary guide for each example.
+- [x] Review and tighten public exports with consumer tests.
+- [x] Record the three-part version policy and update issue tracking.
+- [x] Run workspace, consumer, package and OpenSpec checks.
