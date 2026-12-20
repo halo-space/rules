@@ -32,6 +32,7 @@ jobs:
         rustc -V
         cargo run --manifest-path ci/consumer/Cargo.toml
         cargo test --manifest-path ci/consumer/Cargo.toml --all-features
+        cargo test --workspace --all-targets --all-features
 
   build:
 
