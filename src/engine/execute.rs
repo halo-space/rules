@@ -10,6 +10,22 @@ use crate::{
 use super::Engine;
 
 impl Engine {
+    /// Checks whether facts can be admitted before rule execution starts.
+    ///
+    /// This validates fact shape, identity, count, per-fact bytes and total
+    /// input bytes. It does not match rules, call functions or execute actions.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the input cannot be converted to valid facts or
+    /// violates an input limit.
+    pub fn check(&self, facts: impl Input) -> Result<(), Error> {
+        let facts = facts
+            .into_facts()
+            .map_err(|error| error.at(Phase::Fact, "facts"))?;
+        crate::runtime::validate_input(&facts, &self.limits)
+    }
+
     /// Executes this engine with facts.
     ///
     /// # Errors

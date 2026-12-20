@@ -74,7 +74,7 @@
 - [x] **保留扩展点**　`flows::BoxFuture` 是 `Component` 的 trait 签名，`flow::Context` 是组件节点上下文，`decision::KIND` 是注册协议，均有外部实现或图配置依赖，不能为了减少导出而合并。
 - [x] **保留跨 crate JSON 边界**　`rules::json::parse` 和 `rules::json::normalize` 被 Flow 的 `Plan` 编译器复用，继续保持单一的重复键、排序和字节限制语义。它们不与规则执行入口合并。
 
-上一轮发布版本为 `halo-rules 0.5.0` 和 `halo-flows 0.3.0`。0.5.0 删除了两个重复的一次性规则执行入口，使用 `Engine` 构建后执行。本轮发布版本为 `halo-rules 0.6.0` 和 `halo-flows 0.4.0`，包含结构化 Value 校验入口。
+上一轮发布版本为 `halo-rules 0.6.0` 和 `halo-flows 0.4.0`，包含结构化 Value 校验入口。本轮发布版本为 `halo-rules 0.7.0` 和 `halo-flows 0.5.0`，包含执行前限制预检接口。
 
 ### P7 · 使用者与架构复查
 
@@ -86,7 +86,7 @@
 #### P1 · 接入和运行边界
 
 - [x] **P1.1 结构化校验对称**　`Engine::validate` 和 `Compiler::validate` 只接受文本，宿主持有 `serde_json::Value` 时只能编译后丢弃 `Engine`。现在提供 `Engine::validate_value` 和 `Compiler::validate_value`，复用同一编译路径。
-- [ ] **P1.2 限制预检**　规则和 Flow 的限制只能在编译或运行中触发，宿主无法在提交任务前读取有效上限和预估输入大小。补充不改变执行语义的预检接口或明确拒绝增加此类 API 的边界。
+- [x] **P1.2 限制预检**　[`Engine::check`](../src/engine/execute.rs) 与 [`Runner::check`](../flows/src/run.rs) 只检查执行开始前必然失败的条件，并通过 `limits()` 暴露构建时生效的限制。规则侧检查事实结构、身份、数量、单条和累计输入字节，Flow 侧检查首条消息字节和初始 pending 名额。候选访问、分支、汇聚、组件调用、动作、完成数和输出大小仍在运行阶段检查，避免预检猜测动态行为。[规则回归](../tests/preflight.rs)和 [Flow 回归](../flows/tests/run.rs)覆盖错误上下文及不调用组件。
 - [ ] **P1.3 取消和错误边界**　批量取消、截止时间、组件失败和规则失败已有运行时语义，但跨进程宿主接入文档没有给出统一分类和恢复建议。补充 Code、source、取消和重试责任的接入契约。
 
 #### P2 · 公开 API 和模块职责

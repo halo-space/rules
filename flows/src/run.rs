@@ -30,6 +30,33 @@ impl Runner {
         }
     }
 
+    /// Returns the immutable limits compiled into this runner's plan.
+    #[must_use]
+    pub fn limits(&self) -> crate::Limits {
+        self.plan.limits
+    }
+
+    /// Checks whether the initial message can be admitted before a component
+    /// is called.
+    ///
+    /// This checks the serialized message size and one initial pending branch.
+    /// It does not inspect component behavior, routes, joins, steps or
+    /// completions.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the message exceeds its size limit or the plan
+    /// cannot admit the initial branch.
+    pub fn check(&self, message: &Message) -> Result<(), Error> {
+        let entry = &self.plan.nodes[self.plan.entry];
+        crate::limits::check("pending branches", self.plan.limits.max_pending, 1)
+            .map_err(|error| error.with_context(&entry.id, Some(1)))?;
+        message
+            .size(self.plan.limits.max_message_bytes)
+            .map(|_| ())
+            .map_err(|error| error.with_context(&entry.id, Some(1)))
+    }
+
     /// Runs one message with an empty execution context.
     ///
     /// # Errors

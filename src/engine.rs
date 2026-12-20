@@ -14,6 +14,12 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Returns the immutable limits used by this engine.
+    #[must_use]
+    pub const fn limits(&self) -> Limits {
+        self.limits
+    }
+
     /// Lists static dependencies without evaluating expressions or reading facts.
     #[must_use]
     pub fn inspect(&self) -> crate::inspect::Plan<'_> {

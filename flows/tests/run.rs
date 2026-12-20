@@ -332,6 +332,66 @@ fn message_limit_rejects_oversized_input_before_component() {
 }
 
 #[test]
+fn runner_check_accepts_input_and_exposes_limits_without_calling_component() {
+    let visits = Arc::new(Mutex::new(Vec::new()));
+    let limits = Limits {
+        max_pending: 1,
+        ..Limits::default()
+    };
+    let plan = Plan::from_json_with_limits(FAN_OUT, &registry(Arc::clone(&visits)), limits)
+        .expect("plan should compile");
+    let runner = Runner::new(plan);
+
+    assert_eq!(runner.limits(), limits);
+    runner
+        .check(&Message::new(json!({"id": 1})))
+        .expect("valid message should pass preflight");
+    assert!(
+        visits
+            .lock()
+            .expect("visit log lock should be available")
+            .is_empty()
+    );
+}
+
+#[test]
+fn runner_check_rejects_initial_pending_and_message_size_with_context() {
+    let pending = Limits {
+        max_pending: 0,
+        ..Limits::default()
+    };
+    let pending_plan = Plan::from_json_with_limits(
+        FAN_OUT,
+        &registry(Arc::new(Mutex::new(Vec::new()))),
+        pending,
+    )
+    .expect("plan should compile");
+    let pending_error = Runner::new(pending_plan)
+        .check(&Message::new(Value::Null))
+        .expect_err("zero pending limit should fail preflight");
+    assert_eq!(pending_error.code(), Code::ResourceLimitExceeded);
+    assert_eq!(pending_error.node(), Some("a"));
+    assert_eq!(pending_error.step(), Some(1));
+
+    let message_limits = Limits {
+        max_message_bytes: 16,
+        ..Limits::default()
+    };
+    let message_plan = Plan::from_json_with_limits(
+        FAN_OUT,
+        &registry(Arc::new(Mutex::new(Vec::new()))),
+        message_limits,
+    )
+    .expect("plan should compile");
+    let message_error = Runner::new(message_plan)
+        .check(&Message::new(json!({"value": "message is too large"})))
+        .expect_err("oversized message should fail preflight");
+    assert_eq!(message_error.code(), Code::ResourceLimitExceeded);
+    assert_eq!(message_error.node(), Some("a"));
+    assert_eq!(message_error.step(), Some(1));
+}
+
+#[test]
 fn message_limit_rejects_component_growth() {
     let registry = registry(Arc::new(Mutex::new(Vec::new())));
     let plan = Plan::from_json_with_limits(

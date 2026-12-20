@@ -7,6 +7,7 @@
 | 用途 | 入口 |
 |---|---|
 | 编译和执行 | `Engine`, `Compiler` |
+| 执行前预检 | `Engine::check`, `Engine::limits` |
 | 输入事实 | `Fact`, `fact::Input` |
 | 决策结果 | `Decision`, `Matched`, `Event`, `Update`, `Command`, `FactRef`, `Stats` |
 | 策略和模式 | `Policy`, `Mode`, `Limits` |
@@ -39,6 +40,7 @@
 | 图和组件 | `Plan`, `Registry`, `Component`, `Factory` |
 | 消息和路由 | `Message`, `Route`, `Emit`, `Outcome` |
 | 运行 | `Runner`, `run::Options`, `run::Cancellation` |
+| 执行前预检 | `Runner::check`, `Runner::limits` |
 | 运行上下文 | `Context`, `flow::Context` |
 | 结果 | `Output`, `Completion`, `Stats` |
 | 错误 | `Error`, `error::Code`, `error::Join` |
@@ -51,7 +53,7 @@
 
 ## 版本
 
-所有 Cargo 包和文档中的包版本都使用 `major.minor.patch` 三段格式，例如 `0.6.0`。修复使用 patch 位。向使用者提供新能力时增加 minor 位。项目当前保持 `0.x.y`，不通过省略版本段表达版本变化。
+所有 Cargo 包和文档中的包版本都使用 `major.minor.patch` 三段格式，例如 `0.7.0`。修复使用 patch 位。向使用者提供新能力时增加 minor 位。项目当前保持 `0.x.y`，不通过省略版本段表达版本变化。
 
 `Stats` 只从两个 crate 根导出，两个 `stats` 实现模块均为私有，因此结果类型只有一个公开路径。
 

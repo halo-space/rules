@@ -4,10 +4,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.6.0](https://crates.io/crates/halo-rules/0.6.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.4.0](https://crates.io/crates/halo-flows/0.4.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.7.0](https://crates.io/crates/halo-rules/0.7.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.5.0](https://crates.io/crates/halo-flows/0.5.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-两个包均从提交 [d61a882](https://github.com/halo-space/rules/commit/d61a882) 发布。Flow 依赖 `halo-rules = "0.6"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
+两个包均从本次发布提交发布。Flow 依赖 `halo-rules = "0.7"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
 
 直接构造 `Limits` 可用 `..Limits::default()` 补齐新增字段。默认规则节点用 `decision::register`，单独注册工厂时用 `decision::Factory::default()` 或 `decision::Factory::new(compiler)`。
 
@@ -20,6 +20,10 @@
 
 升级到 0.6 时，新增 `Engine::validate_value` 和 `Compiler::validate_value`，用于在不
 保留引擎的情况下校验结构化 JSON 定义。
+
+升级到 0.7 时，新增 `Engine::check` 和 `Engine::limits`，以及 `Runner::check` 和
+`Runner::limits`。预检只处理执行开始前必然失败的事实、消息大小和初始 pending
+限制，动态分支、汇聚、组件调用和输出限制仍在运行阶段检查。
 
 Flow 0.4 可通过 `Options::with_observer` 观察节点与路由，通过 `Runner::explain` 获取调用步骤。汇聚错误的目标与输入来源可分别从 `node()`、`join()` 读取。[观察示例](../flows/examples/observe.rs)展示了如何取回底层规则错误。
 

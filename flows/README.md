@@ -2,7 +2,7 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. The
-source checkout uses `halo-rules` 0.6. Both text compilers use `rules::json::parse`
+source checkout uses `halo-rules` 0.7. Both text compilers use `rules::json::parse`
 to reject duplicate keys, including keys written with JSON escapes.
 
 ## Quick start
@@ -14,7 +14,7 @@ dependency block for your application's `Cargo.toml`.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.4.0" }
+flows = { package = "halo-flows", version = "=0.5.0" }
 pollster = "0.4"
 ```
 
