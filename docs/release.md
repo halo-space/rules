@@ -7,7 +7,7 @@
 | `halo-rules` | `rules` | [0.5.0](https://crates.io/crates/halo-rules/0.5.0) | 单独执行规则、生成决策和命令 |
 | `halo-flows` | `flows` | [0.3.0](https://crates.io/crates/halo-flows/0.3.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-两个包均从提交 [5461293](https://github.com/halo-space/rules/commit/5461293) 发布。Flow 依赖 `halo-rules = "0.5"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
+两个包均从提交 [3c441b4](https://github.com/halo-space/rules/commit/3c441b4) 发布。Flow 依赖 `halo-rules = "0.5"`。规则引擎可单独使用。只使用流程 API 的应用只需直接声明 Flow 依赖。
 
 直接构造 `Limits` 可用 `..Limits::default()` 补齐新增字段。默认规则节点用 `decision::register`，单独注册工厂时用 `decision::Factory::default()` 或 `decision::Factory::new(compiler)`。
 
