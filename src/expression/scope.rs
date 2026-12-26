@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -15,6 +15,8 @@ use crate::model::{Bindings, compiled};
 pub(crate) struct Scope<'a> {
     pub(super) budget: &'a Budget,
     values: Cow<'a, HashMap<String, Value>>,
+    // Only immutable inputs outliving the scope can occupy this slot.
+    checked: Cell<Option<&'a Value>>,
     facts: Bindings<'a, &'a Fact>,
     vars: HashMap<&'a str, Slot<'a>>,
 }
@@ -30,6 +32,7 @@ impl<'a> Scope<'a> {
         Self {
             budget,
             values: Cow::Owned(HashMap::new()),
+            checked: Cell::new(None),
             facts: Bindings::Empty,
             vars: HashMap::new(),
         }
@@ -83,25 +86,56 @@ impl<'a> Scope<'a> {
             .filter(|slot| slot.value.get().is_none())
     }
 
-    fn node(&self, name: &str) -> Option<Node<'_>> {
+    fn input(&self, name: &str) -> Option<Node<'a>> {
         if let Some(fact) = self.facts.get(name) {
             return Some(Node::Fact(fact));
         }
-        self.values
-            .get(name)
+        match self.values {
+            Cow::Borrowed(values) => values.get(name).map(Node::Json),
+            Cow::Owned(_) => None,
+        }
+    }
+
+    fn local(&self, name: &str) -> Option<Node<'_>> {
+        let value = match &self.values {
+            Cow::Owned(values) => values.get(name),
+            Cow::Borrowed(_) => None,
+        };
+        value
             .or_else(|| self.vars.get(name)?.value.get())
             .map(Node::Json)
     }
 
-    pub(super) fn read(&self, path: &Path) -> Result<Value, Error> {
-        match self.node(&path.root) {
-            Some(node) => node.read(path, self.budget.values),
-            None => self.budget.values.checked(Value::Null),
+    pub(super) fn read(&self, path: &Path) -> Result<Cow<'_, Value>, Error> {
+        let node = if let Some(root) = self.input(&path.root) {
+            match root.walk(path)? {
+                Some(Node::Json(array @ Value::Array(_))) => return self.array(array),
+                other => other,
+            }
+        } else if let Some(root) = self.local(&path.root) {
+            root.walk(path)?
+        } else {
+            None
+        };
+        Node::read(node, self.budget.values)
+    }
+
+    fn array(&self, value: &'a Value) -> Result<Cow<'a, Value>, Error> {
+        // Per-value limits are fixed. Argument and array construction still pay separately.
+        if self
+            .checked
+            .get()
+            .is_none_or(|last| !std::ptr::eq(last, value))
+        {
+            self.budget.values.check(value)?;
+            self.checked.set(Some(value));
         }
+        Ok(Cow::Borrowed(value))
     }
 
     pub(super) fn presence(&self, path: &Path) -> Presence {
-        self.node(&path.root)
+        self.input(&path.root)
+            .or_else(|| self.local(&path.root))
             .map_or(Presence::Missing, |node| node.presence(path))
     }
 }

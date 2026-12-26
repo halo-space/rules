@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use crate::Error;
@@ -9,7 +11,7 @@ pub(super) enum Frame<'a> {
     Read(&'a Slot<'a>, &'a Expr),
     Unary(UnaryOp),
     Left(BinaryOp, &'a Expr),
-    Right(BinaryOp, Value),
+    Right(BinaryOp, Cow<'a, Value>),
     Boolean,
     Items(Items<'a>, &'a [Expr]),
 }

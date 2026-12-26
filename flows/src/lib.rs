@@ -9,6 +9,7 @@ mod compile;
 mod component;
 pub mod decision;
 mod definition;
+mod depth;
 mod emit;
 pub mod error;
 pub mod explain;
@@ -22,6 +23,7 @@ mod plan;
 mod registry;
 mod route;
 pub mod run;
+mod size;
 mod stats;
 mod vars;
 

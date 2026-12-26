@@ -25,7 +25,7 @@
 - 文本先检查原始字节数和解码后的重复键。已有值无法恢复被覆盖的键。
 - 两种输入都检查紧凑 JSON 字节数。数字展开后可能比原文更长。规则的 `max_rule_bytes` 和 Flow 的 `max_definition_bytes` 分别约束对应定义的原文与紧凑编码。
 
-错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 `error::Info` 快照。规则和 Flow 均可通过 `Error::path()` 和 `error::Info::path()` 读取[定义路径](error-contract.md#定义路径)。
+错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 `error::Info` 快照。规则和 Flow 均可通过 `Error::path()` 和 `error::Info::path()` 读取[定义路径](error-contract.md#定义路径)。Flow 的执行错误还可指向[决策节点输入](error-contract.md#决策节点输入)，例如 `payload[1].id`。
 
 ### 构建与校验
 
@@ -50,7 +50,7 @@
 | 构建图 | `Runner::build`, `Runner::build_with`, `Runner::id` |
 | 消息和路由 | `Message`, `Route`, `Emit`, `Outcome` |
 | 运行 | `Runner::run`, `Runner::run_with`, `Runner::batch`, `run::Input`, `run::Options`, `run::Cancellation` |
-| 执行前预检 | `Runner::check`, `Runner::check_batch`, `Runner::limits` |
+| 执行前预检 | `Runner::check`, `Runner::check_batch`, `Runner::limits`, `run::View` |
 | 运行变量和组件调用 | `Vars`, `flow::Node`, `flow::BoxFuture` |
 | 结果 | `Output`, `Completion`, `Stats` |
 | 错误 | `Error`, `error::Code`, `error::Info`, `error::Join` |
@@ -72,7 +72,8 @@
 | 并发、截止时间、取消或观察 | `runner.run_with(input, options).await?` |
 | 解释 | `runner.explain(input, options).await?` |
 | 有序批量 | `runner.batch(inputs, options)?` |
-| 预检 | `runner.check(&message)?` 或 `runner.check_batch(inputs)` |
+| 单条预检 | `runner.check(&input)?` 或 `runner.check((&vars, &message))?` |
+| 批量预检 | `runner.check_batch(inputs)` |
 
 同一批次需要混用两种输入时，显式转换成 `run::Input`。空批次请指定元素类型，例如 `std::iter::empty::<Message>()`。详见[批次回归](../flows/tests/scheduling/batch.rs)和[迁移表](release.md#flow-接入迁移)。
 
@@ -81,9 +82,20 @@
 | 接口 | 检查内容 | 执行时才知道的结果 |
 |---|---|---|
 | `Engine::check(facts)` | 输入转换、数量、身份、数据形状、结构深度和字节预算 | 条件、变量、动作、命中数量和完整决策大小 |
-| `Runner::check(&message)` | 首条消息的待处理名额、结构深度、消息字节和缓冲字节 | 组件结果、路由、汇聚、后续缓冲和完成数 |
+| `Runner::check(&message)` | 借用消息，检查待处理名额、结构深度、消息字节和缓冲字节 | 组件结果、路由、汇聚、后续缓冲和完成数 |
+| `Runner::check(&input)` | 借用完整输入，消息检查通过后再检查各变量的深度和整表字节 | 与单条消息相同 |
+| `Runner::check_batch(inputs)` | 按需消费每一项，对该项调用 `check` | 与单条预检相同 |
 
-预检成功仅表示可以开始处理。实际执行仍会检查输入。`check_batch` 延迟到请求元素时逐项检查，规则返回迭代器，Flow 返回流。两者均不预取下一项。`Engine::batch` 逐项执行，`Runner::batch` 可在有界窗口内预取，详见[批量执行](../flows/README.md#concurrency-and-batches)。
+当 `vars` 和 `message` 分开持有时，直接传两个引用。已有 `run::Input` 或 `(Vars, Message)` 元组时，传 `&input` 即可。单条预检同步返回，成功和失败都保留原值，无需复制或创建流。
+
+```rust
+runner.check((&vars, &message))?;
+let output = runner.run((vars, message)).await?;
+```
+
+两种预检按相同顺序返回首个错误。先检查待处理名额，再检查 payload 深度、metadata 深度、消息字节、缓冲字节、各变量深度和整表字节。预检不处理并发、取消或截止时间。入口错误保留节点和第 1 步。
+
+预检成功仅表示可以开始处理。决策节点在收到消息时才校验事实数组，入口预检不会提前执行节点。实际执行仍会检查输入。`check_batch` 延迟到请求元素时逐项检查，规则返回迭代器，Flow 返回流。两者均不预取下一项。`Engine::batch` 逐项执行，`Runner::batch` 可在有界窗口内预取，详见[批量执行](../flows/README.md#concurrency-and-batches)。
 
 ### 规则数据深度
 
@@ -95,7 +107,23 @@
 
 `payload` 和 `metadata` 的每个值各自最多 127 层。数组和对象各计一层，空容器也计入，标量为零层。`Message` 外壳和 `metadata` 键表不占层数。入口、组件输出、并发暂存和汇聚结果共用此上限。汇聚会多包一层数组，因此 126 层的输入可以汇聚，127 层的输入会在汇聚时[报错](error-contract.md#flow-消息深度)。原样传递的 metadata 不会多计一层。完整消息仍按紧凑编码计费，宿主解析整个 JSON 信封时还需遵守解析器自身的限制。
 
-构造 `Message` 会保留原值。`check` 仅借用消息，失败后可以直接丢弃消息。框架也会安全释放未检查的 `Message`。宿主应在自行克隆、打印或编码不可信消息前做预检。`into_parts()` 会把两个原始部分的所有权和释放责任交给调用方。`Vars`、自定义输入转换以及迭代器内部尚未封装成消息的数据由宿主负责。
+同一条不可变消息及其克隆可以复用已核准的编码长度。每次准入仍按当前上限检查，暂存和缓冲独立计费，扇出到多个目标按份数预留。重新构造、反序列化和汇聚产生的新消息都要重新检查。见[计费回归](../flows/tests/scheduling/bytes.rs)。
+
+### Flow 变量深度
+
+`Vars` 的每个值单独使用同一套 127 层上限，变量表和外层 `variables` 字段不计层数。单条预检、批量预检和执行都在入口消息通过检查后验证变量。所有变量都通过深度检查后，才会计量[变量字节](#flow-变量字节)。
+
+`runner.check(&message)` 按空变量处理。带变量时使用[完整输入预检](#输入预检)。见[深度与所有权测试](../flows/tests/depth/vars.rs)。
+
+`Message` 和 `Vars` 保留构造时的原值，未检查也能安全释放。宿主应在克隆、打印或编码不可信值前确认深度。`Message::into_parts()` 会把两个原始部分的所有权和释放责任交给调用方。自定义转换和迭代器中尚未封装成这两种类型的原始数据仍由宿主负责。
+
+### Flow 变量字节
+
+`limits.run.max_vars_bytes` 默认每项 1 MiB。空表计 0，设为 0 仍可执行纯消息或空变量输入。非空表按 `vars.values()` 的紧凑 JSON UTF-8 字节计量，包括键名、转义、标点和嵌套值。`{"k":1}` 计 7 字节，外层 `{"variables":...}` 不计。等于上限时允许通过。
+
+框架在每次准入时检查一次，预检与实际执行各自检查。所有节点和分支借用同一份变量，不占消息、缓冲或并发暂存额度。批量执行每拉取一项就检查，拒绝时立即释放输入，在窗口中只保留错误。宽度为 `w` 时，同一窗口内通过准入的变量编码总量最多为 `w × max_vars_bytes`。见[边界回归](../flows/tests/vars.rs)和[分支汇聚](../flows/tests/join.rs)。
+
+宿主在解码前限制原始请求大小，构造变量时限制键数量，并控制上游预取、同时运行的窗口数、组件复制和结果保留。框架接收的是已分配的值。相同编码长度下，键越多，实际内存可能越大，详见[窗口测量](benchmarks.md#flow-变量窗口)。
 
 ## 限制配置
 
@@ -104,7 +132,7 @@
 | 构建入口 | `limits.compile` | `limits.run` |
 |---|---|---|
 | `rules::Compiler::with_limits(limits)` | [定义、表达式与静态值](../src/limits/compile.rs) | [输入、求值、匹配与决策](../src/limits/run.rs) |
-| `flows::Runner::build_with(graph, &registry, limits)` | [定义字节、节点与边](../flows/src/limits/compile.rs) | [消息、缓冲、步数、并发与完成数](../flows/src/limits/run.rs) |
+| `flows::Runner::build_with(graph, &registry, limits)` | [定义字节、节点与边](../flows/src/limits/compile.rs) | [消息、变量、缓冲、步数、并发与完成数](../flows/src/limits/run.rs) |
 
 ```rust
 let mut limits = rules::Limits::default();
@@ -114,7 +142,7 @@ let engine = rules::Compiler::with_limits(limits).compile(source)?;
 assert_eq!(engine.limits(), limits.run);
 ```
 
-两个分组的类型分别是各自 crate 下的 `limits::Compile` 和 `limits::Run`。`Engine::limits()` 与 `Runner::limits()` 只返回各自的运行配置。预检和执行使用同一份上限。规则函数的参数、调用次数和返回字节可以按阶段分别配置，见[求值预算](expression-language.md#求值预算)。
+两个分组的类型分别是各自 crate 下的 `limits::Compile` 和 `limits::Run`。`Engine::limits()` 与 `Runner::limits()` 只返回各自的运行配置。预检和执行使用同一份上限。`compile.max_expression_depth` 对[解析嵌套与表达式树](expression-language.md#解析深度)分别生效，两者各自最多 127 层。规则函数的参数、调用次数和返回字节可以按阶段分别配置，见[求值预算](expression-language.md#求值预算)。
 
 Flow 的 `run::Options` 控制单次请求，并发宽度不能超过 `limits.run.max_concurrency`。规则节点的限制由 `decision::Factory::new(compiler)` 接收的规则编译器提供。
 

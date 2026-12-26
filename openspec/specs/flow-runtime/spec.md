@@ -350,7 +350,7 @@ Flow SHALL construct observer notifications only when an observer is present. Ex
 
 ### Requirement: One Flow input per invocation
 
-Runner SHALL accept a Message or (Vars, Message) through run::Input for run, run_with, explain, batch and check_batch. Only run SHALL default single-run controls. The other execution methods SHALL accept Options separately. The API SHALL remove run_with_options and batch_with. Message-only inputs SHALL have empty variables. Admission SHALL check only the message depth, message size and the pending slot and buffer bytes required for the initial message.
+Runner SHALL accept a Message or (Vars, Message) through run::Input for run, run_with, explain, batch and check_batch. Only run SHALL default single-run controls. The other execution methods SHALL accept Options separately. The API SHALL remove run_with_options and batch_with. Message-only inputs SHALL have empty variables. Admission SHALL reserve the initial message using its pending slot, depth, message size and buffer bytes, then validate each supplied variable before checking cancellation, the deadline or the step limit. Runner::check SHALL accept `&Message`, `&run::Input`, `&(Vars, Message)` and `(&Vars, &Message)` through `run::View`. It SHALL validate synchronously without cloning, consuming or retaining the input. Runner::check_batch SHALL perform the same check on each owned item only when requested.
 
 #### Scenario: Shared controls with separate inputs
 
@@ -361,6 +361,29 @@ Runner SHALL accept a Message or (Vars, Message) through run::Input for run, run
 
 - **WHEN** a requested width exceeds the plan ceiling
 - **THEN** validation fails before converting or advancing the input iterator and reports the configuration error once
+
+#### Scenario: Invalid message and variables
+
+- **WHEN** both a message and a variable violate admission limits
+- **THEN** preflight and execution report the message admission error first
+
+#### Scenario: Reuse after a borrowed check
+
+- **WHEN** a host checks a complete input successfully or receives an error
+- **THEN** both the original variables and message remain available to inspect or move
+- **AND** a later run validates the values it actually receives without relying on prior preflight
+
+#### Scenario: Identical admission priorities
+
+- **WHEN** the same input violates several limits
+- **THEN** single and batch preflight return identical errors with the entry node and step one
+- **AND** pending capacity, payload depth, metadata depth, message bytes, buffer bytes, variable depths and variable bytes take precedence in that order
+- **AND** neither preflight starts a component or processes control options
+
+#### Scenario: Borrowing unchecked input
+
+- **WHEN** a host checks an input containing a variable with 20,000 nested arrays
+- **THEN** admission rejects the variable depth without copying the tree and the host can safely drop the original Vars
 
 ### Requirement: Flow message depth
 
@@ -431,3 +454,121 @@ It SHALL resolve all node registrations before invoking any factory.
 
 - **WHEN** all kinds resolve but a factory or its declared route validation fails
 - **THEN** compilation SHALL preserve the error at that node and SHALL NOT invoke factories for later nodes
+
+### Requirement: Bounded Flow variables
+
+Flow SHALL check each Vars value independently with the same depth ceiling
+as message payloads. Arrays and objects, including empty ones, SHALL each
+add one level. Scalars, the variables map and the Vars envelope SHALL add
+none. Variable values SHALL NOT be charged against message or buffer bytes.
+
+#### Scenario: Variables at the ceiling
+
+- **WHEN** a message fits its own limits and two variables each have 127 nested containers
+- **THEN** admission succeeds and the component sees both original values
+
+#### Scenario: Variable too deep
+
+- **WHEN** a variable contains a 128th nested container
+- **THEN** batch preflight and execution return ResourceLimitExceeded for variable depth at the entry node and step one
+- **AND** no component starts, explanation records no steps and an execution observer receives one terminal error with the original item index when applicable
+- **AND** later valid items can run independently
+
+### Requirement: Safe disposal of unchecked variables
+
+Vars SHALL preserve the supplied values and their serialized form. Dropping
+Vars SHALL bound call stack use regardless of JSON depth, even when a prior
+error, cancellation or early exit bypasses validation.
+
+#### Scenario: Unpolled input
+
+- **WHEN** a caller drops an unpolled run or an unread batch holding Vars with 20,000 nested containers
+- **THEN** cleanup completes without polling the input or recursively dropping the deep tree
+
+### Requirement: Flow variable byte admission
+
+Flow SHALL check the complete map byte budget after message reservation
+and all variable depth checks and before cancellation, deadline, step checks
+or callbacks. Execution and lazy batch preflight SHALL use the same check.
+A batch SHALL admit each pulled input before pulling the next, retaining
+only an error for a rejected slot. Accepted inputs and rejection results
+SHALL respect the existing ordered window and item isolation.
+
+#### Scenario: Oversized variable map
+
+- **WHEN** the compact map is one byte over the limit
+- **THEN** admission returns ResourceLimitExceeded for `variable bytes` at the entry node and step one without exposing variable keys or values
+- **AND** no component starts, explanation has no steps and an execution observer receives one error with the applicable item index
+
+#### Scenario: Competing input errors
+
+- **WHEN** a map exceeds both depth and byte limits
+- **THEN** variable depth wins, subject to earlier width and message errors
+
+#### Scenario: Lazy batch with invalid inputs
+
+- **WHEN** a requested window includes oversized maps followed by valid inputs
+- **THEN** the runner drops each rejected input before requesting another, yields results in input order and runs valid items independently
+- **AND** preflight pulls only one item per request and starts no components
+
+### Requirement: Decision Fact input shape
+
+A decision SHALL decode the current message payload as an array of named
+Fact objects in input order before invoking the rule engine or constructing
+a rule observer. Each object SHALL contain string `type` and `id` fields and
+a `data` value. These required fields SHALL be checked in that order before
+unexpected fields, which SHALL be diagnosed in lexical order. Data object
+validation and identity checks SHALL remain rule engine responsibilities.
+
+#### Scenario: Non-array input or malformed element
+
+- **WHEN** the payload is not an array or one element is not an object, including a positional array
+- **THEN** the node returns InvalidMessage at `payload` or the zero-based `payload[i]` respectively
+- **AND** no rule cause or result route is produced
+
+#### Scenario: Missing or ill-typed field
+
+- **WHEN** the second Fact lacks `id` or supplies a non-string `id`
+- **THEN** the node reports InvalidMessage at `payload[1].id` before starting any rule work
+- **AND** a later valid batch item can still succeed
+
+#### Scenario: Unexpected keys
+
+- **WHEN** the second Fact has an extra key named `bad.key`
+- **THEN** the error path is `payload[1]["bad.key"]` with the key represented as a single JSON string
+
+#### Scenario: Valid inputs
+
+- **WHEN** a payload is an empty array or contains valid facts with arbitrary object data
+- **THEN** the usual decision, route and message metadata are preserved
+
+### Requirement: Immutable message measurements preserve independent limits
+
+Flow SHALL reuse a successful measurement only for the same immutable message
+or its exact clone. Each caller SHALL enforce the current per-message ceiling,
+staging budget, retained budget, pending and completion counts in their
+existing order. A measurement SHALL NOT affect equality, debug output or
+the wire representation.
+
+#### Scenario: A message is reused under tighter limits
+
+- **WHEN** a previously measured message is checked or run under a lower message ceiling
+- **THEN** the failure matches a fresh copy including the first excessive write, node and step
+- **AND** no preflight or previous runner grants capacity to a later execution
+
+#### Scenario: Fan-out and staging
+
+- **WHEN** multiple branches forward the same measured content
+- **THEN** staging still counts every returned message and the retained budget charges each routed copy or completion
+
+#### Scenario: Untrusted or assembled messages
+
+- **WHEN** a message is decoded, rebuilt from its parts or assembled by a join
+- **THEN** its own payload and metadata depth and compact byte size must pass before reuse
+- **AND** unmeasured or rejected messages remain safe to discard on errors, cancellation or abandonment
+
+#### Scenario: In-place deserialization
+
+- **WHEN** a host enables Serde in-place deserialization and replaces a measured message
+- **THEN** a successful decode starts with no previous measurement
+- **AND** a failed decode cannot leave partially replaced data with a stale measurement

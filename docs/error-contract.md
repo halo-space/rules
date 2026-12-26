@@ -17,7 +17,7 @@
 | 控制 | `Cancelled`、`DeadlineExceeded` | 取消表示调用方停止当前尝试。截止时间需要新尝试和新 deadline，二者都不由框架自动重试 |
 
 规则错误使用 `rules::error::Code`、`location()` 和 `rule_id()` 提供阶段与来源。
-Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供图位置。跨进程时
+Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供图位置或节点输入位置。跨进程时
 调用 `Error::info()` 获取 `error::Info`，再由宿主选择 JSON、消息队列或 RPC 的
 传输格式。
 
@@ -37,11 +37,41 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 | 宿主工厂拒绝配置 | 例如 `nodes[1].config` | 任意组件内部配置由宿主解释 |
 | 内嵌规则的 `rank` 类型错误 | `nodes[1].config.rules.rules[0].rank` | `source.path` 仍为 `rules[0].rank` |
 
-内嵌规则路径中的 `config.rules` 指向整份规则集，后面的 `rules[0]` 指向其中的第一条规则。Flow 构建错误不填执行步号。执行期的 Flow 错误没有定义路径，序列化时省略 `path`，内层规则错误仍可带自己的路径。
+内嵌规则路径中的 `config.rules` 指向整份规则集，后面的 `rules[0]` 指向其中的第一条规则。Flow 构建错误不填执行步号。执行期的 `path` 可指向[决策节点输入](#决策节点输入)。没有输入位置的执行错误会省略外层 `path`，内层规则错误仍可带自己的路径。
 
 无法形成有效 JSON 文档的语法错误、文本重复键和定义深度错误定位到 `$`。定义层面的问题可指向整条记录或列表，例如图中存在环时指向 `edges`。不要从 `message` 中提取路径。
 
 回归检查覆盖[规则定义与缓存](../tests/definition.rs)、[Flow 定义与图校验](../flows/tests/definition.rs)和[外部消费端的信封往返](../ci/consumer/tests/api.rs)。
+
+## 决策节点输入
+
+`payload` 指出错节点实际收到的消息内容。上游组件改写过内容时，以改写后的数组为准。`payload[1]` 表示该消息的第二条事实。`step` 从 1 开始，批次项下标由观察器单独提供。
+
+| 失败位置 | Flow `path` | `source.path` |
+|---|---|---|
+| 输入不是数组 | `payload` | 无 |
+| 第二项不是对象 | `payload[1]` | 无 |
+| 第二项缺少 `id` 或 `id` 不是字符串 | `payload[1].id` | 无 |
+| 第二项多出 `bad.key` 字段 | `payload[1]["bad.key"]` | 无 |
+| 第二项与前一项的类型和 ID 重复 | `payload[1].id` | `facts[1].id` |
+| 第二项的 `data` 不是对象或超过事实字节限制 | `payload[1].data` | `facts[1].data` |
+| `max_facts = 1` 时收到第二项 | `payload[1]` | `facts[1]` |
+
+节点按数组顺序解码具名对象。每条依次检查 `type`、`id`、`data` 是否存在以及前两项的字符串类型，再按键名字典序报告首个额外字段。格式错误在创建规则观察器前返回 `InvalidMessage`。以下是第二条缺少 `id` 时的 `error.info()` 快照。
+
+```json
+{
+  "code": "invalid_message",
+  "message": "node 'check': missing Fact field",
+  "path": "payload[1].id",
+  "node": "check",
+  "step": 1,
+  "source": null,
+  "join": null
+}
+```
+
+解码成功后，引擎负责身份、重复项、`data` 对象形状及输入预算。此时 Flow 保留 `ComponentExecution` 和原始 `rules::Error`，`source.location` 仍标明事实阶段或限额名称。条件与动作失败只保留规则自身的位置。相关回归见[输入测试](../flows/tests/decision/input.rs)与[外部信封往返](../ci/consumer/tests/api/input.rs)。
 
 ## 规则数据深度
 
@@ -49,9 +79,13 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 
 | 场景 | 限额名称 | 来源示例 |
 |---|---|---|
+| 分组、数组、函数或一元运算嵌套超限 | `expression parser nesting` | `rules[0].when[0].where` |
+| 表达式树深度超限 | `expression AST depth` | `rules[0].then[0].value` |
 | 事实数据超过结构上限 | `fact depth` | `facts[1].data` |
 | 赋值后的事实会超过结构上限 | `fact depth` | `rules[0].then[0]` |
 | 函数结果超过当前阶段的有效深度 | `function result depth` | `payloads[0].expression` 或 `rules[0].when[0]` |
+
+[解析深度](expression-language.md#解析深度)超限时，诊断中的 `maximum` 为生效的上限，`attempted` 为首次超过该上限的层数。Flow 内嵌规则同时保留图定义与规则内部的路径，见[错误信封测试](../flows/tests/decision/errors.rs)。
 
 调整表达式额度无法放宽结构上限。计数方式见[规则数据深度](api.md#规则数据深度)。
 
@@ -72,6 +106,12 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 | 汇聚新增数组后超限 | 汇聚节点 | `None` | `Join::Input` 记录触发汇聚的上游节点和步号 |
 
 组件返回后仍可能在暂存或分发时失败。已触发的取消、名额或路由错误不会被清理未检查消息的过程覆盖。
+
+## Flow 变量
+
+变量超限时，`check`、`check_batch` 和执行均在入口节点第 1 步报告 `ResourceLimitExceeded`。执行时并发宽度与入口消息错误优先，其次是[变量深度](api.md#flow-变量深度)的 `variable depth`，再是[整表预算](api.md#flow-变量字节)的 `variable bytes`，最后才检查取消、截止时间和步数。字节检查在首次超限写入时停止，`actual` 表示当时累计的字节数，可能小于完整编码。
+
+错误信封保留节点和步号，不写入变量名或值。执行不会启动组件，解释结果的步骤为空。观察器仅收到一次 `on_error`，批量执行保留该项下标。
 
 ## `source()`
 

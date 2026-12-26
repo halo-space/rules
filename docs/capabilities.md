@@ -16,9 +16,9 @@
 | 编译限制与计划缓存 | `halo-rules` | `Compiler::with_limits`、`Compiler::compile_cached` | 缓存只按编译配置区分，注册宿主函数后跳过缓存 |
 | 错误信封 | `halo-rules` | `Error::info` | 由宿主决定传输与记录方式 |
 | 观察和解释 | `halo-rules` | `Observer`、`Engine::explain` | 详细链路交给宿主观察器或 `tracing` |
-| Flow 限制 | `halo-flows` | `Runner::build_with`、`Runner::limits` | [编译与运行限制](api.md#限制配置)独立于规则节点 |
+| Flow 限制 | `halo-flows` | `Runner::build_with`、`Runner::limits` | [编译与运行限制](api.md#限制配置)独立于规则节点，[变量字节](api.md#flow-变量字节)按输入单独计量 |
 | Flow DAG、组件注册和路由 | `halo-flows` | `Registry::bind`、`Registry::register`、`Runner::build` | 组件由宿主实现，默认串行 |
-| Flow 预检、批量和有界并发 | `halo-flows` | `Runner::check`、`Runner::check_batch`、`Runner::batch`、`run::Input`、`run::Options` | 预检不启动组件，窗口有界，结果按输入顺序返回 |
+| Flow 预检、批量和有界并发 | `halo-flows` | `Runner::check`、`Runner::check_batch`、`Runner::batch`、`run::Input`、`run::View`、`run::Options` | [单条预检](api.md#输入预检)借用消息与变量，批量预检按需消费，执行窗口有界，结果按输入顺序返回 |
 | 显式汇聚和 Decision 节点 | `halo-flows` | `join`、`decision::Factory` | 汇聚来源显式声明，规则错误保留 `source()` |
 | Flow 观察、解释和错误信封 | `halo-flows` | `Observer`、`Runner::explain`、`Error::info` | 只记录运行事实，不推断重试或恢复 |
 
@@ -32,6 +32,7 @@
 | 重试、幂等和死信 | 根据 `error::Code`、业务键和投递协议编排 |
 | 网络、消息、对象存储和数据库 | 组件、命令消费者和业务服务负责 I/O |
 | Embedding、向量检索和文档解析 | 业务组件负责外部服务调用和数据格式转换 |
+| 输入与进程资源 | 控制解码前的请求大小、变量键数、上游缓存、跨请求并发和实际内存 |
 | 生产监控和资源观测 | 采集日志、指标、追踪、RSS 和分配数据。仓库提供宿主侧 [`resource_measure.py`](../ci/resource_measure.py) 及版本化观测信封 |
 | Plan 发布、切换和排空 | 宿主持有版本、缓存失效和并发切换策略，遵循[生命周期契约](plan-lifecycle.md) |
 

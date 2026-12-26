@@ -22,19 +22,8 @@ pub(super) struct Buffer<'a> {
 }
 
 impl<'a> Buffer<'a> {
-    #[inline]
-    pub(super) fn start(plan: &'a Plan, input: Message) -> Result<(Self, Work), Error> {
-        let buffer = Self::admit(plan, &input)?;
-        let entry = Work {
-            node: plan.entry,
-            message: input,
-            bytes: buffer.bytes,
-        };
-        Ok((buffer, entry))
-    }
-
     // Reserve the entry without cloning the message or allocating a queue.
-    pub(super) fn admit(plan: &'a Plan, input: &Message) -> Result<Self, Error> {
+    pub(super) fn new(plan: &'a Plan, input: &Message) -> Result<Self, Error> {
         let mut buffer = Self {
             plan,
             pending: VecDeque::new(),
@@ -43,10 +32,16 @@ impl<'a> Buffer<'a> {
             count: 0,
             bytes: 0,
         };
-        buffer
-            .reserve(input, 1)
-            .map_err(|error| error.with_context(&plan.nodes[plan.entry].id, Some(1)))?;
+        buffer.reserve(input, 1)?;
         Ok(buffer)
+    }
+
+    pub(super) fn entry(&self, message: Message) -> Work {
+        Work {
+            node: self.plan.entry,
+            message,
+            bytes: self.bytes,
+        }
     }
 
     pub(super) fn ready(&self) -> usize {

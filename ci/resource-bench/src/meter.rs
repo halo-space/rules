@@ -83,7 +83,7 @@ pub(super) fn reset() {
 pub(super) struct Alloc {
     pub(super) calls: u64,
     frees: u64,
-    peak_bytes: usize,
+    pub(super) peak_bytes: usize,
 }
 
 pub(super) fn snapshot() -> Alloc {

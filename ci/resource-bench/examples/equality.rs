@@ -26,6 +26,10 @@ fn measure(run: impl FnOnce()) -> u128 {
 }
 
 fn case(name: &str, predicate: &str, key: &Value, rhs: &Value, hits: usize) {
+    rows(name, predicate, &json!({"key":key}), rhs, hits);
+}
+
+fn rows(name: &str, predicate: &str, row: &Value, rhs: &Value, hits: usize) {
     let engine = Engine::build(json!({
         "schemaVersion":"1.0", "id":"equality",
         "payloads":[{"name":"rhs", "value":rhs}],
@@ -33,7 +37,7 @@ fn case(name: &str, predicate: &str, key: &Value, rhs: &Value, hits: usize) {
     }))
     .expect("valid benchmark rule");
     let facts: Vec<_> = (0..FACTS)
-        .map(|i| Fact::new("row", i.to_string(), json!({"key":key})))
+        .map(|i| Fact::new("row", i.to_string(), row.clone()))
         .collect();
     let run = |input| {
         let result = engine
@@ -72,7 +76,7 @@ fn main() {
         case(&format!("eq/{name}"), "r.key == rhs", &key, &key, FACTS);
     }
     case("eq/miss", "r.key == rhs", &json!(7), &json!(8), 0);
-    for size in [0, 1, 8, 64, 256] {
+    for size in [0, 1, 8, 64, 256, 4096] {
         let list = Value::Array((0..size).map(Value::from).collect());
         let search = |label, key, hits| {
             case(
@@ -89,6 +93,23 @@ fn main() {
         }
         if size > 1 {
             search("last", size - 1, FACTS);
+        }
+        if size == 256 {
+            case("not_in/256/first", "r.key not in rhs", &json!(0), &list, 0);
+            case(
+                "in/nested/first",
+                "r.key in rhs.items",
+                &json!(0),
+                &json!({"items":list}),
+                FACTS,
+            );
+            rows(
+                "in/fact/first",
+                "r.key in r.items",
+                &json!({"key":0,"items":list}),
+                &Value::Null,
+                FACTS,
+            );
         }
         if size == 64 {
             case("not_in/64", "r.key not in rhs", &json!(size), &list, FACTS);

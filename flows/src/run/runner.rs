@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use super::{Input, Options, buffer::Buffer, session};
-use crate::{Error, Message, Output, Plan};
+use super::{Input, Options, View, session};
+use crate::{Error, Output, Plan};
 
 /// A reusable handle to a compiled graph. Clones share the plan and its components.
 #[derive(Debug, Clone)]
@@ -16,26 +16,33 @@ impl Runner {
         &self.plan.id
     }
 
-    /// Returns the ceilings applied to message admission and execution.
+    /// Returns the ceilings applied to input admission and execution.
     #[must_use]
     pub fn limits(&self) -> crate::limits::Run {
         self.plan.limits
     }
 
-    /// Checks whether the initial message can be admitted before a component
-    /// is called.
+    /// Checks a borrowed input without consuming it or starting a component.
     ///
-    /// This borrows the message and checks payload and metadata depth,
-    /// serialized size, one pending branch and its buffer bytes.
-    /// It does not inspect component behavior, routes, joins, steps or
-    /// completions.
+    /// Pass `&Message`, `&Input`, `&(Vars, Message)` or `(&Vars, &Message)`.
+    /// Admission checks the pending slot, message and metadata depth,
+    /// message and buffer bytes, then variable depths and map bytes.
+    /// [`Self::check_batch`] applies the same check to each requested item.
+    /// Execution checks the input again.
+    ///
+    /// ```
+    /// # async fn submit(runner: &flows::Runner, vars: flows::Vars, message: flows::Message)
+    /// #     -> Result<flows::Output, flows::Error> {
+    /// runner.check((&vars, &message))?;
+    /// runner.run((vars, message)).await
+    /// # }
+    /// ```
     ///
     /// # Errors
     ///
-    /// Returns an error when a depth or size limit is exceeded or the plan
-    /// cannot reserve the initial branch and its buffer space.
-    pub fn check(&self, message: &Message) -> Result<(), Error> {
-        Buffer::admit(&self.plan, message).map(drop)
+    /// Returns the first admission failure at the entry node and step one.
+    pub fn check<'a>(&self, input: impl Into<View<'a>>) -> Result<(), Error> {
+        input.into().admit(&self.plan).map(drop)
     }
 
     /// Runs a message or a `(Vars, Message)` pair with default controls.
@@ -61,9 +68,6 @@ impl Runner {
         input: impl Into<Input>,
         options: Options,
     ) -> Result<Output, Error> {
-        let Input { vars, message } = input.into();
-        session::Session::new(&self.plan, &vars, &options, session::Mode::Single)
-            .run(message)
-            .await
+        session::run(&self.plan, input.into(), options, session::Mode::Single).await
     }
 }

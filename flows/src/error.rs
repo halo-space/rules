@@ -7,6 +7,7 @@ use crate::Error;
 mod code;
 pub(super) mod failure;
 mod info;
+pub(super) mod path;
 
 pub use code::Code;
 pub use info::Info;

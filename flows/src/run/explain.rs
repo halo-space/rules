@@ -1,6 +1,6 @@
 use super::{
     Input, Options,
-    session::{Mode, Session},
+    session::{self, Mode},
 };
 use crate::Runner;
 use crate::explain::{Failure, Report, Trace};
@@ -17,11 +17,8 @@ impl Runner {
         input: impl Into<Input>,
         options: Options,
     ) -> Result<Report, Failure> {
-        let Input { vars, message } = input.into();
         let trace = Trace::default();
-        let result = Session::new(&self.plan, &vars, &options, Mode::Explain(&trace))
-            .run(message)
-            .await;
+        let result = session::run(&self.plan, input.into(), options, Mode::Explain(&trace)).await;
         let steps = trace.finish();
         match result {
             Ok(output) => Ok(Report { output, steps }),

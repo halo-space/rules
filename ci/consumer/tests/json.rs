@@ -1,6 +1,17 @@
 use rules::{Cache, Compiler, Engine, Fact};
 use serde_json::json;
 
+#[cfg(feature = "precision")]
+mod precision {
+    mod compare;
+    mod flow;
+    mod join;
+
+    fn number(text: &str) -> serde_json::Value {
+        rules::json::decode(text, usize::MAX).expect("numeric input")
+    }
+}
+
 const SOURCE: &str = r#"{"id":"prices","schemaVersion":"1.0","payloads":[
     {"name":"obj","value":{"z":1,"a":2}},{"name":"min","type":"number","value":1.25}],
     "rules":[{"id":"check","when":[{"type":"order","as":"o","where":"o.price >= min"}],

@@ -3,6 +3,7 @@
 mod config;
 mod error;
 mod factory;
+mod input;
 mod output;
 mod run;
 

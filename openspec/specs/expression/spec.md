@@ -315,3 +315,61 @@ The compiler SHALL reject integer literals outside the interval from i64::MIN to
 
 - **WHEN** two distinct integers above 2^53 are representable
 - **THEN** equality distinguishes them
+
+### Requirement: Exact comparison of retained JSON integers
+
+When the JSON input retains an integer token, numeric comparison SHALL
+preserve every digit independently of signed or unsigned machine range.
+Scalar equality, inequality, ordered comparison, nested equality, `in`,
+`not in` and `list.contains` SHALL use the same numeric equivalence.
+Decimal and exponent operands SHALL retain finite floating semantics.
+Hosts choose JSON precision at decoding. The engine SHALL NOT change the
+integer literal range or arithmetic contracts.
+
+#### Scenario: Adjacent integers outside 64 bits
+
+- **WHEN** the inputs retain integers 18446744073709551616 and 18446744073709551617
+- **THEN** the first compares less than the second and neither equals the other
+- **AND** an array holding only the second does not contain the first, including inside nested objects
+
+#### Scenario: Beyond floating range
+
+- **WHEN** two retained integers have 1,024 digits and differ only in their last digit
+- **THEN** numeric equality and ordering distinguish them and reversing both signs reverses their order
+
+#### Scenario: Mixed representation
+
+- **WHEN** an integer is compared with an integral floating value
+- **THEN** it matches only the exact integer represented by that float
+- **AND** both signs of floating zero match integer zero
+
+#### Scenario: Unsupported floating operand
+
+- **WHEN** a decimal or exponent token cannot be evaluated as a finite float
+- **THEN** reaching its numeric comparison returns ExpressionEvaluation
+- **AND** a previous successful member comparison still short-circuits before that operand
+
+### Requirement: Membership checks precede ordered comparison
+
+Membership SHALL evaluate the left operand before the right and enforce
+the complete value depth and byte limits on each reached operand before any
+element comparison. Only a successful immutable array check under the same
+scope limits MAY be reused. The comparison result SHALL NOT be reused.
+Independent array and argument budgets and lazy variable evaluation retain
+their original behavior.
+
+#### Scenario: A first hit has an oversized tail
+
+- **WHEN** the first element matches but a later element makes the list too deep or too large
+- **THEN** the original limit error and its source are reported before membership succeeds
+
+#### Scenario: Skipped work and strict membership
+
+- **WHEN** an enclosing boolean operation skips membership
+- **THEN** the skipped branch performs no read or validation
+- **AND** when membership is reached, list construction finishes before ordered comparison stops at a match or a preceding comparison error
+
+#### Scenario: Changed values or budgets
+
+- **WHEN** a candidate supplies a different array at the same path or a shared plan runs under stricter limits
+- **THEN** an earlier successful check cannot exempt the new operand or hide the new limit error

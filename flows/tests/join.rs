@@ -1,6 +1,6 @@
 use flows::error::Join;
 use flows::{
-    Emit, Error, Limits, Message, Outcome, Registry, Route, Runner, error::Code, run::Options,
+    Emit, Error, Limits, Message, Outcome, Registry, Route, Runner, Vars, error::Code, run::Options,
 };
 use serde_json::{Value, json};
 
@@ -275,5 +275,34 @@ fn missing_sources_follow_the_declared_order_without_a_target_step() -> Result<(
         failure.error.join(),
         Some(&Join::Missing(vec!["third".into(), "right".into()]))
     );
+    Ok(())
+}
+
+#[test]
+fn branches_and_join_borrow_one_variable_budget() -> Result<(), Error> {
+    let vars: Vars = serde_json::from_value(json!({"variables":{"id":"A".repeat(1024)}})).unwrap();
+    let mut limits = Limits::default();
+    limits.run.max_vars_bytes = serde_json::to_vec(vars.values()).unwrap().len();
+    limits.run.max_message_bytes = 64;
+    limits.run.max_buffer_bytes = 128;
+    let mut registry = Registry::new();
+    registry.bind("send", ["next"], |node, message| {
+        assert_eq!(node.vars().get("id"), Some(&json!("A".repeat(1024))));
+        Box::pin(async move { Ok(Outcome::Emit(vec![Emit::new(Route::new("next")?, message)])) })
+    })?;
+    registry.bind("end", [], |node, message| {
+        assert_eq!(node.vars().get("id"), Some(&json!("A".repeat(1024))));
+        Box::pin(async move { Ok(Outcome::Complete(message)) })
+    })?;
+    let runner = Runner::build_with(graph(), &registry, limits)?;
+    for width in [1, 2] {
+        let options = Options::new().with_concurrency(width.try_into().unwrap());
+        let output = pollster::block_on(runner.run_with((vars.clone(), Message::new(1)), options))?;
+        assert_eq!(output.stats().steps, 4);
+        assert_eq!(
+            output.completions()[0].message(),
+            &Message::new(json!([1, 1]))
+        );
+    }
     Ok(())
 }

@@ -3,7 +3,7 @@ use std::slice;
 
 use serde_json::{Map, Value, map};
 
-use super::number::compare_numbers;
+use super::number;
 use super::value::{eval_error, type_name};
 use crate::Error;
 
@@ -46,7 +46,7 @@ fn compare<'a>(
     loop {
         match (left, right) {
             (Value::Number(a), Value::Number(b)) => {
-                if !compare_numbers(a, b)?.is_eq() {
+                if !number::compare(a, b)?.is_eq() {
                     return Ok(false);
                 }
             }

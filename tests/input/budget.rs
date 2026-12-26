@@ -82,24 +82,6 @@ fn fact_bytes_include_escapes_and_input_framing() {
 }
 
 #[test]
-fn parser_depth_includes_redundant_groups() {
-    for depth in [1, 4, 16, 64] {
-        let condition = |n| format!("{}true{}", "(".repeat(n), ")".repeat(n));
-        let mut limits = Limits::default();
-        limits.compile.max_expression_depth = depth;
-        let compiler = Compiler::with_limits(limits);
-        compiler.validate(rule(&condition(depth))).unwrap();
-        let error = rejected(&compiler, &rule(&condition(depth + 1)).to_string());
-        assert_eq!(error.code(), Code::ResourceLimitExceeded);
-        assert_eq!(
-            error.location().unwrap().path(),
-            "expression parser nesting"
-        );
-        assert_eq!(error.path(), Some("rules[0].when[0].where"));
-    }
-}
-
-#[test]
 fn value_depth_is_charged_only_when_read() {
     for depth in [1, 4, 16, 64] {
         let mut limits = Limits::default();

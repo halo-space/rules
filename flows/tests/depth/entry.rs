@@ -111,3 +111,45 @@ fn earlier_errors_can_discard_unchecked_roots() {
     };
     assert!(error.message().contains("concurrency"));
 }
+
+#[test]
+fn tighter_limits_report_the_same_first_excess_write() {
+    let fresh = || {
+        Message::with_metadata(
+            json!(["界", 2, true, null]),
+            [("key".into(), json!("a\nb\\c"))].into(),
+        )
+    };
+    let measured = fresh();
+    let bytes = serde_json::to_vec(&measured).unwrap().len();
+    let warm = single(Limits::default(), Outcome::Complete);
+    warm.check(&measured).unwrap();
+    for maximum in 0..bytes {
+        let mut limits = Limits::default();
+        limits.run.max_message_bytes = maximum;
+        let tight = single(limits, |_| panic!("rejected before execution"));
+        let expected = tight.check(&fresh()).unwrap_err();
+        assert_eq!(tight.check(&measured).unwrap_err(), expected);
+        assert_eq!(block_on(tight.run(measured.clone())).unwrap_err(), expected);
+    }
+    warm.check(&measured).unwrap();
+}
+
+#[test]
+fn rebuilding_a_checked_message_revalidates_both_parts() {
+    let runner = single(Limits::default(), |message| {
+        let (mut payload, mut fields) = message.into_parts();
+        if payload == 0 {
+            payload = arrays(DEEP);
+        } else {
+            fields.insert("new".into(), objects(DEEP));
+        }
+        Outcome::Complete(Message::with_metadata(payload, fields))
+    });
+    for (id, resource) in [(0, "message depth"), (1, "metadata depth")] {
+        let input = Message::new(id);
+        runner.check(&input).unwrap();
+        let error = block_on(runner.run(input)).unwrap_err();
+        depth_error(&error, resource, "start", Some(1));
+    }
+}

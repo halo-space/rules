@@ -1,7 +1,6 @@
-use super::Options;
 use super::buffer::Buffer;
 use super::invoke::Reply;
-use super::{dispatch, group};
+use super::{Input, Options, View, dispatch, group};
 use crate::explain::Trace;
 use crate::limits::checked_add;
 use crate::observer::Call;
@@ -29,21 +28,41 @@ pub(super) struct Session<'a> {
     pub(super) mode: Mode<'a>,
 }
 
-impl<'a> Session<'a> {
-    pub(super) fn new(
-        plan: &'a Plan,
-        vars: &'a Vars,
-        options: &'a Options,
-        mode: Mode<'a>,
-    ) -> Self {
-        Self {
-            plan,
-            vars,
-            options,
-            mode,
-        }
+/// Admit synchronously when an item is pulled. The ordered window retains
+/// only the error on failure, never the rejected input.
+pub(super) fn run(
+    plan: &Plan,
+    input: Input,
+    options: Options,
+    mode: Mode<'_>,
+) -> impl Future<Output = Result<Output, Error>> {
+    let item = mode.item();
+    let width = match mode {
+        Mode::Item(_) => Ok(1),
+        Mode::Single | Mode::Explain(_) => options.width(&plan.limits),
+    };
+    let ready = width.and_then(|width| {
+        let buffer = View::from(&input).admit(plan)?;
+        Ok((input, buffer, width))
+    });
+    async move {
+        let result = match ready {
+            Ok((input, buffer, width)) => {
+                let session = Session {
+                    plan,
+                    vars: &input.vars,
+                    options: &options,
+                    mode,
+                };
+                session.execute(input.message, buffer, width).await
+            }
+            Err(error) => Err(error),
+        };
+        result.inspect_err(|error| options.failed(item, error))
     }
+}
 
+impl Session<'_> {
     pub(super) fn observation(
         &self,
         source: usize,
@@ -58,19 +77,13 @@ impl<'a> Session<'a> {
         Some((observer, call))
     }
 
-    pub(super) async fn run(&self, message: Message) -> Result<Output, Error> {
-        self.execute(message)
-            .await
-            .inspect_err(|error| self.options.failed(self.mode.item(), error))
-    }
-
-    async fn execute(&self, message: Message) -> Result<Output, Error> {
-        let width = if matches!(self.mode, Mode::Item(_)) {
-            1
-        } else {
-            self.options.width(&self.plan.limits)?
-        };
-        let (mut buffer, mut first) = Buffer::start(self.plan, message)?;
+    async fn execute(
+        &self,
+        message: Message,
+        mut buffer: Buffer<'_>,
+        width: usize,
+    ) -> Result<Output, Error> {
+        let mut first = buffer.entry(message);
         let mut stats = Stats::default();
         let max = self.plan.limits.max_steps;
         loop {

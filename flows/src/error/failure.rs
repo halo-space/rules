@@ -44,7 +44,8 @@ impl Error {
         Info::from(self)
     }
 
-    /// The field or element in the original Flow definition, when available.
+    /// The affected definition field or decision input, when known.
+    /// Input paths start at `payload` of the executing node, e.g. `payload[1].id`.
     #[must_use]
     pub fn path(&self) -> Option<&str> {
         self.path.as_deref()

@@ -104,6 +104,8 @@ fn rule_limits_preserve_the_source_at_build_and_run() -> Result<(), Box<dyn std:
         (error.code(), error.node(), error.step()),
         (Code::ComponentExecution, Some("check"), Some(1))
     );
+    assert_eq!(error.path(), Some("payload[0]"));
+    assert_eq!(cause(&error).path(), Some("facts[0]"));
     assert_eq!(cause(&error).location().unwrap().path(), "facts");
     Ok(())
 }

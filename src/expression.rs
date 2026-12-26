@@ -1,4 +1,5 @@
 mod analysis;
+mod arithmetic;
 mod ast;
 mod bounds;
 mod budget;
@@ -10,7 +11,7 @@ mod eval;
 mod function;
 mod items;
 mod lexer;
-mod number;
+pub(crate) mod number;
 mod parser;
 mod path;
 mod scope;
@@ -18,8 +19,6 @@ mod value;
 
 #[cfg(test)]
 mod equality_tests;
-#[cfg(test)]
-mod number_tests;
 #[cfg(test)]
 mod tests;
 
@@ -29,7 +28,6 @@ pub(crate) use bounds::Bounds;
 pub(crate) use budget::Budget;
 pub(crate) use eval::evaluate;
 pub(crate) use function::Functions;
-pub(crate) use number::{NumberKey, number_key};
 pub(crate) use scope::Scope;
 pub(crate) use value::type_name;
 

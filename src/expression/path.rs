@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::ast::{Path, Segment};
@@ -13,31 +15,32 @@ pub(super) enum Presence {
 }
 
 /// A borrowed path value. Fact identity fields need no temporary JSON string.
+#[derive(Clone, Copy)]
 pub(super) enum Node<'a> {
     Fact(&'a Fact),
     Text(&'a str),
     Json(&'a Value),
 }
 
-impl Node<'_> {
-    pub(super) fn read(self, path: &Path, bounds: Bounds) -> Result<Value, Error> {
-        match self.walk(path)? {
+impl<'a> Node<'a> {
+    pub(super) fn read(node: Option<Self>, bounds: Bounds) -> Result<Cow<'a, Value>, Error> {
+        match node {
             Some(Self::Fact(fact)) => {
                 // The envelope is a lower bound on the expanded root projection.
                 bounds.child(&fact.data)?;
                 let mut envelope = bounds.bytes;
                 envelope.charge(fact)?;
-                bounds.checked(project_fact(fact))
+                bounds.checked(project_fact(fact)).map(Cow::Owned)
             }
             Some(Self::Text(text)) => {
                 bounds.text(text)?;
-                Ok(Value::String(text.to_owned()))
+                Ok(Cow::Owned(Value::String(text.to_owned())))
             }
             Some(Self::Json(value)) => {
                 bounds.check(value)?;
-                Ok(value.clone())
+                Ok(Cow::Borrowed(value))
             }
-            None => bounds.checked(Value::Null),
+            None => bounds.checked(Value::Null).map(Cow::Owned),
         }
     }
 
@@ -49,7 +52,7 @@ impl Node<'_> {
         }
     }
 
-    fn walk(mut self, path: &Path) -> Result<Option<Self>, Error> {
+    pub(super) fn walk(mut self, path: &Path) -> Result<Option<Self>, Error> {
         for (index, segment) in path.fields.iter().enumerate() {
             self = match self.step(segment) {
                 Ok(Some(next)) => next,

@@ -1,5 +1,29 @@
 # Rules 与 Flow 问题清单
 
+## 已完成 · 0.9.0 与 0.7.0 发布后复查
+
+基线为 `8fb609d`。本轮 8 项改动纳入 [`halo-rules 0.10.0` 和 `halo-flows 0.8.0`](release.md#版本迁移)。通过公开 API 检查规则编译、条件匹配、Flow 预检、调度和错误信封。以下进程退出结果来自本机 Rust 1.101.0 的独立调试程序，工作线程栈为 2 MiB。复现层数用于定位问题，不能推断其他平台的安全上限。
+
+### P0 · 进程稳定性
+
+- [x] **P0.1 Flow 变量深度**　修复前 128 和 256 层变量均能进入组件，释放 20,000 层数组会导致进程退出。现在[准入](../flows/src/run/view.rs)先预留消息，再检查每个 [Vars](../flows/src/vars.rs) 值的[127 层上限](api.md#flow-变量深度)。原复现中 127 层正常执行，128 和 256 层在入口第 1 步被拒绝，组件调用均为零。[深度模块](../flows/src/depth.rs)让消息和变量共用安全释放逻辑。已验证[20,000 层对象和数组、惰性预检、错误顺序、取消和未消费输入](../flows/tests/depth/vars.rs)。
+- [x] **P0.2 表达式解析深度**　修复前 `max_expression_depth = 1202` 时，1,200 对括号包裹的 `true` 会使进程栈溢出。[解析器](../src/expression/parser.rs)已改为显式栈，解析嵌套和[树深度](../src/expression/parser/tree.rs)分别受[有效上限](expression-language.md#解析深度)保护，默认 64，最高 127。原复现现在在第 128 层返回 `ResourceLimitExceeded` 并指向 `rules[0].when[0].where`。已验证[小栈线程、数组、嵌套调用、一元与二元运算、模板和缓存恢复](../tests/input/parser.rs)，以及[内嵌规则的双层错误路径](../flows/tests/decision/errors.rs)。
+
+### P1 · 结果与资源边界
+
+- [x] **P1.1 大整数比较**　原复现中 `18446744073709551616` 和 `18446744073709551617` 被误判为相等。现在[数值比较](../src/expression/number.rs)与[关联索引](../src/runtime/match/lookup/key.rs)使用同一种键，`==` 和 `in` 均为假，`<` 为真，索引和顺序扫描均只命中原值。已验证[相邻正负整数、1,024 位整数、混合浮点、嵌套成员与缓存](../ci/consumer/tests/precision/compare.rs)、[单键、组合键及预算回退](../ci/consumer/tests/precision/join.rs)和[Flow 决策](../ci/consumer/tests/precision/flow.rs)。精度取决于[宿主解码](expression-language.md#整数比较)，已舍入的输入无法还原。
+- [x] **P1.2 变量字节预算**　[`max_vars_bytes`](../flows/src/limits/run.rs) 默认每项 1 MiB。消息预留与各值深度检查通过后，按[非空变量表的紧凑 JSON](api.md#flow-变量字节)计费一次，含键名与转义，空表计零。节点和分支借用同一份变量。[批次窗口](../flows/src/run/batch.rs)拉取时释放超限项。每项 4 MiB、宽度 16 的[惰性样本](history/benchmarks.md#23-p12-flow-变量窗口)中，峰值分配从 67.65 MiB 降至 4.45 MiB，组件调用从 16 降至 0。输入构造、键数、跨请求并发和进程内存由宿主管理。已验证[字节边界与恢复](../flows/tests/vars.rs)、[分支与汇聚](../flows/tests/join.rs)和[外部契约](../ci/consumer/tests/surface.rs)。
+
+### P2 · 诊断与接入
+
+- [x] **P2.1 决策节点输入定位**　原复现中第二条事实缺少 `id`，现在[输入解码](../flows/src/decision/input.rs)返回 `InvalidMessage` 和 `payload[1].id`。具名对象按字段校验，拒绝位置数组。引擎拒绝事实时，[错误适配](../flows/src/decision/error.rs)保留 `source.path`、阶段和限额名，外层路径指向当前节点收到的消息。已验证[缺失、类型、额外键、预算和批次恢复](../flows/tests/decision/input.rs)，以及[下游节点和跨进程往返](../ci/consumer/tests/api/input.rs)。[信封格式](error-contract.md#决策节点输入)复用可选 `path`，图定义路径保持不变。
+- [x] **P2.2 单条完整预检**　[`Runner::check`](../flows/src/run/runner.rs) 通过 [`run::View`](../flows/src/run/view.rs) 借用 `Message`、`run::Input` 或 `(Vars, Message)`。分开持有时传 `(&vars, &message)`，成功与失败均保留原值。[批量预检](../flows/src/run/batch.rs)按需调用同一检查，执行重新准入。已验证[20,000 层变量和错误优先级](../flows/tests/depth/vars.rs)、[精确字节边界及预检后修改](../flows/tests/vars.rs)与[外部调用](../ci/consumer/tests/surface.rs)。见[使用示例](api.md#输入预检)。
+
+### P3 · 性能测量
+
+- [x] **P3.1 长列表首项命中**　[路径读取](../src/expression/path.rs)和[求值器](../src/expression/eval.rs)借用只读操作数。[作用域](../src/expression/scope.rs)只复用最近一次通过完整单值检查的同一不可变数组。[11 轮配对](history/benchmarks.md#24-p31-长列表首项命中)中，128 条事实共用 4,096 项列表时，完整检查由 128 次降至 1 次，整表复制由 128 次降至 0 次，首项命中整批中位耗时由 4,912.000 µs 降至 102.375 µs。每条事实自带的数组仍分别检查。已验证[尾项超限、错误顺序、短路、惰性变量和缓存隔离](../tests/membership.rs)。
+- [x] **P3.2 Flow 消息重复遍历**　[Message](../flows/src/message.rs) 只保存完整检查成功的编码长度，原样转发和克隆可复用。暂存、扇出及完成仍[逐份计费](../flows/tests/scheduling/bytes.rs)，重建、反序列化和汇聚重新检查。已验证[更低上限、超深输入](../flows/tests/depth/entry.rs)、[取消和提前退出](../flows/tests/depth/output.rs)及[原地反序列化](../flows/src/message/tests.rs)。[11 轮配对](history/benchmarks.md#25-p32-flow-消息计费)中，65,571 字节消息在 8 路并发下原样转发，编码由 34 次降至 1 次，缓冲计费仍为 18 次，中位耗时由 8.024 ms 降至 0.608 ms，峰值存活分配增加 448 字节。
+
 ## 已完成 · 0.8.0 与 0.6.0 发布后复查
 
 基线为 `ae424e0`。本轮 10 项改动纳入 [`halo-rules 0.9.0` 和 `halo-flows 0.7.0`](release.md#版本迁移)。从使用者角度检查输入、结果一致性和定位成本，从架构角度检查资源上限、模块边界和发布验证。支持范围见[能力矩阵](capabilities.md)。以下复现数据取自改动前的独立调用程序。P0 优先处理可能终止进程的风险，P1 处理结果与预算，P2 改善诊断和交付，P3 记录测量与优化结果。
@@ -7,7 +31,7 @@
 ### P0 · 运行时 JSON 深度
 
 - [x] **P0.1 规则数据**　改动前 `Engine::check` 和 `execute` 都接受 256 层数据，`assign` 可拼出 129 层事实。现在[预检与执行](../src/runtime/input.rs)共用[结构深度检查与迭代释放](../src/json/depth.rs)，[赋值](../src/runtime/action/assign.rs)在写入前检查目标路径与值的组合深度。已验证[127/128 层边界、20,000 层对象和数组、提前失败与批次恢复](../tests/input/depth.rs)以及[两阶段宿主返回值](../tests/functions/phases.rs)。[结构上限](api.md#规则数据深度)独立于按需生效的表达式预算。
-- [x] **P0.2 Flow 消息**　改动前 256 层 payload 可通过 `check` 和 `run`。现在[消息](../flows/src/message.rs)在[字节计量](../flows/src/message/size.rs)前分别检查 payload 与各 metadata 值的[127 层上限](api.md#flow-消息深度)，入口、组件输出、并发暂存和汇聚共用同一检查。超深值[逐层释放](../flows/src/message/depth.rs)。已验证[借用预检、提前拒绝和批次恢复](../flows/tests/depth/entry.rs)，以及[20,000 层输入、取消、丢弃未完成批次、多条 Emit 和汇聚定位](../flows/tests/depth/output.rs)。
+- [x] **P0.2 Flow 消息**　改动前 256 层 payload 可通过 `check` 和 `run`。现在[消息](../flows/src/message.rs)在[字节计量](../flows/src/size.rs)前分别检查 payload 与各 metadata 值的[127 层上限](api.md#flow-消息深度)，入口、组件输出、并发暂存和汇聚共用同一检查。超深值[逐层释放](../flows/src/depth.rs)。已验证[借用预检、提前拒绝和批次恢复](../flows/tests/depth/entry.rs)，以及[20,000 层输入、取消、丢弃未完成批次、多条 Emit 和汇聚定位](../flows/tests/depth/output.rs)。
 
 ### P1 · 执行一致性
 

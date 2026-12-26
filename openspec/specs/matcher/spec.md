@@ -280,7 +280,9 @@ hit ordering, or action ordering.
 
 An eligible equality Join over homogeneous numeric values SHALL use canonical
 lookup keys whose equivalence is exactly compatible with expression numeric
-equality.
+equality. This includes retained integers beyond 64 and 128 bits and mixed
+finite floating operands. Key construction SHALL respect the value budget
+of the original operand before normalization.
 
 #### Scenario: integer and integral float representations
 
@@ -314,6 +316,17 @@ equality.
 - WHEN numeric lookup keys are built
 - THEN the values resolve to the same key
 - AND the equality Join matches them
+
+#### Scenario: Adjacent wide keys
+
+- **WHEN** an indexed equality join receives a retained integer and both that value and its adjacent integer as candidates
+- **THEN** only the equal candidate shares its bucket and receives a comparison visit
+- **AND** a forced scan and a composite lookup return the same ordered matches
+
+#### Scenario: Unavailable or excessive numeric keys
+
+- **WHEN** an operand cannot be normalized or exceeds its value budget
+- **THEN** lookup falls back to ordered evaluation and preserves the first reachable error
 
 ### Requirement: numeric lookup failure preserves ordered fallback
 

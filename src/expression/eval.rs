@@ -1,13 +1,14 @@
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::ast::{BinaryOp, Builtin, Expr, Path, UnaryOp};
-use super::compare;
 use super::function::Function;
 use super::items::Items;
-use super::number::{evaluate_arithmetic, negate_number};
 use super::path::Presence;
 use super::scope::Scope;
 use super::value::{as_bool, eval_error};
+use super::{arithmetic, compare};
 use crate::Error;
 
 mod stack;
@@ -20,14 +21,14 @@ pub(crate) fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
 
 fn run<'a>(
     mut expr: &'a Expr,
-    scope: &'a Scope<'a>,
+    scope: &'a Scope<'_>,
     stack: &mut Stack<'a>,
 ) -> Result<Value, Error> {
     'eval: loop {
         let mut value = match expr {
             Expr::Literal(value) => {
                 scope.budget.values.check(value)?;
-                value.clone()
+                Cow::Borrowed(value)
             }
             Expr::Path(_)
             | Expr::Call {
@@ -41,10 +42,12 @@ fn run<'a>(
                     continue;
                 }
                 match test {
-                    Some(function) => scope
-                        .budget
-                        .values
-                        .checked(presence(function, path, scope))?,
+                    Some(function) => Cow::Owned(
+                        scope
+                            .budget
+                            .values
+                            .checked(presence(function, path, scope))?,
+                    ),
                     None => scope.read(path)?,
                 }
             }
@@ -60,7 +63,7 @@ fn run<'a>(
                     expr = first;
                     continue;
                 }
-                group.finish(scope)?
+                Cow::Owned(group.finish(scope)?)
             }
             Expr::Unary { op, expr: inner } => {
                 stack.push(Frame::Unary(*op));
@@ -75,11 +78,11 @@ fn run<'a>(
         };
         loop {
             let Some(frame) = stack.pop() else {
-                return Ok(value);
+                return Ok(value.into_owned());
             };
-            value = match frame {
+            value = Cow::Owned(match frame {
                 Frame::Read(slot, origin) => {
-                    let _ = slot.value.set(value);
+                    let _ = slot.value.set(value.into_owned());
                     expr = origin;
                     continue 'eval;
                 }
@@ -88,7 +91,7 @@ fn run<'a>(
                     .values
                     .checked(Value::Bool(!as_bool(&value)?))?,
                 Frame::Unary(UnaryOp::Neg) => {
-                    scope.budget.values.checked(negate_number(&value)?)?
+                    scope.budget.values.checked(arithmetic::negate(&value)?)?
                 }
                 Frame::Left(op, right) => {
                     match op {
@@ -105,12 +108,12 @@ fn run<'a>(
                     | BinaryOp::Sub
                     | BinaryOp::Mul
                     | BinaryOp::Div
-                    | BinaryOp::Rem => evaluate_arithmetic(&left, op, &value)?,
+                    | BinaryOp::Rem => arithmetic::evaluate(&left, op, &value)?,
                     _ => compare::evaluate(&left, op, &value)?,
                 })?,
                 Frame::Boolean => Value::Bool(as_bool(&value)?),
                 Frame::Items(mut group, rest) => {
-                    group.push(value)?;
+                    group.push(value.into_owned())?;
                     if let Some((next, tail)) = rest.split_first() {
                         stack.push(Frame::Items(group, tail));
                         expr = next;
@@ -118,7 +121,7 @@ fn run<'a>(
                     }
                     group.finish(scope)?
                 }
-            };
+            });
         }
     }
 }

@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::Fact;
-use crate::expression::{Bounds, NumberKey, number_key};
+use crate::expression::{Bounds, number};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -14,7 +14,7 @@ pub(super) enum Kind {
 pub(super) enum Key<'a> {
     Text(&'a str),
     Bool(bool),
-    Number(NumberKey),
+    Number(number::Key),
 }
 
 impl<'a> Key<'a> {
@@ -50,7 +50,7 @@ impl<'a> Key<'a> {
             Value::Number(n) => {
                 // Normalization can shorten a number, e.g. 100.0 to 100.
                 bounds.check(value).ok()?;
-                number_key(n).map(Self::Number)
+                number::Key::new(n).map(Self::Number)
             }
             Value::Null | Value::Array(_) | Value::Object(_) => None,
         }

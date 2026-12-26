@@ -1,6 +1,7 @@
 mod chain;
 mod errors;
 mod host;
+mod input;
 mod routes;
 
 use errors::cause;

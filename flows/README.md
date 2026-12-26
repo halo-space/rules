@@ -2,14 +2,14 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.9.0. Both text compilers use `rules::json::decode`
+depends on `halo-rules` 0.10.0. Both text compilers use `rules::json::decode`
 to reject duplicate keys, including keys written with JSON escapes.
 
 See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.7.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.8.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -62,7 +62,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.7.0" }
+flows = { package = "halo-flows", version = "=0.8.0" }
 pollster = "0.4"
 ```
 
@@ -107,6 +107,7 @@ original whitespace. Both forms preserve array order and sort object keys.
 let mut limits = flows::Limits::default();
 limits.compile.max_nodes = 64;
 limits.run.max_steps = 500;
+limits.run.max_vars_bytes = 256 * 1024;
 limits.run.max_concurrency = 4;
 
 let runner = flows::Runner::build_with(graph, &registry, limits)?;
@@ -114,8 +115,8 @@ assert_eq!(runner.limits(), limits.run);
 ```
 
 `compile` bounds definition bytes, nodes and edges before component creation.
-`run` bounds message bytes, buffering, pending branches, concurrency, steps
-and completions. Request options select a width within the configured ceiling.
+`run` bounds message and variable bytes separately, as well as buffering,
+pending branches, concurrency, steps and completions. Request options select a width within the configured ceiling.
 A decision node uses its own `rules::Compiler` for rule limits.
 
 ## Execution
@@ -132,8 +133,9 @@ further construction. Earlier factory calls are not rolled back.
 `error.path()` and `error.info().path()` identify the
 original definition field, such as `edges[2].route` or `nodes[1].join[0]`.
 An invalid rank in an inline rule points to `nodes[1].config.rules.rules[0].rank`.
-Its nested rule error keeps `rules[0].rank`. Execution errors use the node
-and step, and omit the definition path from the JSON snapshot.
+Its nested rule error keeps `rules[0].rank`. At execution time, a
+[decision input error](#decision-nodes) can point into the current message
+instead. Other execution errors omit `path` from the Flow snapshot.
 
 The runner assigns logical steps and dispatches results in FIFO order.
 
@@ -155,6 +157,18 @@ business variables. `runner.run(input).await?` uses default controls.
 `runner.run_with(input, options).await?` and `runner.explain(input, options).await?`
 accept the same input. `Options` only controls execution.
 
+To check variables and a message before handing off ownership, borrow both
+parts. The synchronous check leaves them available on success and failure.
+
+```rust
+runner.check((&vars, &message))?;
+let output = runner.run((vars, message)).await?;
+```
+
+If you already have a `run::Input` or a `(Vars, Message)` pair, use
+`runner.check(&input)?`. A plain `runner.check(&message)?` uses empty
+variables. These forms borrow through `run::View` without cloning JSON.
+
 ## Concurrency and batches
 
 Use `run::Options::new().with_concurrency(2.try_into()?)` to allow two
@@ -171,9 +185,11 @@ outstanding calls. The default is one. Widths above `limits.run.max_concurrency`
   convert each item to `run::Input`. For an empty source, specify an item type
   such as `std::iter::empty::<Message>()`. Variables stay local to each item
   and never enter message metadata. Items share the deadline and cancellation
-  token. Up to one window may have started when an item fails.
-- `runner.check_batch(inputs)` accepts the same inputs. Each requested item
-  uses `runner.check(&message)` without calling a component.
+  token. The runner checks each input as it pulls it, releasing a rejected
+  input before requesting another. Other items in the window can still run.
+- `runner.check_batch(inputs)` consumes one requested item at a time and
+  applies `runner.check` to it. Both checks use the same limit order and
+  return the same entry errors without invoking components.
 
 Add `futures-util = "0.3"` to consume the stream. For example, with a
 compiled runner and a collection of messages, use the following in an
@@ -304,9 +320,11 @@ component with no declared routes needs no list.
 
 ## Run limits and errors
 
-`runner.check(&message)` checks one pending slot, JSON depth, serialized
-message size and the initial buffer reservation, in that order. A message
-can fit its own byte limit and still exceed the buffer.
+`runner.check` and `runner.check_batch` check one pending slot, payload
+depth, metadata depth, message bytes, buffer bytes, variable depths and
+variable map bytes, in that order. A message can fit its own byte limit and
+still exceed the buffer. Execution repeats admission on the actual input.
+Neither preflight checks run options or component-specific input formats.
 
 The payload and **each metadata value** may contain up to 127 nested arrays
 or objects. Scalars add no levels. Empty containers count. The message
@@ -320,11 +338,33 @@ on the complete serialized message, including metadata. This applies at
 entry, during concurrent staging, before fan-out or completion, and after
 assembling a join. Parsers may have their own limits on the full envelope.
 
-Construction preserves the input. Preflight borrows it. Dropping a `Message`
-safely releases even unchecked values, including unread batch items.
-Check untrusted messages before cloning, formatting or serializing them
-yourself. After `into_parts()` the caller owns both raw JSON parts and
-their disposal.
+An unchanged message and its clones can reuse a successful measurement.
+Each runner still applies its own limits. Staging counts every returned
+message and the buffer charges every routed copy. Rebuilding a message,
+decoding it or assembling a join requires a fresh measurement.
+
+Each value in `Vars` has its own 127-level limit. The variable map and
+its envelope add no levels. After reserving the initial message, the runner
+checks all variable depths, then the size of the map. Both checks precede
+cancellation and component calls. Failures report `variable depth` or
+`variable bytes` at the entry node and step 1.
+
+`limits.run.max_vars_bytes` defaults to **1 MiB per input**. An empty map
+costs zero. For other maps, count the compact UTF-8 JSON of `vars.values()`,
+including keys, escapes and delimiters. For example, `{"k":1}` costs 7 bytes.
+The outer `variables` envelope is excluded. Setting the limit to zero rejects
+all nonempty maps. Every branch borrows the same variables. Admission counts
+them once, separately from messages, staging and buffers.
+
+Bound incoming bytes and key counts in the host before constructing `Vars`.
+The runner receives an already allocated map. Control upstream buffering,
+window width and simultaneous runs to limit heap use. Encoded bytes do not
+measure Rust allocation overhead or process memory.
+
+Dropping a `Message` or `Vars` safely releases unchecked values, including
+unread batch items. Avoid cloning,
+formatting or serializing untrusted values before checking their depth.
+After `Message::into_parts()` the caller owns and disposes of both raw parts.
 
 `limits.run.max_buffer_bytes` defaults to 32 MiB per run. It counts compact JSON
 bytes for queued and admitted inputs, waiting join parts and completions,
@@ -376,9 +416,24 @@ the host operation separately. See the [cancellation tests](tests/cancellation.r
 ## Decision nodes
 
 Register the default factory with `decision::register(&mut registry)?`.
-Each invocation accepts a JSON Fact array. The rule engine computes a complete
-decision, including its output limits, before the node chooses `matched` or
-`unmatched`. Both routes keep the input metadata.
+Pass a JSON array of objects with exactly three named fields. Use strings
+for `type` and `id` and an object for `data`. Positional arrays are rejected.
+The rule engine computes a complete decision, including its output limits,
+before the node chooses `matched` or `unmatched`. Both routes keep the input
+metadata.
+
+Use `error.path()` or `error.info().path()` to locate an input failure.
+Indices start at zero in the payload received by the failing node, even if
+an earlier component transformed the message. The execution step starts at
+one. A missing `id` on the second Fact reports `payload[1].id`. An extra
+key named `bad.key` reports `payload[1]["bad.key"]`.
+
+Malformed records return `InvalidMessage` without a rule cause. The engine
+checks empty identities, duplicate IDs within a type, the shape of `data`
+and input limits. Those failures retain `ComponentExecution` and the
+original rule cause. For a duplicate second Fact the Flow path is
+`payload[1].id` and `source.path` is `facts[1].id`. A failing rule
+expression keeps its own source path without a Flow input path.
 
 | Node configuration | Emitted payload |
 | --- | --- |

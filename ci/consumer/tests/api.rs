@@ -1,3 +1,6 @@
+#[path = "api/input.rs"]
+mod input;
+
 use flows::{Message, Registry, Runner, decision, run::Options};
 use rules::{Engine, Fact};
 use serde_json::{Value, json};

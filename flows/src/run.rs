@@ -13,7 +13,9 @@ mod joins;
 mod options;
 pub(super) mod runner;
 mod session;
+mod view;
 
 pub use cancellation::Cancellation;
 pub use input::Input;
 pub use options::Options;
+pub use view::View;

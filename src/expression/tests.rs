@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+
 use serde_json::json;
 
 use super::parser;
@@ -11,6 +14,40 @@ use crate::{
 
 fn parse(input: &str) -> Result<Expr, Error> {
     parser::parse(input, &Compile::default(), &super::Functions::default())
+}
+
+#[test]
+fn reads_borrow_lists_and_recheck_replacements() -> Result<(), Error> {
+    let limits = Run {
+        max_value_bytes: 3,
+        ..Run::default()
+    };
+    let budget = Budget::run(&limits);
+    let values = HashMap::from([("rhs".to_owned(), json!({"items":[1],"large":[10]}))]);
+    let path = parser::path("rhs.items", &Compile::default())?;
+    let items = &values["rhs"]["items"];
+    let mut scope = Scope::with(&values, &budget);
+    for _ in 0..2 {
+        let Cow::Borrowed(list) = scope.read(&path)? else {
+            panic!("a read-only list must stay borrowed");
+        };
+        assert!(std::ptr::eq(list, items));
+    }
+    let large = parser::path("rhs.large", &Compile::default())?;
+    for _ in 0..2 {
+        assert_eq!(
+            scope.read(&large).unwrap_err().code(),
+            Code::ResourceLimitExceeded
+        );
+    }
+    scope.insert("rhs".into(), json!({"items":[10]}));
+    assert_eq!(
+        scope.read(&path).unwrap_err().code(),
+        Code::ResourceLimitExceeded
+    );
+    scope.insert("rhs".into(), json!({"items":[2]}));
+    assert_eq!(*scope.read(&path)?, json!([2]));
+    Ok(())
 }
 
 #[test]

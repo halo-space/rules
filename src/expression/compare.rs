@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::ast::BinaryOp;
 use super::equality;
-use super::number::compare_numbers;
+use super::number;
 use super::value::{eval_error, type_name};
 use crate::Error;
 
@@ -46,7 +46,7 @@ fn ordered(
 ) -> Result<bool, Error> {
     match (left, right) {
         (Value::Number(left), Value::Number(right)) => {
-            let ordering = compare_numbers(left, right)?;
+            let ordering = number::compare(left, right)?;
             Ok(check(ordering))
         }
         (Value::String(left), Value::String(right)) => Ok(check(left.cmp(right))),

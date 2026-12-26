@@ -67,9 +67,9 @@ cargo run --manifest-path "$manifest" --release --example equality
 cargo run --manifest-path "$manifest" --release --example equality --features alloc
 ```
 
-每组预先编译一条规则，右值放在 `payloads`，左值从 128 个独立事实读取。每个样本在测量前复制输入，测量包括执行、校验访问数和命中数、释放结果。预热 3 次，输出随后 31 次的中位数。`eq` 覆盖标量和嵌套对象。`in` 按数组长度区分首项、末项和未命中，另测 `not in`、`list.contains` 和嵌套对象。
+每组预先编译一条规则，左值从 128 个独立事实读取。右值默认来自同一份 `payloads`，`in/fact/first` 则在每条事实上放一份独立数组。每个样本在测量前复制输入，测量包括执行、校验访问数和命中数、释放结果。预热 3 次，输出随后 31 次的中位数。`eq` 覆盖标量和嵌套对象。`in` 覆盖空表以及 1、8、64、256、4,096 项数字列表，按长度区分首项、末项和未命中。`in/nested/first` 与 `in/fact/first` 使用 256 项列表，分别检查嵌套静态值和逐条输入的成本。另测 `not in`、`list.contains` 和嵌套对象。
 
-做配对对照时，两边使用相同的宿主工程、依赖锁文件和工具链。默认产物路径是 `ci/resource-bench/target/release/examples/equality`。每次构建后先复制该文件以免被下一次构建覆盖。交替运行前后两版的计时程序，单独核对计数结果。比较同一行的改动前后值，首项命中与未命中的输出成本不同。具体数据见[配对记录](history/benchmarks.md#21-p31-等值与成员比较)。
+做配对对照时，两边使用相同的宿主工程、依赖锁文件和工具链。默认产物路径是 `ci/resource-bench/target/release/examples/equality`。每次构建后先复制该文件以免被下一次构建覆盖。交替运行前后两版的计时程序，单独核对计数结果。比较同一行的改动前后值，首项命中与未命中的输出成本不同。具体数据见[等值与成员比较](history/benchmarks.md#21-p31-等值与成员比较)和[长列表首项命中](history/benchmarks.md#24-p31-长列表首项命中)。
 
 ## 缓存并发等待
 
@@ -91,6 +91,30 @@ cargo test --release -p halo-rules --lib cache::tests::cost::contention -- --exa
 [宿主分配器](../ci/resource-bench/examples/cache/watch.rs)记录旧计划 ID 字符串的地址，释放该分配时发出原子信号。读线程收到信号后才开始计时。它分别调用 `len()` 和 `compile_cached`，每次只测一个请求。写线程不等待读线程。该方式依赖当前计划先释放 ID 再释放静态值，适合能让两个线程并行的主机。
 
 每组预热 2 次，测量 21 次。`overlap` 统计写调用返回前启动的请求，`early` 统计其中先于写调用完成的请求。`reader_ns` 与 `writer_ns` 分别取重叠样本排序后下标 `n / 2` 的耗时。读调用包含调度与请求自身工作，写调用包含同步回收及淘汰场景的新定义编译。只在共享计划对照中单独读取 `wait`。配对方式和局限见[实测记录](history/benchmarks.md#22-p32-缓存并发等待)。
+
+## Flow 变量窗口
+
+```bash
+cargo run --manifest-path ci/resource-bench/Cargo.toml --example vars --release --offline
+```
+
+[宿主样本](../ci/resource-bench/examples/vars.rs)按需构造两倍窗口宽度的输入，只轮询一次。组件挂起，已通过准入的项继续占用窗口。消息为 `Message::new(1)`，消息和缓冲上限都恰好容纳这一条。每个样本检查实际拉取数、组件启动数和拒绝原因。
+
+变量键为 `k00000` 起的连续编号，值为重复的 `x`。紧凑表长为 `B` 字节、键数为 `N` 时，每个值长 `B / N - 12`，首个值再减一字节。构造与编码长度校验样本在测量前释放。测量从创建批次流开始，包含惰性构造、窗口预取、准入及首次轮询。`alloc.peak_bytes` 记录相对起点的峰值存活分配，不含分配器额外开销。它不能推算进程 RSS。见[测量记录](history/benchmarks.md#23-p12-flow-变量窗口)。
+
+## Flow 消息计费
+
+```bash
+manifest=ci/resource-bench/Cargo.toml
+cargo run --manifest-path "$manifest" --release --example message
+cargo run --manifest-path "$manifest" --release --example message --features alloc
+```
+
+[宿主样本](../ci/resource-bench/examples/message.rs)的输出行依次标明组件行为、整条消息编码字节数、扇出数和并发宽度。`pass` 让入口向各分支发送同一条消息，各分支原样转发至终点，终点逐条完成。`rebuild` 让每个分支先取出两部分，再用原值构造新消息。节点均立即返回，测量不含业务 I/O。
+
+消息用 128、4,096 或 32,768 个零构造。四分之三放在 payload 数组，四分之一放在 `metadata.tags` 数组。每条消息的上限恰好等于编码长度，缓冲上限恰好等于扇出数乘以编码长度。预热 3 次，再取 21 次运行的中位数。在计时前编译图和复制未测量的输入。测量包括准入、调度、扇出复制、暂存、计费、步数与完成数校验和释放输出。
+
+默认构建记录耗时（ns）。开启 `alloc` 的独立构建记录分配与重新分配次数及相对起点的峰值存活分配（字节），无法据此推断进程 RSS。对照时分别保存两版相同构建参数的二进制，交替调整运行先后顺序，详见[实测数据](history/benchmarks.md#25-p32-flow-消息计费)。
 
 ## Flow 长序列回归
 

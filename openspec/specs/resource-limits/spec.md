@@ -32,7 +32,15 @@ The rules crate SHALL accept a single Limits through Compiler::with_limits with 
 
 The compiler SHALL reject an expression before accepting its AST when source
 bytes, tokens, parser nesting, AST nodes, or AST depth exceed the configured
-maximum.
+maximum. The effective maximum for syntax nesting and AST depth SHALL be
+the lower of `compile.max_expression_depth` and 127. A smaller configured
+limit, including zero, SHALL remain effective. The default SHALL remain 64.
+Expression parsing SHALL use explicit frames so host call stack use does
+not grow with input nesting. A group, array, call or unary operator SHALL
+add one nesting level. Binary operators SHALL contribute to tree depth
+without consuming syntactic nesting. Groups SHALL NOT add AST nodes.
+Parser changes SHALL preserve precedence, left associativity, function
+validation and existing error locations.
 
 #### Scenario: deeply grouped expression
 
@@ -53,6 +61,24 @@ maximum.
 - GIVEN an event or invoke template expression that exceeds a compilation limit
 - WHEN Rule JSON is compiled
 - THEN the same expression limits are enforced as for Pattern conditions
+
+#### Scenario: A relaxed parser budget
+
+- **WHEN** a host sets the depth to 1,202 and a condition wraps `true` in 1,200 pairs of parentheses
+- **THEN** validation, direct compilation and cached compilation SHALL return `ResourceLimitExceeded` for `expression parser nesting` at the original field, with maximum 127 and attempted 128
+- **AND** the failed definition SHALL NOT enter the cache
+
+#### Scenario: Deep expressions without grouping
+
+- **WHEN** a binary chain builds a tree of depth 128 with no parentheses under a depth setting above 127
+- **THEN** compilation SHALL fail with `expression AST depth` at the original field
+
+#### Scenario: Independent boundaries
+
+- **WHEN** the configured depth is at least 127
+- **THEN** 127 redundant groups around a single literal SHALL pass the nesting check
+- **AND** 127 unary operators enclosing a literal SHALL pass nesting but fail tree depth
+- **AND** calls and arrays SHALL count sibling items independently at the same depth
 
 ### Requirement: partial binding materialization is bounded
 
@@ -387,3 +413,25 @@ fact data ceiling, accounting for enclosing objects and arrays at the target.
 - **WHEN** the resolved target depth plus the assigned value depth exceeds 127
 - **THEN** the engine rejects the action with the `fact depth` limit before modifying the fact or notifying a successful action
 - **AND** the same assignment at exactly 127 containers succeeds
+
+### Requirement: Flow variable byte budget
+
+Flow `limits::Run.max_vars_bytes` SHALL default to 1,048,576 bytes per input.
+An empty Vars map SHALL cost zero. A nonempty map SHALL cost its compact JSON
+UTF-8 bytes, including escaped keys, delimiters and values, excluding the
+outer `variables` field and envelope. Measurement SHALL use checked arithmetic,
+stop on excess and avoid materializing the complete encoding. The runtime
+SHALL charge the map once per admission, independently of message, staging
+and buffer budgets. Hosts remain responsible for pre-construction limits,
+allocation overhead, concurrency across runs and total process memory.
+
+#### Scenario: Exact fit on a branching run
+
+- **WHEN** the encoded map fits exactly and the message also fits its own limits
+- **THEN** nodes on every branch can borrow the same variables without further byte charges
+
+#### Scenario: No variables allowed
+
+- **WHEN** the limit is zero
+- **THEN** a message alone or with an empty map passes the variable check
+- **AND** even one key with a null value exceeds the limit

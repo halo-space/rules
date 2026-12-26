@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.9.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.10.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.9.0" }
+rules = { package = "halo-rules", version = "=0.10.0" }
 serde_json = "1"
 ```
 
@@ -170,7 +170,9 @@ Template errors include keys and array indexes in `error.path()`, for example
 `rules[0].then[0].payload.detail[0].price`. Keys containing punctuation use
 JSON string subscripts such as `args["unit.price"]`. A failure inside a
 variable retains the variable's declaration path. A resource limit keeps
-its budget name in `error.location()`.
+its budget name in `error.location()`. For example, with `max_facts = 1`,
+a second Fact exceeds the `facts` limit at `facts[1]`. Both `check` and
+`execute` preserve this index in the error snapshot.
 
 ### Pure functions
 
@@ -263,6 +265,12 @@ The complete group participates in cache identity. `limits.run` bounds each
 input, evaluation, match and decision. Changing only this group allows plan
 reuse. See the [limits example](examples/limits.rs).
 
+`limits.compile.max_expression_depth` defaults to 64. Syntax nesting and
+expression tree depth each have a hard ceiling of 127. Parentheses increase
+nesting only. A flat chain of binary operations can still exceed the tree
+depth limit. Both failures return `ResourceLimitExceeded` with the original
+definition path. See [expression depth](https://github.com/halo-space/rules/blob/main/docs/expression-language.md#解析深度).
+
 Input and output budgets count compact JSON. Rule text also has a raw UTF-8 byte limit. Each input to `Engine::batch` has independent
 execution limits. Use `Engine::check_batch` for lazy admission results without
 matching rules or running actions.
@@ -317,6 +325,12 @@ Expression source, tokens, parser/AST depth, and AST nodes are checked during
 construction. Fact count, matcher candidate visits, partial bindings, and
 aggregate hits are checked during execution. An excess returns
 `rules::error::Code::ResourceLimitExceeded` without a partial decision.
+
+Integer comparisons, membership and equality joins preserve all digits of
+JSON integers. For inputs outside `i64::MIN` through `u64::MAX`, enable
+`serde_json`'s `arbitrary_precision` feature in the host before decoding.
+Digits lost to earlier rounding cannot be recovered. Decimals and exponent
+notation use floating-point semantics. See [integer comparisons](https://github.com/halo-space/rules/blob/main/docs/expression-language.md#整数比较).
 
 Integer literals range from `i64::MIN` through `u64::MAX`. Division returns
 a floating-point value. An `assign` target must be a writable path such as

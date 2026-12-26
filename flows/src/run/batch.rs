@@ -2,26 +2,30 @@ use futures_util::stream::{self, Stream, StreamExt};
 
 use super::{
     Input, Options,
-    session::{Mode, Session},
+    session::{self, Mode},
 };
 use crate::{Error, Output, Runner};
 
 impl Runner {
-    /// Checks independent messages lazily in order without calling components.
+    /// Checks inputs lazily in order without calling components.
     ///
-    /// Each requested item uses [`Self::check`], including the initial buffer
-    /// reservation. The stream does not pull unrequested messages.
+    /// The stream takes ownership of each requested item and calls [`Self::check`] on it.
     pub fn check_batch(
         &self,
         inputs: impl IntoIterator<Item = impl Into<Input>>,
     ) -> impl Stream<Item = Result<(), Error>> {
-        stream::iter(inputs).map(move |input| self.check(&input.into().message))
+        stream::iter(inputs).map(move |input| {
+            let input: Input = input.into();
+            self.check(&input)
+        })
     }
 
     /// Runs messages or `(Vars, Message)` pairs in an ordered, bounded window.
     ///
     /// Concurrency applies across inputs. Each item has independent variables
-    /// and serial branches. Dropping the stream drops unfinished work.
+    /// and serial branches. Each pulled item is checked before the next is
+    /// requested. Only its error is retained if admission fails. Dropping the
+    /// stream drops unfinished work.
     ///
     /// # Errors
     ///
@@ -38,13 +42,7 @@ impl Runner {
         Ok(stream::iter(inputs)
             .enumerate()
             .map(move |(item, input)| {
-                let Input { vars, message } = input.into();
-                let options = options.clone();
-                async move {
-                    Session::new(&self.plan, &vars, &options, Mode::Item(item))
-                        .run(message)
-                        .await
-                }
+                session::run(&self.plan, input.into(), options.clone(), Mode::Item(item))
             })
             .buffered(width))
     }

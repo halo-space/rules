@@ -23,11 +23,10 @@ pub(crate) fn admit(input: impl Input, limits: &Run) -> Result<Vec<Fact>, Error>
 
 fn check(facts: &[Fact], limits: &Run) -> Result<(), Error> {
     if facts.len() > limits.max_facts {
-        return Err(crate::limits::resource_limit_error(
-            "facts",
-            limits.max_facts,
-            facts.len(),
-        ));
+        return Err(
+            crate::limits::resource_limit_error("facts", limits.max_facts, facts.len())
+                .at(Phase::Fact, format!("facts[{}]", limits.max_facts)),
+        );
     }
     validate_facts(facts)?;
     let mut total = Budget::new("input bytes", limits.max_input_bytes);

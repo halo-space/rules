@@ -121,6 +121,9 @@ fn execution_fact_count_is_bounded_before_memory_construction() {
     assert_eq!(error.rule_id(), None);
     assert!(error.message().contains("facts"));
     assert!(error.message().contains("attempted 2"));
+    assert_eq!(error.path(), Some("facts[1]"));
+    assert_eq!(error.location().unwrap().path(), "facts");
+    assert_eq!(error, engine.check(facts(2)).unwrap_err());
 }
 
 #[test]

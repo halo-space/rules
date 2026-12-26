@@ -22,6 +22,7 @@ fn decision_preserves_the_failing_condition() {
     assert_eq!(location.phase(), rules::error::Phase::Match);
     assert_eq!(location.path(), "rules[0].when[0].where");
     let info = error.info();
+    assert_eq!(info.path(), None);
     assert_eq!(info.source().expect("rule source").code(), source.code());
     assert_eq!(
         info.source().expect("rule source").rule_id(),
@@ -55,6 +56,40 @@ fn decision_preserves_the_compile_error() {
         rules::error::Phase::Compile
     );
     assert_eq!(source.path(), Some("rules[0].when[0].where"));
+}
+
+#[test]
+fn expression_depth_retains_both_definition_paths() {
+    let mut limits = rules::Limits::default();
+    limits.compile.max_expression_depth = usize::MAX;
+    let factory = decision::Factory::new(rules::Compiler::with_limits(limits));
+    let mut registry = Registry::new();
+    registry.register(decision::KIND, factory).unwrap();
+    let condition = format!("{}true{}", "(".repeat(1_200), ")".repeat(1_200));
+    let graph = json!({"id":"verify","entry":"check","nodes":[{
+        "id":"check","kind":"decision","config":{"rules":{
+            "schemaVersion":"1.0","id":"orders","rules":[{
+                "id":"deep","when":[{"type":"order","as":"o","where":condition}],"then":[]
+            }]
+        }}
+    }]});
+    let error = Runner::build(graph, &registry).unwrap_err();
+    assert_eq!(error.code(), flows::error::Code::InvalidConfiguration);
+    assert_eq!(error.node(), Some("check"));
+    assert_eq!(
+        error.path(),
+        Some("nodes[0].config.rules.rules[0].when[0].where")
+    );
+    let source = cause(&error);
+    assert_eq!(source.code(), rules::error::Code::ResourceLimitExceeded);
+    assert_eq!(source.path(), Some("rules[0].when[0].where"));
+    assert_eq!(
+        source.location().unwrap().path(),
+        "expression parser nesting"
+    );
+    let info = error.info();
+    assert_eq!(info.path(), error.path());
+    assert_eq!(info.source(), Some(&source.info()));
 }
 
 #[test]

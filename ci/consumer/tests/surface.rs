@@ -45,6 +45,7 @@ type FlowSurface<'a> = (
     Message,
     Outcome,
     flows::run::Input,
+    flows::run::View<'a>,
     Registry,
     Route,
     Runner,
@@ -170,7 +171,10 @@ fn flow_constructor_and_variable_inputs_work_outside_the_workspace()
         "tenant".into(),
         json!("A"),
     )]));
-    let input = (vars, Message::new("A"));
+    let message = Message::new("A");
+    runner.check((&vars, &message))?;
+    let input = (vars, message);
+    runner.check(&input)?;
     let output = pollster::block_on(runner.run(input.clone()))?;
     let explained = pollster::block_on(runner.explain(input, Options::new()))?;
     assert_eq!(output.stats().steps, explained.steps.len());
@@ -196,5 +200,41 @@ fn observer_adapters_and_callbacks_have_distinct_roles() -> Result<(), rules::Er
             stats: decision.stats
         })
     );
+    Ok(())
+}
+
+#[test]
+fn variable_bytes_use_the_inner_map_and_report_the_entry() -> Result<(), Box<dyn std::error::Error>>
+{
+    let graph = r#"{"id":"vars","entry":"start","nodes":[{"id":"start","kind":"echo"}]}"#;
+    let mut registry = Registry::new();
+    registry.bind("echo", [], |_, message| {
+        Box::pin(async move { Ok(Outcome::Complete(message)) })
+    })?;
+    let vars: Vars = serde_json::from_str(r#"{"variables":{"tenant":"a\nb"}}"#)?;
+    let bytes = r#"{"tenant":"a\nb"}"#.len();
+    let mut limits = flows::Limits::default();
+    limits.run.max_vars_bytes = bytes;
+    let runner = Runner::build_with(graph, &registry, limits)?;
+    assert_eq!(runner.limits().max_vars_bytes, bytes);
+    pollster::block_on(runner.run((vars.clone(), Message::new(1))))?;
+
+    limits.run.max_vars_bytes -= 1;
+    let runner = Runner::build_with(graph, &registry, limits)?;
+    let input = flows::run::Input::from((vars, Message::new(1)));
+    runner.check(&input.message)?;
+    let error = runner.check(&input).expect_err("one byte over");
+    assert_eq!(
+        runner.check(flows::run::View::from(&input)),
+        Err(error.clone())
+    );
+    assert_eq!(error, pollster::block_on(runner.run(input)).unwrap_err());
+    let wire = serde_json::to_vec(&error.info())?;
+    let info: flows::error::Info = serde_json::from_slice(&wire)?;
+    assert_eq!(info, error.info());
+    assert_eq!(info.code(), FlowCode::ResourceLimitExceeded);
+    assert_eq!((info.node(), info.step()), (Some("start"), Some(1)));
+    assert!(info.message().contains("variable bytes"));
+    assert!(!info.message().contains("tenant"));
     Ok(())
 }

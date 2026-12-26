@@ -3,6 +3,7 @@ use serde_json::Value;
 
 mod entry;
 mod output;
+mod vars;
 
 const MAX: usize = 127;
 const DEEP: usize = 20_000;

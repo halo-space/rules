@@ -285,3 +285,30 @@ without introducing sleeps in destruction or production instrumentation.
 - **WHEN** the same release workload is measured before and after a cache change
 - **THEN** report the input size, sample selection, reader operation, writer operation and timing limitations
 - **AND** no machine-specific latency threshold is required for correctness
+
+### Requirement: Repeated membership reads use bounded storage
+
+A read-only `in` or `not in` comparison SHALL borrow path-backed JSON lists
+without copying their contents. A repeated read of the same immutable payload
+array within one scope SHALL avoid full revalidation while its successful
+check is retained. Reuse SHALL take constant space per scope with no shared
+plan mutation.
+
+#### Scenario: A long prepared list matches at its first element
+
+- **WHEN** multiple candidates search the same prepared list in a scope
+- **THEN** the first read checks the complete list and subsequent first hits can use the checked reference
+- **AND** a reproducible host workload reports timing and allocation counts for first, last and missing keys
+
+### Requirement: Forwarded messages avoid repeated traversal
+
+Flow SHALL skip repeated depth walks and compact encodings when forwarding
+an unchanged, successfully measured message or its clones within the
+current size limit. Ordinary disposal of a measured message SHALL not
+repeat the depth check. Storage SHALL remain bounded per message.
+
+#### Scenario: Forwarding through a parallel group
+
+- **WHEN** an admitted message is fanned out, staged and forwarded unchanged to completion
+- **THEN** all branches can use the original measurement while preserving their separate charges
+- **AND** a host workload compares different message sizes, fan-out counts, concurrency widths and newly rebuilt outputs

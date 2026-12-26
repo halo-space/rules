@@ -7,6 +7,7 @@ use serde_json::json;
 
 mod batch;
 mod branches;
+mod bytes;
 mod observation;
 
 fn options(width: usize) -> Options {

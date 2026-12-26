@@ -3,11 +3,10 @@ use std::sync::Arc;
 use rules::{Decision, Engine, Fact};
 use serde_json::Value;
 
-use super::error;
 use super::output::Output;
-use super::{MATCHED, UNMATCHED};
+use super::{MATCHED, UNMATCHED, error, input};
 use crate::flow::{BoxFuture, Node};
-use crate::{Component, Emit, Error, Message, Outcome, Route, error::Code};
+use crate::{Component, Emit, Error, Message, Outcome, Route};
 
 pub(super) type Observe =
     dyn Fn(&Node<'_>, &Engine, Vec<Fact>) -> Result<Decision, rules::Error> + Send + Sync;
@@ -40,12 +39,7 @@ impl Run {
     }
 
     fn evaluate(&self, ctx: &Node<'_>, payload: Value) -> Result<Decision, Error> {
-        let facts: Vec<Fact> = serde_json::from_value(payload).map_err(|error| {
-            Error::new(
-                Code::InvalidMessage,
-                format!("decision payload must be a Fact array: {error}"),
-            )
-        })?;
+        let facts = input::decode(payload)?;
         match &self.observe {
             Some(observe) => observe(ctx, &self.engine, facts),
             None => self.engine.execute(facts),

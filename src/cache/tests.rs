@@ -42,7 +42,10 @@ fn host_registration_preserves_cache_order() -> Result<(), crate::Error> {
     let cache = Cache::new(2)?;
     let mut compiler = Compiler::new();
     let source = |id: &str| json!({"schemaVersion":"1.0","id":id,"rules":[]});
-    let key = |id| Cache::build_key(&source(id), Limits::default().compile);
+    let key = |id| {
+        let value = crate::json::decode(source(id), usize::MAX).expect("valid cache fixture");
+        Cache::build_key(&value, Limits::default().compile)
+    };
     compiler.compile_cached(source("a"), &cache)?;
     compiler.compile_cached(source("b"), &cache)?;
 

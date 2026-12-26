@@ -4,7 +4,8 @@ use serde_json::Value;
 use serde_path_to_error::{Path, Segment};
 
 use super::Definition;
-use crate::{Error, error::Code};
+use crate::Error;
+use crate::error::{Code, path};
 
 pub(crate) fn read(value: &Value) -> Result<Definition, Error> {
     serde_path_to_error::deserialize(value).map_err(|source| {
@@ -32,7 +33,7 @@ pub(crate) fn locate(mut value: &Value, path: &Path, root: &[&str]) -> String {
     for part in path {
         match part {
             Segment::Map { key } => {
-                field(&mut result, key);
+                path::field(&mut result, key);
                 value = &value[key];
                 parent = key;
                 required = &[];
@@ -52,26 +53,10 @@ pub(crate) fn locate(mut value: &Value, path: &Path, root: &[&str]) -> String {
     if let Some(object) = value.as_object()
         && let Some(key) = required.iter().find(|key| !object.contains_key(**key))
     {
-        field(&mut result, key);
+        path::field(&mut result, key);
     }
     if result.is_empty() {
         return "$".to_owned();
     }
     result
-}
-
-fn field(path: &mut String, key: &str) {
-    let mut bytes = key.bytes();
-    if bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        if !path.is_empty() {
-            path.push('.');
-        }
-        path.push_str(key);
-    } else {
-        let _ = write!(path, "[{}]", Value::String(key.to_owned()));
-    }
 }
