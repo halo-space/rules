@@ -30,7 +30,7 @@ fn aliases_reuse_storage_without_merging_independent_expressions() -> Result<(),
     assert_ne!(source.index, slots.pending("first").unwrap().index);
     assert_ne!(source.index, slots.pending("other").unwrap().index);
     let stored = source.store(Cow::Owned(json!([1])));
-    assert!(std::ptr::eq(stored, slots.get("v1021").unwrap()));
+    assert!(std::ptr::eq(stored, slots.get("v1021").unwrap().as_ref()));
     assert!(slots.pending("v1021").is_none());
     slots.clear();
     assert!(slots.get("v0").is_none());
@@ -70,7 +70,7 @@ fn sparse_and_full_resets_can_alternate() -> Result<(), Error> {
         }
         assert_eq!(slots.used.get(), names.len());
         for &name in names {
-            assert_eq!(slots.get(name), Some(&json!([name])));
+            assert_eq!(slots.get(name).map(AsRef::as_ref), Some(&json!([name])));
         }
         slots.clear();
         assert!(slots.values.iter().all(|entry| entry.value.get().is_none()));

@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use super::joins::Joins;
 use crate::error::limit;
 use crate::limits::checked_add;
-use crate::{Completion, Error, Message, Plan};
+use crate::{Completion, Error, Message, Output, Plan, Route, Stats, output};
 
 pub(super) struct Work {
     pub node: usize,
@@ -17,6 +17,7 @@ pub(super) struct Buffer<'a> {
     pending: VecDeque<Work>,
     joins: Joins,
     completed: Vec<Completion>,
+    output: output::Budget,
     count: usize,
     bytes: usize,
 }
@@ -29,6 +30,7 @@ impl<'a> Buffer<'a> {
             pending: VecDeque::new(),
             joins: Joins::default(),
             completed: Vec::new(),
+            output: output::Budget::new(plan.limits.max_output_bytes),
             count: 0,
             bytes: 0,
         };
@@ -119,14 +121,29 @@ impl<'a> Buffer<'a> {
         self.charge(message, count)
     }
 
-    pub(super) fn complete(&mut self, completion: Completion) -> Result<(), Error> {
+    pub(super) fn complete(
+        &mut self,
+        node: &str,
+        route: Option<Route>,
+        message: Message,
+    ) -> Result<(), Error> {
         checked_add(
             "completed branches",
             self.completed.len(),
             1,
             self.plan.limits.max_completions,
         )?;
-        self.charge(completion.message(), 1)?;
+        let bytes = self.charge(&message, 1)?;
+        self.output.record(node, route.as_ref(), bytes)?;
+        let node = node.to_owned();
+        let completion = match route {
+            Some(route) => Completion::Unhandled {
+                node,
+                route,
+                message,
+            },
+            None => Completion::Complete { node, message },
+        };
         // A lone result needs no spare capacity for later branches.
         if self.completed.is_empty() && self.count == 0 {
             self.completed = vec![completion];
@@ -146,8 +163,12 @@ impl<'a> Buffer<'a> {
         Ok(size)
     }
 
-    pub(super) fn finish(self) -> Result<Vec<Completion>, Error> {
+    pub(super) fn finish(self, mut stats: Stats) -> Result<Output, Error> {
         self.joins.finish(self.plan)?;
-        Ok(self.completed)
+        stats.completions = self.completed.len();
+        self.output
+            .finish(&self.plan.id, &stats)
+            .map_err(|error| error.at("$"))?;
+        Ok(Output::new(self.plan.id.clone(), stats, self.completed))
     }
 }

@@ -1,6 +1,7 @@
 mod aliases;
 mod calls;
 mod join;
+mod list;
 mod phases;
 
 use rules::{Cache, Compiler, Engine, Error, Fact, error::Code, error::Phase};

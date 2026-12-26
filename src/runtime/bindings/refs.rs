@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Serialize, Serializer};
 
-use super::{Bindings, Memory, resolve};
+use super::{Memory, resolve};
 use crate::runtime::hit::Hit;
 use crate::{Error, Fact, FactRef};
 
@@ -29,18 +29,18 @@ impl<'a> Refs<'a> {
                 resolve(memory, name, handle).map_err(|error| error.with_rule_id(rule_id))?;
             Ok::<_, Error>((name, fact))
         };
-        Ok(match &hit.bindings {
-            Bindings::Empty => Self::Many(Vec::new()),
-            Bindings::One(name, handle) => Self::One(entry(name, *handle)?),
-            Bindings::Many(map) => {
-                let mut entries = Vec::with_capacity(map.len());
-                for (&name, &handle) in map {
-                    entries.push(entry(name, handle)?);
-                }
-                entries.sort_unstable_by_key(|&(name, _)| name);
-                Self::Many(entries)
-            }
-        })
+        let count = hit.bindings.len();
+        if count == 1
+            && let Some((name, handle)) = hit.bindings.iter().next()
+        {
+            return Ok(Self::One(entry(name, handle)?));
+        }
+        let mut entries = Vec::with_capacity(count);
+        for (name, handle) in hit.bindings.iter() {
+            entries.push(entry(name, handle)?);
+        }
+        entries.sort_unstable_by_key(|&(name, _)| name);
+        Ok(Self::Many(entries))
     }
 
     fn entries(&self) -> &[Entry<'_>] {

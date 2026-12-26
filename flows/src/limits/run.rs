@@ -9,6 +9,9 @@ pub struct Run {
     /// Total bytes of queued, joining and completed messages. A parallel
     /// group has a separate allowance of this size for returned outcomes.
     pub max_buffer_bytes: usize,
+    /// Compact JSON bytes of the entire returned Output, including names,
+    /// routes, messages, framing and final statistics. Defaults to 32 MiB.
+    pub max_output_bytes: usize,
     /// Queued and waiting branches per run.
     pub max_pending: usize,
     /// Maximum simultaneous component calls or independent batch items.
@@ -25,6 +28,7 @@ impl Default for Run {
             max_message_bytes: 4 * 1024 * 1024,
             max_vars_bytes: 1024 * 1024,
             max_buffer_bytes: 32 * 1024 * 1024,
+            max_output_bytes: 32 * 1024 * 1024,
             max_pending: 10_000,
             max_concurrency: 16,
             max_steps: 100_000,

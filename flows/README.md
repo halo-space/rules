@@ -2,14 +2,14 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.12.0. Both text compilers use `rules::json::decode`
+depends on `halo-rules` 0.13.0. Both text compilers use `rules::json::decode`
 to reject duplicate keys, including keys written with JSON escapes.
 
 See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.10.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.11.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -62,7 +62,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.10.0" }
+flows = { package = "halo-flows", version = "=0.11.0" }
 pollster = "0.4"
 ```
 
@@ -125,7 +125,8 @@ assert_eq!(runner.limits(), limits.run);
 
 `compile` bounds definition bytes, nodes and edges before component creation.
 `run` bounds message and variable bytes separately, as well as buffering,
-pending branches, concurrency, steps and completions. Request options select a width within the configured ceiling.
+pending branches, concurrency, steps and completions. Request options select
+a width within the configured ceiling.
 A decision node uses its own `rules::Compiler` for rule limits.
 
 ## Execution
@@ -408,6 +409,19 @@ the separate dispatch checks. A batch can hold up to one run budget per item
 in its window. Component allocations, Rust value overhead
 and results retained by the caller are outside these limits.
 
+`limits.run.max_output_bytes` independently caps each
+returned `Output` at 32 MiB by default. It covers the complete compact UTF-8
+JSON, including the flow ID, stats, punctuation, node names, unhandled route
+labels and messages. Set this field when building the runner. Input checks
+cannot predict how many records components will produce.
+
+A completion that exceeds this budget fails at its node and step, after the
+usual count and message checks. If only the final envelope exceeds the limit,
+the error path is `$` and no node or step is set. Both cases report
+`ResourceLimitExceeded` for `output bytes`. No partial output is returned.
+Each batch item has its own allowance. Hosts still bound component allocations,
+retained results and transport encoding.
+
 Runtime errors expose structured `node()` and one-based `step()` accessors
 when a component, route contract, dispatch, or execution limit fails during a
 run. For `decision` compilation and execution failures, `std::error::Error::source`
@@ -423,6 +437,13 @@ The host supplies controls through `run::Options` and `run::Cancellation`.
 representations for host-owned transport. Route deserialization keeps the same
 non-empty, trimmed-label validation as `Route::new`. The framework preserves
 caller metadata and does not persist or deliver messages.
+
+Use `rules::json::encode(&record, max_bytes)?` before
+sending a full record. Include host wrappers in `record`. The returned bytes
+fit the requested byte limit and the default JSON decoder's 127-container
+limit. A message leaves 126 levels for its payload, an output leaves 123,
+and each additional wrapper takes one more. Local message limits stay the
+same. See [wire](examples/wire.rs).
 
 Deserialize the original JSON directly into the target type.
 Payloads, metadata and variables preserve literal keys such as
@@ -454,7 +475,9 @@ the host operation separately. See the [cancellation tests](tests/cancellation.r
 
 Register the default factory with `decision::register(&mut registry)?`.
 Pass a JSON array of objects with exactly three named fields. Use strings
-for `type` and `id` and an object for `data`. Positional arrays are rejected.
+for `type` and `id` and an object for `data`. The node uses
+`rules::Fact::try_from` to move each record out of the payload. Positional
+records are rejected. Arrays inside `data` are valid.
 The rule engine computes a complete decision, including its output limits,
 before the node chooses `matched` or `unmatched`. Both routes keep the input
 metadata.
@@ -525,10 +548,12 @@ RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example document -- 2 invoice-
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example events
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example join
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example observe
+RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example wire
 ```
 
 The examples cover separate host-owned use cases:
 
+- [`wire`](examples/wire.rs) sends a wrapped output only when the full JSON document fits.
 - [`observe`](examples/observe.rs) traces a price calculation and identifies a nested template error on zero quantity.
 - [`orders`](examples/orders/flow.json) processes two tenants in one batch.
 - [`document_business`](examples/document_business.rs) shows document stages and metadata passing.

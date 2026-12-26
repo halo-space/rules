@@ -3,10 +3,13 @@ use serde_json::{Number, Value};
 
 use super::ast::Builtin;
 use super::equality;
+use super::operand::Operand;
 use super::value::{eval_error, type_name};
 use crate::Error;
 
-pub(super) fn call(function: Builtin, args: &[Value]) -> Result<Value, Error> {
+type Args<'a> = [Operand<'a, 'a>];
+
+pub(super) fn call(function: Builtin, args: &Args<'_>) -> Result<Value, Error> {
     let name = function.name();
     require_arity(name, args, function.arity())?;
     match function {
@@ -50,7 +53,7 @@ fn list<'a>(name: &str, value: &'a Value) -> Result<&'a [Value], Error> {
 
 fn string_binary(
     name: &str,
-    args: &[Value],
+    args: &Args<'_>,
     apply: impl FnOnce(&str, &str) -> bool,
 ) -> Result<Value, Error> {
     Ok(Value::Bool(apply(
@@ -61,7 +64,7 @@ fn string_binary(
 
 fn string_map(
     name: &str,
-    args: &[Value],
+    args: &Args<'_>,
     apply: impl FnOnce(&str) -> Result<Value, Error>,
 ) -> Result<Value, Error> {
     apply(string(name, &args[0])?)
@@ -69,7 +72,7 @@ fn string_map(
 
 fn date_binary(
     name: &str,
-    args: &[Value],
+    args: &Args<'_>,
     check: impl FnOnce(std::cmp::Ordering) -> bool,
 ) -> Result<Value, Error> {
     Ok(Value::Bool(check(
@@ -77,7 +80,7 @@ fn date_binary(
     )))
 }
 
-fn date_between(name: &str, args: &[Value]) -> Result<Value, Error> {
+fn date_between(name: &str, args: &Args<'_>) -> Result<Value, Error> {
     let value = date(name, &args[0])?;
     let start = date(name, &args[1])?;
     let end = date(name, &args[2])?;
@@ -95,7 +98,7 @@ fn string<'a>(name: &str, value: &'a Value) -> Result<&'a str, Error> {
         .ok_or_else(|| type_error(name, "string", value))
 }
 
-fn require_arity(name: &str, args: &[Value], expected: usize) -> Result<(), Error> {
+fn require_arity(name: &str, args: &Args<'_>, expected: usize) -> Result<(), Error> {
     if args.len() == expected {
         return Ok(());
     }

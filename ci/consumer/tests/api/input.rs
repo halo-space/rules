@@ -22,6 +22,7 @@ fn downstream_errors_point_into_the_current_payload() -> Result<(), Box<dyn std:
     decision::register(&mut registry)?;
     let runner = Runner::build(graph.to_string(), &registry)?;
     for (record, path) in [
+        (json!(["order", "b", {}]), "payload[1]"),
         (json!({"type":"order","data":{}}), "payload[1].id"),
         (json!({"type":false,"id":"b","data":{}}), "payload[1].type"),
         (

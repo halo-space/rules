@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.12.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.13.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.12.0" }
+rules = { package = "halo-rules", version = "=0.13.0" }
 serde_json = "1"
 ```
 
@@ -132,8 +132,14 @@ with `engine.check(&orders[..])?`. Use `engine.check_batch(&orders)` for
 independent facts, or `engine.check_batch(orders.chunks(32))` for groups.
 Checks are lazy in a batch. Execution validates the input again.
 
-Deserialize JSON directly into `Fact` or `Decision`. The decoder
-preserves literal keys such as `"$serde_json::private::Number"` alongside
+Deserialize JSON directly into `Fact` or `Decision`. Each fact must be a
+named object like `{"type":"order","id":"a","data":{"items":[]}}`.
+Positional records are rejected. For an intact owned `serde_json::Value`,
+`Fact::try_from(value)` moves the fields and returns `rules::fact::Shape`
+on a malformed record. The engine checks nonblank identity, uniqueness,
+object data and limits during preflight or execution.
+
+The decoder preserves literal keys such as `"$serde_json::private::Number"` alongside
 high-precision numbers. It rejects duplicate business keys after unescaping.
 For a `serde_json::Value` field in your own record, use
 `#[serde(deserialize_with = "rules::json::field")]`. A value already converted
@@ -320,11 +326,18 @@ Each event includes `rule_id` (JSON `ruleId`), `name` and `payload`. The rule
 ID distinguishes same-name events and counts toward the output limit before
 template evaluation.
 
-In the current source, each `Fact.data` is limited to 127 nested containers,
+Each `Fact.data` is limited to 127 nested containers,
 including the root object. Admission and assignment enforce this limit.
 Expression values and host results respect the smaller of their phase limit
 and 127. Reading a field applies the expression limit only to the value read.
 See the [depth rules](https://github.com/halo-space/rules/blob/main/docs/api.md#规则数据深度).
+
+Before sending a record, use
+`rules::json::encode(&record, max_bytes)?`. Pass the outermost record and send
+the returned bytes directly. The default JSON decoder allows 127 nested
+containers in the whole document. A single fact leaves 126 for `data`,
+while a decision leaves 124 for each fact's `data`. Local execution limits
+remain independent. See the [transport example](https://github.com/halo-space/rules/blob/main/flows/examples/wire.rs).
 
 Templates check remaining output space as they append text and build containers.
 If a fragment exceeds the budget, later expressions are skipped. The engine

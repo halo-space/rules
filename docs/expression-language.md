@@ -169,7 +169,9 @@ let engine = compiler.compile(source)?;
 
 表达式产生的 JSON 值及宿主函数返回值还受 127 层结构上限约束。配置更小的深度时使用较小值。值深度只统计 JSON 容器，与[解析深度](#解析深度)分别计算。事实字段只在被读取时应用求值深度，输入和写入另见[规则数据深度](api.md#规则数据深度)。
 
-参数列表边收集边检查，超限时不调用目标函数。列表的外层括号不增加单个参数的深度。
+参数列表先预留方括号和逗号，再从左到右求值。每个参数都按完整的紧凑 JSON 字节数计费，超限后停止求值，跳过后续参数和目标函数。外层括号不增加单个参数的深度。即使两次传入同一个引用，也要分别计费。
+
+`list.contains` 和 `list.length` 可以直接读取已有列表。收齐参数后才检查列表类型并执行函数。例如，`list.contains(null, 1 / 0)` 在预算足够时先报除零错误。首项命中只会跳过后续元素的比较，整个列表仍计入 `max_args_bytes`。布尔短路跳过整个调用时不检查参数，也不调用宿主。见[参数边界测试](../tests/functions/list.rs)。
 `exists`、`is_missing`、`is_null` 直接检查路径状态，无需构造参数数组。
 单值上限按每个结果独立检查，无法据此推算整个执行过程的堆内存峰值。
 
@@ -179,6 +181,8 @@ let engine = compiler.compile(source)?;
 - 每次执行、解释或处理一个批次项时重新计数。全部规则、条件、惰性变量和动作模板共享本次调用额度。运行时单值受 `max_value_bytes` 和 `max_value_depth` 限制。
 
 仅引用已声明变量名的表达式与来源共享一份结果。例如 `a = read(o.id)`、`b = a`、`c = b`，同一候选内同时读取 `a` 和 `c` 只调用一次 `read`。若另行声明 `d = read(o.id)` 并读取 `d`，则会再次调用。`b.field`、`b[0]`、数组构造和计算表达式仍分别求值。`max_vars` 计算全部声明，`max_value_bytes` 限制单个结果。详见[变量链测量](benchmarks.md#规则变量链)。
+
+若 `a = o.detail`、`b = o.detail`，两个声明在首次读取时分别求值。两者可借用同一份事实数据，`c = a.items[0]` 也可以借用其中的元素。静态 `payloads` 的字段遵循相同规则。独立的宿主函数表达式仍按实际读取顺序调用。赋值后的动作重新读取当前事实，已生成的输出保留原值。见[字段读取测试](../tests/functions/aliases/fields.rs)。
 
 短路跳过的分支、未读取的变量和内置函数不消耗自定义函数额度。在同一作用域内重复读取已经求值的变量不会再次调用宿主。切换候选事实后重新求值，调用额度仍按本次执行累计。见[阶段与批次测试](../tests/functions/phases.rs)。
 
@@ -192,7 +196,7 @@ let engine = compiler.compile(source)?;
 
 例如 `a.id` 为 `"abc"`、`b.owner` 为 `"xxxxx"` 且上限为 5 字节时，`b.owner == a.id` 和 `b.data['owner'] == a.id` 都会报告 `ResourceLimitExceeded`。如果前面还有 `b.group == a.group &&` 且组号比较为假，后面的 `owner` 不参与求值。索引探测不会提前报告这个错误。见[值边界对照](../tests/lookup/values.rs)和[首错与短路](../tests/lookup/order.rs)。
 
-`max_visits` 另行限制实际候选访问次数。建桶和回退扫描都会计数，所以不同匹配方式的 `stats.visits` 可能不同。见[访问计数](../tests/lookup/visits.rs)。
+`max_visits` 另行限制实际候选访问次数。建桶和回退扫描都会计数，所以不同匹配方式的 `stats.visits` 可能不同。读取前缀键不增加访问次数。确定空桶后跳过该前缀的求值，无法安全判定时仍扫描候选，先检查访问额度，再执行条件。见[访问计数](../tests/lookup/visits.rs)和[空桶与见证测试](../tests/lookup/miss.rs)。
 
 ## 模板
 

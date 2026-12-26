@@ -1,10 +1,9 @@
-use std::borrow::Cow;
-
 use serde_json::Value;
 
 use super::ast::{BinaryOp, Builtin, Expr, Path, UnaryOp};
 use super::function::Function;
 use super::items::Items;
+use super::operand::Operand;
 use super::path::Presence;
 use super::scope::Scope;
 use super::value::{as_bool, eval_error};
@@ -19,16 +18,16 @@ pub(crate) fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
     run(expr, scope, &mut stack).map_err(|error| stack.locate(error))
 }
 
-fn run<'a>(
+fn run<'a, 'input>(
     mut expr: &'a Expr,
-    scope: &'a Scope<'_>,
-    stack: &mut Stack<'a>,
+    scope: &'a Scope<'input>,
+    stack: &mut Stack<'a, 'input>,
 ) -> Result<Value, Error> {
     'eval: loop {
         let mut value = match expr {
             Expr::Literal(value) => {
                 scope.budget.values.check(value)?;
-                Cow::Borrowed(value)
+                Operand::Local(value)
             }
             Expr::Path(_)
             | Expr::Call {
@@ -56,7 +55,7 @@ fn run<'a>(
                     expr = first;
                     continue;
                 }
-                Cow::Owned(group.finish(scope)?)
+                Operand::Owned(group.finish(scope.budget)?)
             }
             Expr::Unary { op, expr: inner } => {
                 stack.push(Frame::Unary(*op));
@@ -73,13 +72,13 @@ fn run<'a>(
             let Some(frame) = stack.pop() else {
                 return Ok(value.into_owned());
             };
-            value = Cow::Owned(match frame {
+            value = Operand::Owned(match frame {
                 Frame::Read(slot, origin) => {
-                    let cached = slot.store(value);
+                    let cached = slot.store(value.retain());
                     // A bare read can borrow the just-checked result. Projections
                     // and presence tests still need their own path semantics.
                     if matches!(origin, Expr::Path(path) if path.fields.is_empty()) {
-                        value = Cow::Borrowed(cached);
+                        value = Operand::Local(cached);
                         continue;
                     }
                     expr = origin;
@@ -112,13 +111,13 @@ fn run<'a>(
                 })?,
                 Frame::Boolean => Value::Bool(as_bool(&value)?),
                 Frame::Items(mut group, rest) => {
-                    group.push(value.into_owned())?;
+                    group.push(value)?;
                     if let Some((next, tail)) = rest.split_first() {
                         stack.push(Frame::Items(group, tail));
                         expr = next;
                         continue 'eval;
                     }
-                    group.finish(scope)?
+                    group.finish(scope.budget)?
                 }
             });
         }
@@ -142,11 +141,11 @@ fn access(expr: &Expr) -> Result<(&Path, Option<Builtin>), Error> {
     }
 }
 
-fn read<'a>(
+fn read<'a, 'input>(
     path: &Path,
     test: Option<Builtin>,
-    scope: &'a Scope<'_>,
-) -> Result<Cow<'a, Value>, Error> {
+    scope: &'a Scope<'input>,
+) -> Result<Operand<'a, 'input>, Error> {
     let Some(function) = test else {
         return scope.read(path);
     };
@@ -157,5 +156,5 @@ fn read<'a>(
         Builtin::IsNull => matches!(state, Presence::Null),
         _ => unreachable!("only presence builtins inspect a path"),
     });
-    scope.budget.values.checked(result).map(Cow::Owned)
+    scope.budget.values.checked(result).map(Operand::Owned)
 }

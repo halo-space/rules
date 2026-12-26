@@ -107,9 +107,7 @@ impl Session<'_> {
             };
             first = work;
         }
-        let completions = buffer.finish()?;
-        stats.completions = completions.len();
-        Ok(Output::new(self.plan.id.clone(), stats, completions))
+        buffer.finish(stats)
     }
 
     fn commit(

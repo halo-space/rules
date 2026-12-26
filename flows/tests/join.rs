@@ -306,3 +306,14 @@ fn branches_and_join_borrow_one_variable_budget() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn incomplete_join_precedes_final_output_framing() -> Result<(), Error> {
+    let mut limits = Limits::default();
+    limits.run.max_output_bytes = 90;
+    let runner = build(&graph(), limits)?;
+    let error = pollster::block_on(runner.run(Message::new("partial"))).expect_err("missing input");
+    assert_eq!(error.code(), Code::Join);
+    assert_eq!(error.join(), Some(&Join::Missing(vec!["right".into()])));
+    Ok(())
+}

@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::{
-    Bindings, Stage,
+    Row, Stage,
     budget::{Budget, expanded_count},
     lookup::Index,
 };
@@ -35,7 +35,7 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
             mode,
             condition: None,
         };
-        let bindings = [Bindings::Empty];
+        let bindings = [Row::default()];
         let context = Stage {
             pattern: &pattern,
             bindings: &bindings,
@@ -49,7 +49,7 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
         let matches = context
             .run(&mut Budget::new(usize::MAX))
             .expect("quantified matching should succeed");
-        assert!(matches.iter().all(|b| matches!(b, Bindings::Empty)));
+        assert!(matches.iter().all(|b| b.len() == 0));
         matches.len()
     };
 
@@ -72,11 +72,11 @@ fn empty_join_lookup_does_not_probe_bindings() {
     }];
     let mut budget = Budget::new(usize::MAX);
     let memory = Memory::new(Vec::new());
-    let lookup = Index::build(&descriptors, &[], &memory, bounds(), &mut budget)
+    let mut lookup = Index::build(&descriptors, &[], &memory, bounds(), &mut budget)
         .expect("empty lookup construction should stay within budget")
         .expect("valid descriptors should build an empty lookup");
 
-    assert_eq!(lookup.candidates(&Bindings::Empty), Some(&[][..]));
+    assert_eq!(lookup.candidates(&Row::default()), Some(&[][..]));
     assert_eq!(budget.visits, 0);
 }
 
@@ -96,13 +96,13 @@ fn join_lookup_preserves_bucket_candidate_order() {
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
     let mut budget = Budget::new(usize::MAX);
-    let lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
+    let mut lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous string keys should build a lookup");
-    let bindings = Bindings::One("user", user_handle);
+    let prefix = Row::default().extend("user")(user_handle);
 
     assert_eq!(
-        lookup.candidates(&bindings),
+        lookup.candidates(&prefix),
         Some([order_handles[0], order_handles[2]].as_slice())
     );
 }
@@ -139,13 +139,13 @@ fn join_lookup_uses_numeric_equality_keys() {
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
     let mut budget = Budget::new(usize::MAX);
-    let lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
+    let mut lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous numeric keys should build a lookup");
-    let bindings = Bindings::One("user", user_handle);
+    let prefix = Row::default().extend("user")(user_handle);
 
     assert_eq!(
-        lookup.candidates(&bindings),
+        lookup.candidates(&prefix),
         Some([order_handles[0], order_handles[2]].as_slice())
     );
 }
@@ -187,14 +187,14 @@ fn join_lookup_combines_components_from_different_bindings() {
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
     let mut budget = Budget::new(usize::MAX);
-    let lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
+    let mut lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous composite keys should build a lookup");
-    let mut bindings = Bindings::One("account", account_handle);
-    bindings.insert("user", user_handle);
+    let account = Row::default().extend("account")(account_handle);
+    let prefix = account.extend("user")(user_handle);
 
     assert_eq!(
-        lookup.candidates(&bindings),
+        lookup.candidates(&prefix),
         Some([order_handles[0], order_handles[2]].as_slice())
     );
 }

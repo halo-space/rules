@@ -1,7 +1,7 @@
 mod memo;
 
 use super::{
-    Bindings, Failure, Stage,
+    Failure, Row, Stage,
     budget::{Budget, push_bounded},
     lookup::Index,
 };
@@ -14,9 +14,9 @@ use memo::Memo;
 pub(super) fn run<'rule>(
     stage: &Stage<'_, 'rule>,
     budget: &mut Budget,
-) -> Result<Vec<Bindings<'rule>>, Failure> {
+) -> Result<Vec<Row<'rule>>, Failure> {
     let pattern = stage.pattern;
-    let index = match (&pattern.condition, pattern.mode) {
+    let mut index = match (&pattern.condition, pattern.mode) {
         (Some(condition), Mode::One) => Index::build(
             &condition.lookups,
             stage.candidates,
@@ -30,23 +30,23 @@ pub(super) fn run<'rule>(
     let mut output = Vec::new();
     for prefix in stage.bindings {
         let candidates = index
-            .as_ref()
+            .as_mut()
             .and_then(|index| index.candidates(prefix))
             .unwrap_or(stage.candidates);
-        let mut filter = pattern
-            .condition
-            .as_ref()
-            .map(|condition| {
-                bindings::scope(
+        let mut filter = match &pattern.condition {
+            Some(condition) if !candidates.is_empty() => {
+                let scope = bindings::scope(
                     prefix,
                     stage.memory,
                     stage.payloads,
                     stage.vars,
                     stage.budget,
-                )
-                .map(|scope| (condition, scope))
-            })
-            .transpose()?;
+                )?;
+                Some((condition, scope))
+            }
+            _ => None,
+        };
+        let mut bind = prefix.extend(&pattern.binding);
         let mut found = false;
         for &handle in candidates {
             budget.visit_candidate()?;
@@ -66,7 +66,7 @@ pub(super) fn run<'rule>(
             }
             push_bounded(
                 &mut output,
-                stage.bind(prefix, handle),
+                bind(handle),
                 stage.max_bindings,
                 "partial bindings",
             )?;

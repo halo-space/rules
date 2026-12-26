@@ -22,29 +22,11 @@ pub(super) fn decode(payload: Value) -> Result<Vec<Fact>, Error> {
 }
 
 fn fact(index: usize, item: Value) -> Result<Fact, Error> {
-    let Value::Object(mut fields) = item else {
-        return Err(Error::new(Code::InvalidMessage, "expected a Fact object")
-            .at(format!("payload[{index}]")));
-    };
-    let mut text = |name: &str| match fields.remove(name) {
-        Some(Value::String(value)) => Ok(value),
-        Some(_) => Err(invalid(index, name, "expected a string")),
-        None => Err(invalid(index, name, "missing Fact field")),
-    };
-    let fact_type = text("type")?;
-    let id = text("id")?;
-    let data = fields
-        .remove("data")
-        .ok_or_else(|| invalid(index, "data", "missing Fact field"))?;
-    // Map iteration order depends on serde_json's preserve_order feature.
-    if let Some(name) = fields.keys().min() {
-        return Err(invalid(index, name, "unexpected Fact field"));
-    }
-    Ok(Fact::new(fact_type, id, data))
-}
-
-fn invalid(index: usize, name: &str, message: &str) -> Error {
-    let mut path = format!("payload[{index}]");
-    path::field(&mut path, name);
-    Error::new(Code::InvalidMessage, message).at(path)
+    Fact::try_from(item).map_err(|error| {
+        let mut path = format!("payload[{index}]");
+        if let Some(field) = error.field() {
+            path::field(&mut path, field);
+        }
+        Error::new(Code::InvalidMessage, error.message()).at(path)
+    })
 }

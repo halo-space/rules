@@ -12,6 +12,7 @@ mod function;
 mod items;
 mod lexer;
 pub(crate) mod number;
+mod operand;
 mod parser;
 mod path;
 mod scope;

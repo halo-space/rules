@@ -1,12 +1,14 @@
-//! Bounded document decoding and Serde support for business data.
+//! Bounded JSON encoding, document decoding and Serde support for business data.
 
 pub(crate) mod depth;
 mod document;
+mod encode;
 mod key;
 mod reader;
 mod source;
 
 pub(crate) use document::Document;
+pub use encode::encode;
 pub(crate) use reader::Data;
 pub use reader::field;
 use serde_json::Value;

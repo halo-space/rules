@@ -1,4 +1,3 @@
-mod bindings;
 mod command;
 pub(crate) mod compiled;
 mod decision;
@@ -14,7 +13,6 @@ pub(crate) mod raw;
 pub(crate) mod typed;
 mod update;
 
-pub(crate) use bindings::Bindings;
 pub use command::Command;
 pub(crate) use compiled::Compiled;
 pub use decision::Decision;

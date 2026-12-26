@@ -250,3 +250,34 @@ fn invalid_width_reports_once_before_opening_the_batch() -> Result<(), Error> {
     assert_eq!(log.starts.lock().expect("starts").len(), 0);
     Ok(())
 }
+
+#[test]
+fn rejected_records_do_not_publish_routes_or_consume_the_next_items_budget() -> Result<(), Error> {
+    let mut registry = Registry::new();
+    registry.bind("exit", ["next"], |_, message| {
+        Box::pin(async move {
+            if message.payload() == "many" {
+                let emit = Emit::new(Route::new("next")?, Message::new(0));
+                return Ok(Outcome::Emit(vec![emit; 128]));
+            }
+            send(message)
+        })
+    })?;
+    let node = "n".repeat(65_536);
+    let graph = json!({"id":"f","entry":node,"nodes":[{"id":node,"kind":"exit"}]});
+    let mut limits = Limits::default();
+    limits.run.max_output_bytes = 66_000;
+    let runner = Runner::build_with(graph, &registry, limits)?;
+    let log = Arc::new(Log::default());
+    let options = options(2).with_observer(log.clone());
+    let items = runner.batch([Message::new("many"), Message::new(1)], options)?;
+    let results = block_on(items.collect::<Vec<_>>());
+    let error = results[0].as_ref().expect_err("second record");
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
+    assert_eq!((error.node(), error.step()), (Some(node.as_str()), Some(1)));
+    assert!(error.message().contains("output bytes"));
+    assert_eq!(results[1].as_ref().unwrap().completions().len(), 1);
+    assert_eq!(*log.failures.lock().unwrap(), [(Some(0), error.clone())]);
+    assert_eq!(log.routes.lock().unwrap().len(), 2);
+    Ok(())
+}

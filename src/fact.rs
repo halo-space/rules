@@ -1,10 +1,13 @@
-//! Owned execution inputs and borrowed preflight checks.
+//! Named fact records, owned execution inputs and borrowed preflight checks.
 
 mod check;
+mod record;
+mod shape;
 
 use crate::{Error, Fact};
 
 pub use check::Check;
+pub use shape::Shape;
 
 /// Converts a single fact, a vector of facts or a host input into runtime facts.
 pub trait Input {

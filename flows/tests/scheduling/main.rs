@@ -9,6 +9,7 @@ mod batch;
 mod branches;
 mod bytes;
 mod observation;
+mod output;
 mod preflight;
 mod stage;
 

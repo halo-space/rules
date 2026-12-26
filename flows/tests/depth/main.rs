@@ -4,6 +4,7 @@ use serde_json::Value;
 mod entry;
 mod output;
 mod vars;
+mod wire;
 
 const MAX: usize = 127;
 const DEEP: usize = 20_000;

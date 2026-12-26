@@ -21,6 +21,8 @@ mod keys;
 mod runtime;
 #[path = "json/text.rs"]
 mod text;
+#[path = "json/wire.rs"]
+mod wire;
 
 const SOURCE: &str = r#"{"id":"prices","schemaVersion":"1.0","payloads":[
     {"name":"obj","value":{"z":1,"a":2}},{"name":"min","type":"number","value":1.25}],

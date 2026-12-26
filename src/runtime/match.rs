@@ -8,7 +8,8 @@ use crate::limits::Run;
 use crate::model::{compiled, compiled::Predicate};
 
 use super::Context;
-use super::hit::{Bindings, Hit};
+use super::bindings::Row;
+use super::hit::Hit;
 use super::memory::{FactHandle, Memory};
 use budget::{Budget, reserve_bounded};
 use failure::Failure;
@@ -30,7 +31,7 @@ pub(super) struct Stats {
 
 struct Stage<'a, 'rule> {
     pattern: &'rule compiled::Pattern,
-    bindings: &'a [Bindings<'rule>],
+    bindings: &'a [Row<'rule>],
     candidates: &'a [FactHandle],
     memory: &'a Memory,
     max_bindings: usize,
@@ -40,13 +41,7 @@ struct Stage<'a, 'rule> {
 }
 
 impl<'rule> Stage<'_, 'rule> {
-    fn bind(&self, prefix: &Bindings<'rule>, handle: FactHandle) -> Bindings<'rule> {
-        let mut result = prefix.clone();
-        result.insert(&self.pattern.binding, handle);
-        result
-    }
-
-    fn run(&self, budget: &mut Budget) -> Result<Vec<Bindings<'rule>>, Failure> {
+    fn run(&self, budget: &mut Budget) -> Result<Vec<Row<'rule>>, Failure> {
         if let Some(condition) = &self.pattern.condition
             && condition
                 .predicates
@@ -105,9 +100,9 @@ fn match_patterns<'a>(
     max_bindings: usize,
     budget: &mut Budget,
     mut trace: Option<&mut explain::Trace<'a>>,
-) -> Result<Vec<Bindings<'a>>, Error> {
+) -> Result<Vec<Row<'a>>, Error> {
     let memory = &ctx.memory;
-    let mut bindings = vec![Bindings::Empty];
+    let mut bindings = vec![Row::default()];
 
     for (index, pattern) in rule.when.iter().enumerate() {
         let candidates = memory.candidate_handles(&pattern.fact_type);

@@ -5,36 +5,35 @@ use serde_json::Value;
 
 use crate::model::compiled;
 
-/// One candidate or action owns the lazy results. Only the name index and
-/// source declarations are shared with other scopes.
+/// Each candidate or action has its own lazy results. An entry may borrow
+/// immutable input data, but never a value owned by another entry.
 #[derive(Debug)]
 pub(super) struct Slots<'a> {
     vars: &'a compiled::Vars,
-    values: Box<[Entry]>,
+    values: Box<[Entry<'a>]>,
     used: Cell<usize>,
 }
 
 /// The two columns share one allocation. `value` is indexed by source,
 /// while the first `used` entries of `order` record sources in write order.
 #[derive(Debug, Default)]
-struct Entry {
-    value: OnceCell<Value>,
+struct Entry<'a> {
+    value: OnceCell<Cow<'a, Value>>,
     order: Cell<usize>,
 }
 
 /// An unevaluated source held by the evaluator until its expression succeeds.
-pub(super) struct Slot<'a> {
-    pub(super) var: &'a compiled::Var,
-    slots: &'a Slots<'a>,
+pub(super) struct Slot<'eval, 'input> {
+    pub(super) var: &'input compiled::Var,
+    slots: &'eval Slots<'input>,
     index: usize,
 }
 
-impl<'a> Slot<'a> {
+impl<'eval, 'input> Slot<'eval, 'input> {
     #[inline]
-    pub(super) fn store(self, value: Cow<'_, Value>) -> &'a Value {
+    pub(super) fn store(self, value: Cow<'input, Value>) -> &'eval Value {
         let slots = self.slots;
         slots.values[self.index].value.get_or_init(|| {
-            let value = value.into_owned();
             let pos = slots.used.get();
             slots.values[pos].order.set(self.index);
             slots.used.set(pos + 1);
@@ -53,7 +52,7 @@ impl<'a> Slots<'a> {
     }
 
     #[inline]
-    pub(super) fn pending(&self, name: &str) -> Option<Slot<'_>> {
+    pub(super) fn pending(&self, name: &str) -> Option<Slot<'_, 'a>> {
         let index = self.vars.index(name)?;
         if self.values[index].value.get().is_some() {
             return None;
@@ -65,7 +64,7 @@ impl<'a> Slots<'a> {
         })
     }
 
-    pub(super) fn get(&self, name: &str) -> Option<&Value> {
+    pub(super) fn get(&self, name: &str) -> Option<&Cow<'a, Value>> {
         self.values[self.vars.index(name)?].value.get()
     }
 

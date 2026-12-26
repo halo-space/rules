@@ -59,6 +59,11 @@ fn extra_keys_use_the_same_escaping_as_definition_fields() {
     let runner = runner();
     for (key, path) in [
         ("z", "payload[1].z"),
+        ("true", "payload[1].true"),
+        (
+            "$serde_json::private::Number",
+            r#"payload[1]["$serde_json::private::Number"]"#,
+        ),
         ("", r#"payload[1][""]"#),
         ("0", r#"payload[1]["0"]"#),
         ("bad.key", r#"payload[1]["bad.key"]"#),
@@ -162,4 +167,30 @@ fn malformed_batch_item_skips_rule_work_and_preserves_the_fact_index() {
     snapshot(results[0].as_ref().unwrap_err(), "payload[1].id");
     assert!(results[1].is_ok() && results[2].is_ok());
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn a_later_positional_record_precedes_admission_and_observation() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let runner = build(decision::Factory::default().with_observer(move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        rules::observer::Collector::new()
+    }));
+    let first = json!({"type":"order","id":"a","data":null});
+    let input = Message::new(json!([first, ["order", "b", {}]]));
+    let error = block_on(runner.run(input)).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidMessage);
+    assert!(snapshot(&error, "payload[1]").source().is_none());
+    assert!(std::error::Error::source(&error).is_none());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    let error = block_on(runner.run(Message::new(json!([first])))).unwrap_err();
+    assert_eq!(error.code(), Code::ComponentExecution);
+    let info = snapshot(&error, "payload[0].data");
+    let original = cause(&error);
+    assert_eq!(original.code(), rules::error::Code::InvalidFact);
+    assert_eq!(original.path(), Some("facts[0].data"));
+    assert_eq!(info.source(), Some(&original.info()));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }

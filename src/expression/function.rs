@@ -5,8 +5,8 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::ast::Builtin;
+use super::is_identifier;
 use super::value::eval_error;
-use super::{builtins, calls::Calls, is_identifier};
 use crate::{Error, error::Code};
 
 type Callback = dyn Fn(&[Value]) -> Result<Value, String> + Send + Sync;
@@ -90,16 +90,11 @@ impl Function {
             Self::Custom(f) => f.arity,
         }
     }
+}
 
-    pub(super) fn call(&self, args: &[Value], calls: &Calls) -> Result<Value, Error> {
-        match self {
-            Self::Builtin(f) => builtins::call(*f, args),
-            Self::Custom(f) => {
-                calls.reserve()?;
-                let result = (f.call)(args)
-                    .map_err(|message| eval_error(format!("function `{}`: {message}", f.name)))?;
-                calls.charge(result)
-            }
-        }
+impl Custom {
+    pub(super) fn call(&self, args: &[Value]) -> Result<Value, Error> {
+        (self.call)(args)
+            .map_err(|message| eval_error(format!("function `{}`: {message}", self.name)))
     }
 }

@@ -383,3 +383,51 @@ and allocator instrumentation.
 - **WHEN** a condition reads one variable out of many and then changes candidate
 - **THEN** only that initialized result requires removal
 - **AND** a fully skipped condition leaves no results to clear
+
+### Requirement: Field storage does not multiply input data
+
+Storing independent reads of the same immutable JSON field SHALL NOT copy
+the field payload per variable. Slot bookkeeping MAY grow with the number of
+distinct declarations. Measurements SHALL separate input construction and
+compilation from execution and compare allocation peaks with an alias control.
+
+#### Scenario: Many declarations read a large string
+
+- **WHEN** a predicate requests 48 distinct variable paths to the same 64 KiB input string
+- **THEN** the evaluator stores the input by reference without retaining 48 copies of its bytes
+- **AND** original expression inspection and all observable outcomes are preserved
+
+### Requirement: Bounded storage for sibling bindings
+
+A group of sibling matches SHALL share the existing prefix without copying
+its full set of names and handles per child. Releasing a long prefix SHALL
+use bounded call stack space including on failure.
+
+#### Scenario: A wide prefix followed by a large fan-out
+
+- **WHEN** 64 names precede a stage matching 1,024 candidates under first policy
+- **THEN** the matcher keeps the prefix once and a constant amount of row storage per sibling
+- **AND** a host benchmark compares execution allocations and latency with narrow and all-policy controls
+
+### Requirement: List argument measurement
+
+A host-side benchmark SHALL measure complete list calls with input creation
+outside the measurement and separate timing and allocation runs.
+
+#### Scenario: Compare builtin costs
+
+- **WHEN** measuring list.length and list.contains on matching inputs before and after an optimization
+- **THEN** include first hits, last hits, misses and a membership operator control
+- **AND** report allocation calls, peak live byte increases and latency under default and high-precision ordered JSON
+
+### Requirement: Join miss measurement
+
+Host measurements SHALL isolate allocations, peak live heap growth and
+elapsed time of joins with missed index buckets and unused variables.
+
+#### Scenario: Repeated empty buckets
+
+- **WHEN** 1,024 prefixes probe one candidate with no matching keys
+- **THEN** increasing unused variable declarations from zero to 128 adds no per-prefix slot allocations
+- **AND** the matcher records exactly 1,025 candidate visits
+- **AND** the comparison includes successful lookups, wide prefixes and ordered scan controls

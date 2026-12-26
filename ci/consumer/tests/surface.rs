@@ -336,3 +336,33 @@ fn variable_bytes_use_the_inner_map_and_report_the_entry() -> Result<(), Box<dyn
     assert!(!info.message().contains("tenant"));
     Ok(())
 }
+
+#[test]
+fn output_limit_matches_the_returned_json() -> Result<(), Box<dyn std::error::Error>> {
+    let mut registry = Registry::new();
+    registry.bind("echo", [], |_, message| {
+        Box::pin(async move { Ok(Outcome::Complete(message)) })
+    })?;
+    let graph = r#"{"id":"a\nb","entry":"end","nodes":[{"id":"end","kind":"echo"}]}"#;
+    let input: Message = serde_json::from_str(
+        r#"{"payload":{"$serde_json::private::Number":"42","n":18446744073709551617},"metadata":{"tenant":"北"}}"#,
+    )?;
+    let mut limits = flows::Limits::default();
+    assert_eq!(limits.run.max_output_bytes, 32 * 1024 * 1024);
+    let output = pollster::block_on(Runner::build(graph, &registry)?.run(input.clone()))?;
+    let bytes = serde_json::to_vec(&output)?.len();
+    limits.run.max_output_bytes = bytes;
+    let runner = Runner::build_with(graph, &registry, limits)?;
+    assert_eq!(runner.limits().max_output_bytes, bytes);
+    assert_eq!(pollster::block_on(runner.run(input.clone()))?, output);
+    limits.run.max_output_bytes -= 1;
+    let runner = Runner::build_with(graph, &registry, limits)?;
+    runner.check(&input)?;
+    let error = pollster::block_on(runner.run(input)).expect_err("one byte over");
+    let info: flows::error::Info = serde_json::from_slice(&serde_json::to_vec(&error.info())?)?;
+    assert_eq!(info, error.info());
+    assert_eq!(info.code(), FlowCode::ResourceLimitExceeded);
+    assert_eq!(info.path(), Some("$"));
+    assert!(info.message().contains("output bytes"));
+    Ok(())
+}

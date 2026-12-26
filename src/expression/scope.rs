@@ -6,11 +6,15 @@ use serde_json::Value;
 
 use super::Budget;
 use super::ast::Path;
+use super::operand::Operand;
 use super::path::{Node, Presence};
 use super::slots::{Slot, Slots};
 use crate::Error;
 use crate::Fact;
-use crate::model::{Bindings, compiled};
+use crate::model::compiled;
+
+mod facts;
+use facts::Facts;
 
 #[derive(Debug)]
 pub(crate) struct Scope<'a> {
@@ -18,7 +22,7 @@ pub(crate) struct Scope<'a> {
     values: Cow<'a, HashMap<String, Value>>,
     // Only immutable inputs outliving the scope can occupy this slot.
     checked: Cell<Option<&'a Value>>,
-    facts: Bindings<'a, &'a Fact>,
+    facts: Facts<'a>,
     slots: Option<Slots<'a>>,
 }
 
@@ -28,14 +32,19 @@ impl<'a> Scope<'a> {
             budget,
             values: Cow::Owned(HashMap::new()),
             checked: Cell::new(None),
-            facts: Bindings::Empty,
+            facts: Facts::default(),
             slots: None,
         }
     }
 
-    pub(crate) fn with(payloads: &'a HashMap<String, Value>, budget: &'a Budget) -> Self {
+    pub(crate) fn with(
+        payloads: &'a HashMap<String, Value>,
+        budget: &'a Budget,
+        width: usize,
+    ) -> Self {
         Self {
             values: Cow::Borrowed(payloads),
+            facts: Facts::new(width),
             ..Self::new(budget)
         }
     }
@@ -68,45 +77,38 @@ impl<'a> Scope<'a> {
         self.slots = vars.map(Slots::new);
     }
 
-    pub(super) fn pending(&self, path: &Path) -> Option<Slot<'_>> {
+    pub(super) fn pending(&self, path: &Path) -> Option<Slot<'_, 'a>> {
         self.slots.as_ref()?.pending(&path.root)
     }
 
-    fn input(&self, name: &str) -> Option<Node<'a>> {
+    fn root(&self, name: &str) -> Option<Node<'_, 'a>> {
         if let Some(fact) = self.facts.get(name) {
             return Some(Node::Fact(fact));
         }
-        match self.values {
-            Cow::Borrowed(values) => values.get(name).map(Node::Json),
-            Cow::Owned(_) => None,
+        let payload = match &self.values {
+            Cow::Borrowed(values) => values.get(name).map(Node::Input),
+            Cow::Owned(values) => values.get(name).map(Node::Local),
+        };
+        payload.or_else(|| {
+            Some(match self.slots.as_ref()?.get(name)? {
+                Cow::Borrowed(value) => Node::Input(value),
+                Cow::Owned(value) => Node::Local(value),
+            })
+        })
+    }
+
+    pub(super) fn read(&self, path: &Path) -> Result<Operand<'_, 'a>, Error> {
+        let node = match self.root(&path.root) {
+            Some(root) => root.walk(path)?,
+            None => None,
+        };
+        if let Some(Node::Input(array @ Value::Array(_))) = node {
+            return self.array(array);
         }
-    }
-
-    fn local(&self, name: &str) -> Option<Node<'_>> {
-        let value = match &self.values {
-            Cow::Owned(values) => values.get(name),
-            Cow::Borrowed(_) => None,
-        };
-        value
-            .or_else(|| self.slots.as_ref()?.get(name))
-            .map(Node::Json)
-    }
-
-    pub(super) fn read(&self, path: &Path) -> Result<Cow<'_, Value>, Error> {
-        let node = if let Some(root) = self.input(&path.root) {
-            match root.walk(path)? {
-                Some(Node::Json(array @ Value::Array(_))) => return self.array(array),
-                other => other,
-            }
-        } else if let Some(root) = self.local(&path.root) {
-            root.walk(path)?
-        } else {
-            None
-        };
         Node::read(node, self.budget.values)
     }
 
-    fn array(&self, value: &'a Value) -> Result<Cow<'a, Value>, Error> {
+    fn array(&self, value: &'a Value) -> Result<Operand<'_, 'a>, Error> {
         // Per-value limits are fixed. Argument and array construction still pay separately.
         if self
             .checked
@@ -116,12 +118,11 @@ impl<'a> Scope<'a> {
             self.budget.values.check(value)?;
             self.checked.set(Some(value));
         }
-        Ok(Cow::Borrowed(value))
+        Ok(Operand::Input(value))
     }
 
     pub(super) fn presence(&self, path: &Path) -> Presence {
-        self.input(&path.root)
-            .or_else(|| self.local(&path.root))
+        self.root(&path.root)
             .map_or(Presence::Missing, |node| node.presence(path))
     }
 }

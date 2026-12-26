@@ -2,6 +2,18 @@
 
 ## 版本迁移
 
+### halo-rules 0.13.0 与 halo-flows 0.11.0
+
+从 `halo-rules 0.12.0` 和 `halo-flows 0.10.0` 升级时，请检查事实输入的 JSON 结构、完整响应的大小和跨进程发送的嵌套深度。两个包的最低 Rust 版本仍为 1.97.0。
+
+规则引擎借用变量读取的不可变字段和内置列表函数的参数，关联匹配共享绑定前缀，索引未命中时跳过作用域分配。各场景的分配次数、峰值内存和延迟对比见[性能记录](history/benchmarks.md)。
+
+新增可选的 [`rules::json::encode(&record, max_bytes)`](api.md#json-信封深度)。跨进程发送规则或 Flow 数据时，传入包含宿主外壳的完整记录，成功后使用返回的紧凑字节。超过默认解码器 127 层容器或宿主字节限额时停止发送。本地预检、执行、释放和原有 JSON 格式不变。见[发送示例](../flows/examples/wire.rs)。
+
+`halo-rules` 收紧了 [`Fact` 解码](api.md#运行数据往返)。将 `["order","a",{}]` 改成 `{"type":"order","id":"a","data":{}}`。请同步检查独立事实、事实列表、`Decision.facts` 和包含 `Fact` 的宿主结构体。原有具名对象的序列化格式保持不变，列表外层和业务字段仍可使用数组。Flow 决策节点沿用原来的[字段路径与错误来源](error-contract.md#决策节点输入)。
+
+`halo-flows` 增加 [`limits::Run::max_output_bytes`](api.md#flow-输出字节)，默认每项 32 MiB。使用完整结构体字面量时需补全该字段或使用 `..Default::default()`。输出含大量长节点名或路由的流程可能触发新限制，可按宿主可接受的完整响应大小配置。原消息和缓冲限额、`Completion` 与 `Output` 的 JSON 结构保持不变。
+
 ### halo-rules 0.12.0 与 halo-flows 0.10.0
 
 从 `halo-rules 0.11.0` 和 `halo-flows 0.9.0` 升级时，请检查移出 `Fact` 字段的代码、业务 JSON 中的重复键和条件错误路径。两个包的最低 Rust 版本仍为 1.97.0。
@@ -142,10 +154,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.12.0](https://crates.io/crates/halo-rules/0.12.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.10.0](https://crates.io/crates/halo-flows/0.10.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.13.0](https://crates.io/crates/halo-rules/0.13.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.11.0](https://crates.io/crates/halo-flows/0.11.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.12.0"`。两个包分别包含源码、示例、测试、基准和 README。
+上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.13.0"`。两个包分别包含源码、示例、测试、基准和 README。
 
 - [能力矩阵](capabilities.md)说明可用功能与宿主职责。
 - [计划生命周期](plan-lifecycle.md)说明切换、失效和旧请求排空。

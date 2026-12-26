@@ -2,21 +2,23 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::budget::Budget;
+use super::{Row, budget::Budget};
 use crate::Error;
 use crate::expression::Bounds;
 use crate::model::compiled::Lookup;
-use crate::runtime::hit::Bindings;
 use crate::runtime::memory::{FactHandle, Memory};
 
 mod key;
+mod probe;
 use key::{Key, Kind};
+use probe::Probe;
 
 pub(super) struct Index<'a> {
     fields: &'a [Lookup],
     memory: &'a Memory,
     bounds: Bounds,
     state: State<'a>,
+    probe: Probe<'a>,
 }
 
 enum State<'a> {
@@ -43,6 +45,7 @@ impl<'a> Index<'a> {
             memory,
             bounds,
             state: State::Empty,
+            probe: Probe::new(),
         };
         let Some((&first, rest)) = candidates.split_first() else {
             return Ok(Some(index));
@@ -80,18 +83,18 @@ impl<'a> Index<'a> {
         })
     }
 
-    pub(super) fn candidates(&self, bindings: &Bindings<'_>) -> Option<&[FactHandle]> {
+    /// None requests the ordered scan. An empty slice is a proven miss.
+    pub(super) fn candidates(&mut self, prefix: &Row<'a>) -> Option<&[FactHandle]> {
         match &self.state {
             State::Empty => Some(&[]),
             State::Ready { shape, buckets } => {
-                let key = Parts::read(self.fields, |field| {
-                    let fact = self.memory.fact(bindings.get(&field.binding)?)?;
-                    Key::read(fact, &field.previous, self.bounds)
-                })?;
+                let key = self
+                    .probe
+                    .read(prefix, self.fields, self.memory, self.bounds)?;
                 if !key.matches(shape) {
                     return None;
                 }
-                Some(buckets.get(&key).map(Vec::as_slice).unwrap_or_default())
+                Some(buckets.get(key).map(Vec::as_slice).unwrap_or_default())
             }
         }
     }

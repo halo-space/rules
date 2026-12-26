@@ -9,6 +9,7 @@
 | 能力 | 所属 | 公开入口 | 边界 |
 | --- | --- | --- | --- |
 | JSON 定义准入 | 两个库 | `json::decode`、`Engine::build`、`Compiler::compile`、`Runner::build` | [借用原文](api.md#json-文本准入)先检查字节再解析。已有值共用结构、紧凑字节检查与排序 |
+| JSON 发送检查 | `halo-rules` | `json::encode` | 借用规则、Flow 或宿主记录，按[完整信封](api.md#json-信封深度)限制深度和紧凑字节数，宿主负责收发 |
 | 规则校验、检查和计划查看 | `halo-rules` | `Compiler::validate`、`Engine::check`、`Engine::inspect` | [规则预检](api.md#规则输入)可借用单条事实或整组切片，不执行规则动作 |
 | 无状态规则执行 | `halo-rules` | `Engine::execute` | 每次执行独立创建 Memory 和预算 |
 | policy、assign、event、invoke | `halo-rules` | Rule IR 和 `Decision` | invoke 只生成 `commands`，不执行副作用 |
@@ -16,7 +17,7 @@
 | 编译限制与计划缓存 | `halo-rules` | `Compiler::with_limits`、`Compiler::compile_cached` | 缓存只按编译配置区分，注册宿主函数后跳过缓存 |
 | 错误信封 | `halo-rules` | `Error::info` | 由宿主决定传输与记录方式 |
 | 观察和解释 | `halo-rules` | `Observer`、`Engine::explain` | 详细链路交给宿主观察器或 `tracing` |
-| Flow 限制 | `halo-flows` | `Runner::build_with`、`Runner::limits` | [编译与运行限制](api.md#限制配置)独立于规则节点，[变量字节](api.md#flow-变量字节)按输入单独计量 |
+| Flow 限制 | `halo-flows` | `Runner::build_with`、`Runner::limits` | [编译与运行限制](api.md#限制配置)独立于规则节点，[变量](api.md#flow-变量字节)和[完整输出](api.md#flow-输出字节)按批次中的每项单独计量 |
 | Flow DAG、组件注册和路由 | `halo-flows` | `Registry::bind`、`Registry::register`、`Runner::build` | 组件由宿主实现，默认串行 |
 | Flow 预检、批量和有界并发 | `halo-flows` | `Runner::check`、`Runner::check_batch`、`Runner::batch`、`run::Input`、`run::View`、`run::Check`、`run::Options` | [单条与批量预检](api.md#flow-输入)均可借用消息和变量，批量逐项按需检查，执行窗口有界，结果按输入顺序返回 |
 | 显式汇聚和 Decision 节点 | `halo-flows` | `join`、`decision::Factory` | 汇聚来源显式声明，规则错误保留 `source()` |

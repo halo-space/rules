@@ -8,7 +8,7 @@
 |---|---|
 | 编译和执行 | `Engine`, `Compiler` |
 | 执行前预检 | `Engine::check`, `Engine::check_batch`, `Engine::limits`, `fact::Check` |
-| 输入事实 | `Fact`, `fact::Input` |
+| 输入事实 | `Fact`, `Fact::try_from`, `fact::Shape`, `fact::Input` |
 | 决策结果 | `Decision`, `Matched`, `Event`, `Update`, `Command`, `FactRef`, `Stats` |
 | 策略和模式 | `Policy`, `Mode` |
 | 错误 | `Error`, `error::Info`, `error::Code`, `error::Phase`, `error::Location` |
@@ -17,6 +17,7 @@
 | 解释 | `Engine::explain`, `explain::Report`, `explain::Failure`, `explain::Step`, `explain::Rule`, `explain::Pattern`, `explain::Reason` |
 | 缓存 | `Compiler::compile_cached`, `Cache`, `Cache::clear` |
 | JSON 文档 | `json::decode`, `json::Source` |
+| 发送完整 JSON | [`json::encode`](#json-信封深度) |
 | Serde 业务字段 | [`json::field`](#运行数据往返) |
 
 `Compiler` 持有 `Limits` 和宿主函数，`Engine` 持有只读计划与生效限制，`Cache` 只管理可复用的计划。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
@@ -37,6 +38,8 @@
 
 ### 运行数据往返
 
+单个 `Fact`、`Vec<Fact>`、`Decision.facts` 和 Flow 决策节点的每条记录都使用[具名事实对象](rule-ir-schema.md#事实与匹配)。已有完整的 `Value` 时，`Fact::try_from(value)` 直接接管三个字段，避免复制或重新解码 `data`。结构错误返回 [`fact::Shape`](../src/fact/shape.rs)。`field()` 返回原始字段名，整条记录不是对象时返回 `None`。类型和 ID 的空白检查、身份唯一性、数据对象要求和资源预算由引擎负责。
+
 直接把原文解码成 `Fact`、`Decision`、`Message`、`Vars`、`Completion` 或 `Output`。解码器在事实数据、事件载荷、赋值结果、命令参数、消息载荷、元数据和变量中都保留字面键。启用 `serde_json/arbitrary_precision` 后，`{"$serde_json::private::Number":"21"}` 仍是对象，旁边的数字仍按数字读回。重复的业务键会报错，包括转义后重名的键。
 
 ```rust
@@ -48,6 +51,31 @@ assert_eq!(fact.data["$serde_json::private::Number"], "21");
 宿主自定义结构体的 `serde_json::Value` 字段可以标注 `#[serde(deserialize_with = "rules::json::field")]`。该回调只读取当前字段，不对整份文档排序或计费。对象顺序遵循 `serde_json` 的 `preserve_order` 配置。需要限制文档字节和深度时用 `json::decode`。宿主应在反序列化前限制传输大小，执行时仍会检查各项资源预算。
 
 往返保证针对 JSON 数据类型与值。空白、转义写法和对象成员顺序可能变化。已有完整 `Value` 可以用 `serde_json::from_value` 转换。若中间步骤已将业务对象转成数字或丢失数位，后续无法还原。见[外部往返测试](../ci/consumer/tests/json/runtime.rs)。
+
+### JSON 信封深度
+
+跨进程发送时，把**最终发送的整个对象或数组**传给 `rules::json::encode`，成功后直接发送返回的字节。接收端在读取时独立限制报文大小，再用 `serde_json::from_slice` 解码成约定类型。若编码后又添加 JSON 包装，深度和字节数都会变化，需要按最终结构重新检查。
+
+```rust
+let bytes = rules::json::encode(&output, max_bytes)?;
+let received: flows::Output = serde_json::from_slice(&bytes)?;
+```
+
+默认 `serde_json` 文本解码器允许沿任一路径最多 127 层容器，包含最外层对象或数组。空容器计一层，标量和键名计零层，兄弟字段取最大深度。表中业务值的根容器也计一层。下列上限只描述传输深度，仍须满足字段结构、执行预算和字节限制。
+
+| 发送的记录与业务字段 | 外层容器数 | 业务值最多层数 |
+| --- | ---: | ---: |
+| `Fact.data`、`Message.payload` | 1 | 126 |
+| `[Fact]` 中的 `data`、`Message.metadata[key]`、`Vars.variables[key]` | 2 | 125 |
+| `Decision` 中的 `facts[i].data`、`events[i].payload`、`commands[i].args`、`updates[i].value` | 3 | 124 |
+| `Completion.message.payload` | 2 | 125 |
+| `Completion.message.metadata[key]` | 3 | 124 |
+| `Output.completions[i].message.payload` | 4 | 123 |
+| `Output.completions[i].message.metadata[key]` | 5 | 122 |
+
+例如，127 层的 payload 可以本地执行。单独发 `Message` 时它已达到 128 层，发送检查会拒绝。若宿主用 `{"output": ...}` 包装 `Output`，payload 最多 122 层。检查按实际编码结构进行，所有数组元素和宿主字段都计入。见[发送示例](../flows/examples/wire.rs)和[临界值对照](../ci/consumer/tests/json/wire.rs)。
+
+`encode` 借用记录，按原顺序生成紧凑 UTF-8，不排序、不截断。它只在宿主调用时检查完整信封，失败时保留原记录，见[编码错误](error-contract.md#json-发送检查)。`json::decode` 用于读取和规范化文档。业务记录仍按[运行数据往返](#运行数据往返)解码。宿主负责协议、收发、类型匹配和自定义序列化逻辑。
 
 ### 构建与校验
 
@@ -162,7 +190,7 @@ let results = runner.batch(inputs, Options::new())?.collect::<Vec<_>>().await;
 
 当前源码对每个 `Fact.data` 单独检查 127 层结构上限。根对象计一层，嵌套的数组与对象各加一层，标量不增加层数。外部事实数组和 `Fact` 包装不计入。`assign` 把目标所在的容器层数与新值的深度相加，超过上限时拒绝写入。`i.x` 与 `i.data.x` 都只包含一层父对象。
 
-每个 `event.payload` 和 `invoke.args` 也各自最多 127 层，根对象计一层。嵌入[完整表达式](expression-language.md#模板)时，包含该字段的对象和数组都要计入。外层事件、命令、集合和 `Decision` 不计入这个上限。宿主读取完整信封时还要为外层结构预留深度。决策节点把完整决策作为消息传递时，仍对整个消息的 payload 执行 [Flow 消息深度](#flow-消息深度)检查。
+每个 `event.payload` 和 `invoke.args` 也各自最多 127 层，根对象计一层。嵌入[完整表达式](expression-language.md#模板)时，包含该字段的对象和数组都要计入。外层事件、命令、集合和 `Decision` 不计入这个上限。[跨进程发送](#json-信封深度)时还要为外层结构预留深度。决策节点把完整决策作为消息传递时，仍对整个消息的 payload 执行 [Flow 消息深度](#flow-消息深度)检查。
 
 结构上限独立于 `run.max_value_depth`。例如把求值深度设为 2 后，一份包含 3 层业务数据的事实仍可通过预检。读取其中的标量可以成功，读取超过求值深度的完整对象才会失败。超限时的来源路径见[错误与控制](error-contract.md#规则数据深度)。
 
@@ -172,7 +200,7 @@ let results = runner.batch(inputs, Options::new())?.collect::<Vec<_>>().await;
 
 ### Flow 消息深度
 
-`payload` 和 `metadata` 的每个值各自最多 127 层。数组和对象各计一层，空容器也计入，标量为零层。`Message` 外壳和 `metadata` 键表不占层数。入口、组件输出、并发暂存和汇聚结果共用此上限。汇聚会多包一层数组，因此 126 层的输入可以汇聚，127 层的输入会在汇聚时[报错](error-contract.md#flow-消息深度)。原样传递的 metadata 不会多计一层。完整消息仍按紧凑编码计费，宿主解析整个 JSON 信封时还需遵守解析器自身的限制。
+`payload` 和 `metadata` 的每个值各自最多 127 层。数组和对象各计一层，空容器也计入，标量为零层。`Message` 外壳和 `metadata` 键表不占层数。入口、组件输出、并发暂存和汇聚结果共用此上限。汇聚会多包一层数组，因此 126 层的输入可以汇聚，127 层的输入会在汇聚时[报错](error-contract.md#flow-消息深度)。原样传递的 metadata 不会多计一层。完整消息仍按紧凑编码计费，跨进程传输时还要检查[完整信封深度](#json-信封深度)。
 
 同一条不可变消息及其克隆可以复用已核准的编码长度。每次准入仍按当前上限检查，暂存和缓冲独立计费，扇出到多个目标按份数预留。重新构造、反序列化和汇聚产生的新消息都要重新检查。见[计费回归](../flows/tests/scheduling/bytes.rs)。
 
@@ -192,6 +220,18 @@ let results = runner.batch(inputs, Options::new())?.collect::<Vec<_>>().await;
 
 宿主在解码前限制原始请求大小，构造变量时限制键数量，并控制上游预取、同时运行的窗口数、组件复制和结果保留。框架接收的是已分配的值。相同编码长度下，键越多，实际内存可能越大，详见[窗口测量](benchmarks.md#flow-变量窗口)。
 
+### Flow 输出字节
+
+`limits.run.max_output_bytes` 限制每次执行返回的完整 `Output`，默认 32 MiB。按 `serde_json::to_vec(&output)` 的紧凑 UTF-8 长度计算，包含流程 ID、最终统计、数组和对象标点、每条完成记录的标签、节点名、可选路由和消息。字符串按转义后长度计算。刚好达限时通过。
+
+```rust
+let mut limits = flows::Limits::default();
+limits.run.max_output_bytes = 2 * 1024 * 1024;
+let runner = flows::Runner::build_with(graph, &registry, limits)?;
+```
+
+`check` 和 `check_batch` 只检查输入。执行按[完成记录和最终外层字段](error-contract.md#flow-输出字节)分两步计费，批量每项单独计算。并发暂存和缓冲仍使用 `max_buffer_bytes`，完成消息在缓冲和输出两个维度各计一次。解释步骤、组件分配、错误信封、宿主持有的结果和额外传输包装由宿主管理。见[外部接入测试](../ci/consumer/tests/surface.rs)。
+
 ## 限制配置
 
 两个库各有一个 `Limits`，类型互相独立。宿主从 `Limits::default()` 开始，只修改关心的字段。
@@ -199,7 +239,7 @@ let results = runner.batch(inputs, Options::new())?.collect::<Vec<_>>().await;
 | 构建入口 | `limits.compile` | `limits.run` |
 |---|---|---|
 | `rules::Compiler::with_limits(limits)` | [定义、表达式与静态值](../src/limits/compile.rs) | [输入、求值、匹配与决策](../src/limits/run.rs) |
-| `flows::Runner::build_with(graph, &registry, limits)` | [定义字节、节点与边](../flows/src/limits/compile.rs) | [消息、变量、缓冲、步数、并发与完成数](../flows/src/limits/run.rs) |
+| `flows::Runner::build_with(graph, &registry, limits)` | [定义字节、节点与边](../flows/src/limits/compile.rs) | [消息、变量、缓冲、输出、步数、并发与完成数](../flows/src/limits/run.rs) |
 
 ```rust
 let mut limits = rules::Limits::default();

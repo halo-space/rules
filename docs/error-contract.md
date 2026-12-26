@@ -51,6 +51,12 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 
 回归检查覆盖[规则定义与缓存](../tests/definition.rs)、[Flow 定义与图校验](../flows/tests/definition.rs)和[外部消费端的信封往返](../ci/consumer/tests/api.rs)。
 
+## JSON 发送检查
+
+[`rules::json::encode`](api.md#json-信封深度) 对规则、Flow 和宿主包装统一返回 `rules::Error`。深度和字节超限的错误码为 `ResourceLimitExceeded`，`location.phase` 为 `limit`，`location.path` 为 `JSON depth` 或 `JSON bytes`，没有业务字段 `path`、规则或节点位置。可用 `error.info()` 传递该诊断。
+
+按实际编码顺序报告首错。进入容器时先检查深度，第 128 层在写入开头分隔符前失败。每次写入前检查累计紧凑字节数，等于上限时通过。若先前的写入已超限，返回字节错误。序列化失败或使用绕过容器检查的原始 JSON 片段时返回 `InvalidJson`。失败时不会返回部分字节。见[首错与安全释放测试](../tests/wire.rs)。
+
 ## 规则事实预检
 
 规则单条预检、批量预检的每一项与执行共用[切片校验](../src/runtime/input.rs)。借用已有事实时直接从数量检查开始。宿主类型先执行 `into_facts`，转换失败保留宿主指定的路径，未指定时为 `facts`，阶段为 `fact`。
@@ -68,14 +74,14 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 | 失败位置 | Flow `path` | `source.path` |
 |---|---|---|
 | 输入不是数组 | `payload` | 无 |
-| 第二项不是对象 | `payload[1]` | 无 |
+| 第二项不是对象，包括位置数组 | `payload[1]` | 无 |
 | 第二项缺少 `id` 或 `id` 不是字符串 | `payload[1].id` | 无 |
 | 第二项多出 `bad.key` 字段 | `payload[1]["bad.key"]` | 无 |
 | 第二项与前一项的类型和 ID 重复 | `payload[1].id` | `facts[1].id` |
 | 第二项的 `data` 不是对象或超过事实字节限制 | `payload[1].data` | `facts[1].data` |
 | `max_facts = 1` 时收到第二项 | `payload[1]` | `facts[1]` |
 
-节点按数组顺序解码具名对象。每条依次检查 `type`、`id`、`data` 是否存在以及前两项的字符串类型，再按键名字典序报告首个额外字段。格式错误在创建规则观察器前返回 `InvalidMessage`。以下是第二条缺少 `id` 时的 `error.info()` 快照。
+节点按数组顺序调用 [`Fact::try_from`](../src/fact/record.rs) 解码具名对象。若前一项的 `data` 为 `null`，后一项为位置数组，先报告后一项的结构错误。所有记录结构通过后，引擎才检查前一项的 `data`。每条依次检查 `type`、`id`、`data` 是否存在以及前两项的字符串类型，再按键名字典序报告首个额外字段。格式错误在创建规则观察器前返回 `InvalidMessage`。以下是第二条缺少 `id` 时的 `error.info()` 快照。
 
 ```json
 {
@@ -136,6 +142,17 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 并发组的暂存额度与保留消息的缓冲额度分别检查，均使用 `max_buffer_bytes`。`Complete` 按一条消息计费，`Emit` 只在整批消息均通过深度和单条字节检查后计入组总数。若末尾消息非法，之前的有效前缀也不计入。即使前缀已超过组上限，仍按原来的单条错误顺序处理。
 
 有效回复合计超过上限时，`ResourceLimitExceeded` 中的 `staged bytes` 优先于单个节点的错误。`node` 和 `step` 指向本组首个逻辑步骤，`actual` 是所有有效回复的总字节数，与完成顺序无关。算术溢出时显示 `usize::MAX`。已接纳任务继续收尾，本组不分发消息。刚好达限时按逻辑顺序处理各回复，分发仍受缓冲限额约束。见[并发回归](../flows/tests/scheduling/stage.rs)。
+
+## Flow 输出字节
+
+[完整输出预算](api.md#flow-输出字节)超限时返回 `ResourceLimitExceeded`，资源名为 `output bytes`。同一批次中的其他项可继续执行。错误有两个位置。
+
+| 检查时机 | 位置 | `actual` |
+|---|---|---|
+| 按逻辑顺序提交完成记录 | 当前 `node` 和 `step` | 包含本条在内的全部记录与记录间逗号 |
+| 汇聚完整性检查通过后生成结果 | `path` 为 `$`，无节点和步号 | 加上流程 ID、最终统计和外层标点后的完整大小 |
+
+完成数、消息深度、消息字节和缓冲检查均先于该条记录的输出检查。溢出时显示 `usize::MAX`。被拒绝的出口不会触发 `on_route`。已送达的通知保留，执行以一次 `on_error` 结束，不返回部分结果。见[边界测试](../flows/tests/scheduling/output.rs)和[观察器测试](../flows/tests/scheduling/observation.rs)。
 
 ## Flow 消息深度
 

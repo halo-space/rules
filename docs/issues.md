@@ -1,5 +1,40 @@
 # Rules 与 Flow 问题清单
 
+## 已完成 · 0.12.0 与 0.10.0 发布后复查
+
+基线 `3bd9712`。本轮 7 项改动纳入 [`halo-rules 0.13.0` 和 `halo-flows 0.11.0`](release.md#halo-rules-0130-与-halo-flows-0110)，按进程资源风险、执行成本、接入一致性和局部性能排序。初查样本使用 macOS arm64、Rust 1.101.0、调试构建，开启 `serde_json/arbitrary_precision` 与 `preserve_order`。输入和执行器提前创建，使用[宿主分配计数器](../ci/resource-bench/src/meter.rs)测一次执行相对起点的堆分配峰值。数字用于复现问题，不代表进程 RSS 或跨机器性能承诺。
+
+### P0 · 输出资源边界
+
+- [x] **P0.1 Flow 输出字节**　原先单节点 ID 长 65,536 字节，向无下游的 `out` 返回 128 条 payload 为 `null` 的消息。消息合计 3,840 字节，恰好用完缓冲预算，运行时仍复制 128 份节点 ID，输出达到 8,399,692 字节。现在 [`max_output_bytes`](api.md#flow-输出字节) 默认每项 32 MiB。[输出预算](../flows/src/output/budget.rs)复用消息长度，先检查完成记录再复制节点名，最后核对完整结果，缓冲和暂存口径不变。见[边界测试](../flows/tests/scheduling/output.rs)、[批量隔离](../flows/tests/scheduling/observation.rs)和[迁移说明](release.md#halo-rules-0130-与-halo-flows-0110)。
+
+  保持上述 128 条消息和缓冲设置，完整预算等于 8,399,692 字节时返回原结果，少 1 字节时在 `$` 报错。设为 4,096 字节时，第一条记录在第 1 步被拒绝，执行峰值从原先成功时的 8,426,928 降到拒绝时的 196,668 字节，仍包含错误上下文。另用默认配置发出 520 条消息，已发布的 `halo-flows 0.10.0` 返回 34,123,516 字节。当前工作区在记录累计到 33,598,463 字节时返回 `ResourceLimitExceeded`，上限为 33,554,432 字节。
+
+### P1 · 规则执行内存
+
+- [x] **P1.1 变量重复取值**　初查时，48 个变量分别读取同一 64 KiB 的 `o.text`，峰值为 3,150,061 字节，改成引用首个变量时为 66,109 字节。现在[求值器](../src/expression/operand.rs)让[变量槽](../src/expression/slots.rs)借用不可变事实和静态 `payloads` 的 JSON 字段。每个独立声明仍按需检查，候选切换清空结果，宿主调用不合并。[固定样本](benchmarks.md#变量字段借用)在 release 下测得 48 次字段读取的额外堆分配峰值从 3,148,225 降至 2,497 字节，列表从 4,721,089 降至 2,497 字节。7,056 组新旧结果和调用记录一致。见[回归测试](../tests/functions/aliases/fields.rs)。
+- [x] **P1.2 宽关联的绑定复制**　初查时，`first` 策略下同一事实分别绑定 1 次和 64 次，再匹配 1,024 个候选，峰值从 241,878 增至 3,416,278 字节。现在[绑定行](../src/runtime/bindings/row.rs)只保存最新的名字和句柄，同一前缀的子行共享既有绑定。[索引探测](../src/runtime/match/lookup/probe.rs)在 P3.2 改为直接读取绑定行，输出仍按名字排序。候选访问、`max_bindings`、命中数和策略均按原逻辑计算。见[回归测试](../tests/bindings.rs)和[测量方法](benchmarks.md#宽关联绑定)。
+
+  [固定样本](history/benchmarks.md#37-p12-宽关联绑定)在 release 下以 64 个前缀绑定匹配 1,024 个候选。`first` 的额外堆分配峰值从 3,416,284 降至 102,108 字节，耗时下降 29.8%。`all` 返回全部绑定，峰值下降 33.5%，耗时增加 1.5%。8,640 组新旧结果、诊断、解释和调用记录一致。
+
+### P2 · 接入与诊断
+
+- [x] **P2.1 事实输入形状**　原先独立 `Fact` 能按字段顺序读入 `["item","a",{}]`，Flow 决策节点会拒绝它。现在[事实解码](../src/fact/record.rs)统一要求具名对象。Serde 保留字段位置和业务 JSON 读取器。[决策节点](../flows/src/decision/input.rs)调用 `Fact::try_from` 移交原值，在 `payload[i]` 下定位结构错误，规则校验失败仍保留 `facts[i]` 的原始来源。见[迁移说明](release.md#halo-rules-0130-与-halo-flows-0110)、[记录回归](../tests/fact_contract.rs)、[节点诊断](../flows/tests/decision/input.rs)和[外部往返测试](../ci/consumer/tests/json/runtime.rs)。
+
+  开启高精度和保序后对照 5,766 组输入。Flow 的输出和错误信封全部一致。直接解码只有两组原本被接受的位置数组改为拒绝，其余记录的值或错误路径、行列均相同。
+- [x] **P2.2 深层数据跨进程往返**　127 层 payload 本地可用，套上 `Message` 后默认解码器会拒绝。宿主现在可以用 [`rules::json::encode`](../src/json/encode.rs) 一次检查最终 JSON 的深度和紧凑字节数，成功才取得完整字节。[实测上限](api.md#json-信封深度)为单条 `Fact.data` 和 `Message.payload` 各 126 层，`Decision` 里的事实数据 124 层，`Output` 里的 payload 123 层、metadata 值 122 层。额外包装也计入。见[宿主示例](../flows/examples/wire.rs)和[外部往返测试](../ci/consumer/tests/json/wire.rs)。
+
+  用 1 至 127 层的七种记录对照默认解码器，普通模式和高精度保序模式各 889 组，全部与读回结果一致。发送被拒绝后，本地 127 层业务值仍能执行，20,000 层未经预检的数据能安全释放。见[规则测试](../tests/wire.rs)和 [Flow 测试](../flows/tests/depth/wire.rs)。
+
+### P3 · 热路径
+
+- [x] **P3.1 内置列表函数**　初查 16,384 个整数首项命中时，`1 in o.x` 分配 14 次，`list.contains(o.x, 1)` 分配 16,401 次。[参数组装](../src/expression/items.rs)现保留已有引用和临时结果，列表、字符串和日期内置函数按需读取。每次出现的实参仍按完整字节计费。宿主接口、从左到右的求值顺序、类型错误和短路规则保持不变。见[回归测试](../tests/functions/list.rs)。
+
+  [固定样本](benchmarks.md#内置列表函数)的高精度保序首项命中从 16,402 次分配降至 16 次，新增堆峰值从 1,250,984 降至 1,541 字节，完整执行耗时下降 41.2%。默认模式峰值从 524,689 降至 1,501 字节，耗时下降 11.8%。两种模式共 14,352 组[新旧对照](history/benchmarks.md#38-p31-内置列表函数)一致。
+- [x] **P3.2 关联未命中**　[关联执行](../src/runtime/match/join.rs)先从绑定行[探测索引](../src/runtime/match/lookup/probe.rs)，只在有候选需要检查时建立条件作用域。无法确定的键仍回退到有序扫描，`exists` 和 `not` 保留首个见证短路。见[回归测试](../tests/lookup/miss.rs)。
+
+  [固定样本](benchmarks.md#关联未命中)用 1,024 个前缀、一个候选和 128 个未读变量。全部未命中时，分配从 1,061 次降至 37 次，访问仍为 1,025 次，默认模式和高精度保序模式的耗时分别下降 51.8% 和 38.5%，新增堆峰值保持 101,392 字节。宽前缀复合键未命中耗时分别下降 85.2% 和 84.2%，宽前缀单键全命中耗时分别增加 2.1% 和 5.2%。两种 JSON 模式共 22,464 组[新旧对照](history/benchmarks.md#39-p32-关联未命中)一致。
+
 ## 已完成 · 0.11.0 与 0.9.0 发布后复查
 
 基线 `e2325e6`。本轮 8 项改动纳入 [`halo-rules 0.12.0` 和 `halo-flows 0.10.0`](release.md#halo-rules-0120-与-halo-flows-0100)。从使用者的输入、预检、错误与数据往返，以及框架的所有权、执行预算、缓存与匹配成本两个角度复查。先处理能终止宿主进程的问题，再处理静默数据变化和内存放大。初查的 RSS 来自 macOS arm64 上独立调试进程的峰值。修复前后的性能对照使用同机 release 构建，分配峰值与进程 RSS 分别记录。
@@ -126,4 +161,4 @@
 
 - [x] **P3.1 对抗输入**　[固定种子样本](../tests/input/json.rs)覆盖损坏的 JSON、转义重复键和 127/128 层边界，另测 20,000 层输入安全拒绝。[数值](../tests/input/numbers.rs)与[预算](../tests/input/budget.rs)核对错误路径、失败后复用和临界值。修复规则文本遗漏紧凑字节检查、[高精度 JSON](../ci/consumer/tests/json.rs) 下超大十进制字面量漏检和 [Flow 预检](../flows/tests/input.rs)遗漏首条消息缓冲占用。离线复跑用 `cargo test --workspace --test input --offline`。承接[原 P4.3](history/issues.md#p4--发布质量和长期运行)。
 - [x] **P3.2 长序列运行**　[宿主侧回归](benchmarks.md#flow-长序列回归)默认每项 1,024 轮，已在 release 模式下完成四项各 100 万轮。[重复执行](../flows/tests/soak/repeat.rs)验证部分汇聚失败后的隔离，[取消与丢弃](../flows/tests/soak/cancel.rs)验证新令牌恢复、等待任务和唤醒器释放，[版本切换](../flows/tests/soak/switch.rs)验证构建失败、缓存失效、旧批次排空及绑定引擎释放。承接[原 P4.4](history/issues.md#p4--发布质量和长期运行)。
-- [x] **P3.3 性能优化**　[求值栈](../src/expression/eval/stack.rs)就地保存首个操作，[绑定](../src/model/bindings.rs)借用计划中的名字，[Flow](../flows/src/run/buffer.rs)直接调度入口并按需分配完成结果。[同机配对](benchmarks.md#同机配对对照)共 31 组，规则每轮分配 2,961 → 2,200 次，Flow 每批 202 → 170 次。两组活跃堆峰值增量分别下降 5.0% 和 38.3%，p50 分别下降 21.3% 和 10.1%。[实测记录](history/benchmarks.md#20-p33-执行分配与延迟)含进程 RSS、独立计时和复测。已核对[错误归因](../tests/diagnostics.rs)、[完成顺序及预算](../flows/tests/run.rs)和[长序列运行](benchmarks.md#flow-长序列回归)。
+- [x] **P3.3 性能优化**　[求值栈](../src/expression/eval/stack.rs)就地保存首个操作，[绑定](../src/runtime/bindings/row.rs)借用计划中的名字，[Flow](../flows/src/run/buffer.rs)直接调度入口并按需分配完成结果。[同机配对](benchmarks.md#同机配对对照)共 31 组，规则每轮分配 2,961 → 2,200 次，Flow 每批 202 → 170 次。两组活跃堆峰值增量分别下降 5.0% 和 38.3%，p50 分别下降 21.3% 和 10.1%。[实测记录](history/benchmarks.md#20-p33-执行分配与延迟)含进程 RSS、独立计时和复测。已核对[错误归因](../tests/diagnostics.rs)、[完成顺序及预算](../flows/tests/run.rs)和[长序列运行](benchmarks.md#flow-长序列回归)。

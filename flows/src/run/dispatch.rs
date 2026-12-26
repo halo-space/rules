@@ -1,5 +1,5 @@
 use crate::plan::Node;
-use crate::{Completion, Error, Outcome, Route, error::Code};
+use crate::{Error, Outcome, Route, error::Code};
 
 use super::buffer::Buffer;
 
@@ -14,10 +14,7 @@ pub(super) fn apply(
 ) -> Result<usize, Error> {
     let emissions = match outcome {
         Outcome::Complete(message) => {
-            buffer.complete(Completion::Complete {
-                node: node.id.to_string(),
-                message,
-            })?;
+            buffer.complete(&node.id, None, message)?;
             return Ok(0);
         }
         Outcome::Emit(emissions) if emissions.is_empty() => {
@@ -39,11 +36,7 @@ pub(super) fn apply(
         })?;
         match targets.as_slice().split_last() {
             Some((&last, others)) => buffer.enqueue(source, step, others, last, message)?,
-            None => buffer.complete(Completion::Unhandled {
-                node: node.id.to_string(),
-                route,
-                message,
-            })?,
+            None => buffer.complete(&node.id, Some(route), message)?,
         }
         routed(declared, targets.as_slice().len());
     }

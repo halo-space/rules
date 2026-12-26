@@ -1,8 +1,10 @@
 use crate::Stats;
 use serde::{Deserialize, Serialize};
 
+mod budget;
 mod completion;
 
+pub(crate) use budget::Budget;
 pub use completion::Completion;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

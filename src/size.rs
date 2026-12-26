@@ -58,16 +58,32 @@ impl Budget {
         value: &(impl Serialize + ?Sized),
         sink: impl FnMut(&[u8]),
     ) -> Result<(), Error> {
+        self.format(
+            value,
+            sink,
+            serde_json::ser::CompactFormatter,
+            Code::InvalidFact,
+        )
+    }
+
+    pub(crate) fn format(
+        &mut self,
+        value: &(impl Serialize + ?Sized),
+        sink: impl FnMut(&[u8]),
+        formatter: impl serde_json::ser::Formatter,
+        invalid: Code,
+    ) -> Result<(), Error> {
         let mut writer = Writer {
             budget: *self,
             sink,
         };
-        serde_json::to_writer(&mut writer, value).map_err(|error| {
+        let mut serializer = serde_json::Serializer::with_formatter(&mut writer, formatter);
+        value.serialize(&mut serializer).map_err(|error| {
             if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
                 resource_limit_error(self.resource, self.maximum, writer.budget.used)
             } else {
                 Error::new(
-                    Code::InvalidFact,
+                    invalid,
                     format!("failed to encode {}: {error}", self.resource),
                 )
             }

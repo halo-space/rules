@@ -87,3 +87,16 @@ fn dropping_a_batch_only_releases_stored_groups() {
         .unwrap();
     assert_eq!(seen.get(), 1);
 }
+
+#[test]
+fn malformed_owned_records_release_rejected_and_unread_fields() {
+    for key in ["type", "id", "extra"] {
+        let mut record = json!({"type":"item","id":"a","data":{}});
+        record["data"] = deep().into_parts().2;
+        record[key] = deep().into_parts().2;
+        let error = Fact::try_from(record).expect_err("malformed shape");
+        assert_eq!(error.field(), Some(key));
+    }
+    let error = Fact::try_from(Value::Array(vec![deep().into_parts().2])).unwrap_err();
+    assert_eq!(error.field(), None);
+}

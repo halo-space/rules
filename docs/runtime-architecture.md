@@ -30,6 +30,8 @@
 
 ## 运行数据解码
 
+[事实解码](../src/fact/record.rs)统一检查 `type`、`id`、`data`。Serde 只接受映射，按原始输入位置读取字符串，沿用业务 JSON 读取器处理 `data`，拒绝重复字段。接管已有 JSON 对象时直接移动字段，按必填字段顺序检查后再报告字典序最小的额外键。两条路径都保留显式 `null`，由引擎执行事实校验。
+
 [`json::field`](../src/json/reader.rs) 负责在 Serde 读取一个字段时区分字面键和数字令牌。它与定义解码复用同一个读取器，保留业务对象的成员和数字类型。定义入口另外负责字节上限、深度和排序。执行入口负责运行预算。
 
 规则在 `Fact`、`Event`、`Update` 和 `Command` 的业务字段上使用该回调，`Decision` 直接组合这些类型。Flow 的[消息](../flows/src/message.rs)直接读取 payload，[字段表](../flows/src/fields.rs)逐项读取元数据和变量并判重。[完成记录](../flows/src/output/completion.rs)直接从原始解码器读取 `Message`，即使 `type` 排在消息之后也能识别真实的高精度数字。若先把整条记录缓存为无类型的 Serde 数据，字面键和数字令牌会变得无法区分。
@@ -85,6 +87,8 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 | [output/slot](../src/runtime/output/slot.rs) | 检查下一条记录的数量及溢出，借用对应集合和字节预算，提交时计量并追加一次 |
 | [Hooks](../src/runtime/hooks.rs) | 分发观察回调或记录解释。普通执行不创建解释记录 |
 
+[发送编码](../src/json/encode.rs)仅由宿主显式调用。Serde 格式器跟踪当前路径的数组和对象层数，[字节预算](../src/size.rs)逐次放行写入。两者在一次序列化中检查[完整信封](api.md#json-信封深度)，不构造中间 JSON 树。引擎与 Flow 仍按各自的数据根校验，普通序列化和资源释放路径保持独立。
+
 [JSON 深度](../src/json/depth.rs)负责容器计数和超深值的迭代释放。定义解码、事实准入、表达式值和宿主函数结果复用同一结构上限。[赋值](../src/runtime/action/assign.rs)先解析目标，再检查组合深度，最后复制和写入。
 
 [事实](../src/model/fact.rs)在析构时检查数据深度。普通值由 Rust 直接释放，超深值改用显式栈，每层仅保留一个迭代器。借用预检不改变事实，批次也无需拉取剩余输入来清理数据。因此身份校验失败、借用结束和[批次提前停止](../tests/input/release.rs)共用同一释放路径。
@@ -96,7 +100,11 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [Memory](../src/runtime/memory.rs) 接管事实数组，按类型建立有序的[句柄索引](../src/runtime/memory/types.rs)。绑定和命中只记录执行内稳定的句柄。动作按句柄读写业务数据，最终复用原数组返回事实。
 
-[内部绑定](../src/model/bindings.rs)借用计划中的名字。命中保存事实句柄，[表达式作用域](../src/expression/scope.rs)保存事实引用。空绑定和单个名字不分配哈希表，第二个不同名字才建表。换入候选时，作用域会释放上个候选已计算的变量值。[结果转换](../src/runtime/bindings.rs)负责生成拥有名字和事实标识的有序映射。
+[绑定行](../src/runtime/bindings/row.rs)把最新的名字和事实句柄放在行内，名字借用编译计划。一个非空前缀首次扩展成功时创建共享节点，后续兄弟行只增加对该节点的引用。空前缀、未匹配的前缀以及 `exists` 和 `not` 不创建共享节点。行中不保存事实数据，赋值按名字沿前缀查找句柄。最后一个引用释放时，逐个取出独占的前驱，遇到共享节点就停止，释放栈深度不随模式数增长。
+
+[作用域](../src/runtime/bindings.rs)逐个解析前缀的事实句柄，按已知宽度准备[事实表](../src/expression/scope/facts.rs)。零个或一个名字无需哈希表。关联索引先直接读取绑定行，确认需要检查候选后才建立条件作用域。换入候选只替换当前名字下的事实并清空已计算的变量。动作重新创建作用域，能读取前一个动作的赋值。公开结果只在选中后生成有序映射。
+
+同一个宽度为 `w` 的前缀扩展出 `n` 行时，绑定存储量为 `O(w + n)`。不同分支各自保留仍在使用的节点。`max_bindings` 仍按每个模式产生的逻辑行数检查，`max_hits` 仍在策略选择前检查。`all` 返回的每条记录都包含完整身份。见[回归测试](../tests/bindings.rs)和[成本对照](benchmarks.md#宽关联绑定)。
 
 [变量表](../src/model/compiled/vars.rs)在可见性检查后按声明顺序为源表达式编号。`b = a` 这类只引用前序变量名的声明直接复用源编号，多级引用在编译时一次解析。计划只保存声明、名字索引和源位置，`inspect` 仍列出每个声明和直接依赖。
 
@@ -104,9 +112,13 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 切换候选时，空记录直接返回，只计算部分变量时按记录的槽号释放，全部计算过时连续重置整块存储。设源槽数为 `n`，已写入的不同槽数为 `k`，切换时访问 `k` 个结果，另计 JSON 自身的释放成本。新前缀或动作仍独立建立作用域，槽表的创建和最终释放仍与 `n` 有关。见[重置测试](../src/expression/slots/tests.rs)、[调用与首错](../tests/functions/aliases/switch.rs)和[切换测量](benchmarks.md#候选切换)。
 
-[路径读取](../src/expression/path.rs)借用已有 JSON 值，按需生成事实根对象和身份字符串。[求值器](../src/expression/eval.rs)把变量结果存入源槽后，直接读取整个变量时借用刚通过检查的值。字段、下标和存在性判断仍走原路径。返回结果、构造数组或收集实参时按各自语义取得所有权并计费。
+[路径读取](../src/expression/path.rs)保留字段和下标所指向的值的来源。[操作数](../src/expression/operand.rs)区分不可变输入、临时引用和自有值。变量槽可以借用事实数据或静态 `payloads` 中已有的 JSON 值，包括经其他借用变量访问的子字段。相同路径的独立声明各自按需检查，槽中只保存对输入的引用。见[字段借用测量](benchmarks.md#变量字段借用)。
 
-[作用域](../src/expression/scope.rs)最多记录一份已通过[单值检查](../src/expression/bounds.rs)的不可变数组引用。路径解析到同一数组时才复用检查，准备阶段可修改的值与惰性变量均不进入记录。该引用随作用域释放，计划和缓存不保存检查状态。比较结果、函数调用和容器计费仍逐次处理。
+[求值器](../src/expression/eval.rs)将计算结果移入源槽。若结果指向作用域内的临时值，例如另一个槽所拥有的数组元素，写入时复制该值，槽之间不互相借用。事实根对象、`id` 和 `type` 仍按需构造为 JSON 值。返回结果时取得值的所有权。
+
+[参数收集](../src/expression/items.rs)在每次调用内保存操作数。列表、字符串和日期等只读内置函数借用已有值，临时结果由本次调用持有，返回后不保留引用。构造数组和调用宿主仍收集连续的 `Value`，宿主签名保持 `&[Value]`。[阶段预算](../src/expression/budget.rs)在宿主调用前检查次数，调用成功后检查返回值。各类函数共用[参数字节和结果限制](expression-language.md#求值预算)。见[列表测量](benchmarks.md#内置列表函数)。
+
+[作用域](../src/expression/scope.rs)最多记录一份已通过[单值检查](../src/expression/bounds.rs)的不可变数组引用。路径直接或经变量指向同一输入数组时才复用检查。准备阶段可修改的值和变量槽持有的自有数组均不进入记录。该引用随作用域释放，计划和缓存不保存检查状态。比较结果、函数调用和容器计费仍逐次处理。
 
 [求值栈](../src/expression/eval/stack.rs)就地保存首个待处理操作，嵌套操作按需扩展。求值器迭代处理长变量链，失败时从栈顶回溯到最近的变量声明。见[归因测试](../tests/diagnostics.rs)和[长链测试](../tests/vars.rs)。
 
@@ -133,6 +145,10 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 4. 候选检查和建桶使用同一次执行的 `max_visits`。回退前已检查的候选仍占用访问次数。每个模式的输出分别受 `max_bindings` 约束，全部命中共用 `max_hits`。这些限制在展开和追加前检查。见[组合键测试](../tests/composite_lookup.rs)和[访问预算测试](../tests/alpha_matcher.rs)。
 
 ### 关联缓存
+
+[索引探测](../src/runtime/match/lookup/probe.rs)只读取当前前缀的事实句柄和关联字段。单键按名字沿绑定行查找。复合键涉及宽前缀时，同一模式的每一行都按相同顺序绑定名字。首次探测建立名字到列位置的对应关系，后续探测按保存的列号读取本行句柄并核对名字。键按条件声明顺序构造。行缓冲和复合键空间在本次索引内复用，每次探测重新填入数据。
+
+[候选选择](../src/runtime/match/lookup.rs)返回空切片时，该前缀没有可检查的候选，因此跳过作用域和变量槽分配。返回 `None` 时按原候选顺序回退。索引只用于 `one`，`exists` 和 `not` 仍从头扫描到首个见证。候选列表为空时，只有 `not` 保留前缀。见[边界测试](../tests/lookup/miss.rs)和[成本对照](benchmarks.md#关联未命中)。
 
 [关联匹配](../src/runtime/match/join.rs)按前缀遍历有序候选，负责访问计费、绑定和见证短路。[谓词求值](../src/runtime/match/join/memo.rs)只在本模式内复用单侧条件的结果。扫描列表或索引桶中每个句柄只出现一次，单前缀无需分配缓存。多前缀只在实际到达第一个 Alpha 时查表，每个候选最多保留一条进度记录。
 
@@ -199,6 +215,7 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 | [count](../flows/src/message/count.rs) | 为并发暂存合并消息深度检查与紧凑 JSON 字节计数 |
 | [dispatch](../flows/src/run/dispatch.rs) | 按路由查找目标，顺序分发消息或产生完成记录 |
 | [buffer](../flows/src/run/buffer.rs)、[joins](../flows/src/run/joins.rs) | 跟踪等待、在途、汇聚和完成消息的资源占用，收集本次运行的汇聚输入 |
+| [output::Budget](../flows/src/output/budget.rs) | 累计完成记录的紧凑编码长度，最后计入流程 ID、统计和外层结构 |
 | [batch](../flows/src/run/batch.rs) | 在输入间使用有序窗口，每个输入内部串行，避免并发宽度相乘 |
 | [trace](../flows/src/explain/trace.rs) | 仅在解释模式保留已启动步骤，复用计划中的节点名 |
 
@@ -209,6 +226,8 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 同一份 `Emit` 中的消息全部通过后才累计整份回复。组超限后不再保留和排序回复。为保留[完整限额诊断](error-contract.md#flow-并发暂存)，余下任务仍要收尾，并统计后续有效回复。总数发生算术溢出时才可跳过余下计量。未计量的数据仍由消息自身安全释放。
 
 [缓冲](../flows/src/run/buffer.rs)在复制前按扇出份数预留，继续统计排队、在途、等待汇聚及已完成消息。[汇聚](../flows/src/run/joins.rs)拆开已检查的输入，组合出新数组后重新检查深度与字节。任何组件通过 `Message::with_metadata` 重建的消息也从未检查状态开始。
+
+完成记录通过数量及缓冲检查后，[输出预算](api.md#flow-输出字节)复用已测量的消息长度，按借用的节点名和路由计算转义后的字节数。通过后才复制节点名并收集记录。等待汇聚的输入全部到齐后，用最终统计补齐外层长度，无需重新遍历消息内容。
 
 完成测量的消息可直接释放。取消、提前报错或丢弃流可能跳过检查，未完成测量的消息与 `Vars` 仍用[深度模块](../flows/src/depth.rs)逐个检查待释放的值。普通值沿用默认释放，超深值用迭代器栈逐层释放，额外空间随嵌套层数增长。
 
@@ -222,7 +241,7 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 ### 规则节点
 
-[配置](../flows/src/decision/config.rs)只处理节点参数。[工厂](../flows/src/decision/factory.rs)按节点编译一次规则。[输入](../flows/src/decision/input.rs)逐条读取具名事实，直接移交字符串和 `data` 子树。[调用](../flows/src/decision/run.rs)在解码成功后创建可选的规则观察器，执行引擎并选择出口。[投影](../flows/src/decision/output.rs)在完整决策通过限制后选择输出。
+[配置](../flows/src/decision/config.rs)只处理节点参数。[工厂](../flows/src/decision/factory.rs)按节点编译一次规则。[输入](../flows/src/decision/input.rs)检查数组，逐项调用 `Fact::try_from`，为结构错误附加元素下标和转义后的字段名。[调用](../flows/src/decision/run.rs)在解码成功后创建可选的规则观察器，执行引擎并选择出口。[投影](../flows/src/decision/output.rs)在完整决策通过限制后选择输出。
 
 [错误适配](../flows/src/decision/error.rs)只把事实校验和输入限额的 `facts` 路径映射到 `payload`，保留底层规则错误。输入与图定义共用[字段转义](../flows/src/error/path.rs)。[错误契约](error-contract.md#决策节点输入)说明了两层路径与节点步号的含义。
 

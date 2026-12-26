@@ -91,3 +91,46 @@ features. Their serialized names and admission limits SHALL remain unchanged.
 
 - **WHEN** two names in the same business object, metadata map or variable map decode to the same string
 - **THEN** text decoding fails instead of silently overwriting a value
+
+### Requirement: Facts decode only from named objects
+
+A Fact SHALL require a named object with string `type` and `id`, a present
+`data` value and no extra or repeated fields. The wire record SHALL reject
+positional arrays on every path. Decoding SHALL retain literal marker keys,
+nested arrays and supported numeric precision. Engine admission SHALL still
+own identity and data object validation.
+
+#### Scenario: Positional record in a collection
+
+- **WHEN** a positional array has the same fields as a Fact in Rust order
+- **THEN** decoding it directly or as an element of a fact list or decision fails at the record
+
+#### Scenario: Named business data
+
+- **WHEN** a named record has nested arrays of numbers and literal numeric marker objects
+- **THEN** text and intact structured JSON preserve the same business values
+- **AND** duplicate decoded keys are rejected when reading text
+
+### Requirement: Bounded JSON transmission
+
+The rules crate SHALL provide `json::encode` to borrow a serializable record
+and return compact bytes only when the complete document fits the caller's
+byte ceiling and the default decoder's 127-container limit. Encoding SHALL
+preserve the ordinary compact wire representation of runtime records.
+
+#### Scenario: Envelope and data reach the ceiling together
+
+- **WHEN** objects and arrays along a path including all outer records total exactly 127
+- **THEN** encoding succeeds at the exact compact byte limit and ordinary typed decoding restores the record
+- **AND** one additional wrapper fails with the JSON depth limit before a partial result can be sent
+
+#### Scenario: A byte limit stops the encoder first
+
+- **WHEN** a write would exceed the caller's byte ceiling before the excessive container is reached
+- **THEN** encoding returns the JSON bytes limit without returning partial bytes
+
+#### Scenario: Literal content and opaque fragments
+
+- **WHEN** keys or strings contain braces, quotes or brackets
+- **THEN** they add no container depth and supported numeric precision is preserved
+- **AND** opaque raw JSON fragments cannot bypass structural checks

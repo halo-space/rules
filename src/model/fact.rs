@@ -1,19 +1,22 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::json::depth;
 
 /// A typed business fact with an identity and JSON data.
 ///
+/// JSON records must be objects with string `type` and `id` fields and
+/// a `data` value. Use `Fact::try_from(value)` to move an owned JSON record
+/// without decoding its business data again. The engine validates identities
+/// and requires object data at admission.
+///
 /// Dropping a fact safely releases even unvalidated deep data. Use
 /// [`Self::into_parts`] to move its fields out together.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Fact {
     #[serde(rename = "type")]
     pub fact_type: String,
     pub id: String,
-    #[serde(deserialize_with = "crate::json::field")]
     pub data: Value,
 }
 

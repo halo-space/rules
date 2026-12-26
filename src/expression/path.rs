@@ -1,9 +1,8 @@
-use std::borrow::Cow;
-
 use serde_json::Value;
 
 use super::ast::{Path, Segment};
 use super::bounds::Bounds;
+use super::operand::Operand;
 use super::value::{eval_error, type_name};
 use crate::Error;
 use crate::Fact;
@@ -16,37 +15,45 @@ pub(super) enum Presence {
 
 /// A borrowed path value. Fact identity fields need no temporary JSON string.
 #[derive(Clone, Copy)]
-pub(super) enum Node<'a> {
-    Fact(&'a Fact),
-    Text(&'a str),
-    Json(&'a Value),
+pub(super) enum Node<'eval, 'input> {
+    Fact(&'input Fact),
+    Text(&'input str),
+    Input(&'input Value),
+    Local(&'eval Value),
 }
 
-impl<'a> Node<'a> {
-    pub(super) fn read(node: Option<Self>, bounds: Bounds) -> Result<Cow<'a, Value>, Error> {
+impl<'eval, 'input> Node<'eval, 'input> {
+    pub(super) fn read(
+        node: Option<Self>,
+        bounds: Bounds,
+    ) -> Result<Operand<'eval, 'input>, Error> {
         match node {
             Some(Self::Fact(fact)) => {
                 // The envelope is a lower bound on the expanded root projection.
                 bounds.child(&fact.data)?;
                 let mut envelope = bounds.bytes;
                 envelope.charge(fact)?;
-                bounds.checked(project_fact(fact)).map(Cow::Owned)
+                bounds.checked(project_fact(fact)).map(Operand::Owned)
             }
             Some(Self::Text(text)) => {
                 bounds.text(text)?;
-                Ok(Cow::Owned(Value::String(text.to_owned())))
+                Ok(Operand::Owned(Value::String(text.to_owned())))
             }
-            Some(Self::Json(value)) => {
+            Some(Self::Input(value)) => {
                 bounds.check(value)?;
-                Ok(Cow::Borrowed(value))
+                Ok(Operand::Input(value))
             }
-            None => bounds.checked(Value::Null).map(Cow::Owned),
+            Some(Self::Local(value)) => {
+                bounds.check(value)?;
+                Ok(Operand::Local(value))
+            }
+            None => bounds.checked(Value::Null).map(Operand::Owned),
         }
     }
 
     pub(super) fn presence(self, path: &Path) -> Presence {
         match self.walk(path) {
-            Ok(Some(Self::Json(Value::Null))) => Presence::Null,
+            Ok(Some(Self::Input(Value::Null) | Self::Local(Value::Null))) => Presence::Null,
             Ok(Some(_)) => Presence::Present,
             Ok(None) | Err(_) => Presence::Missing,
         }
@@ -71,34 +78,39 @@ impl<'a> Node<'a> {
                     match name.as_str() {
                         "id" => return Ok(Some(Self::Text(&fact.id))),
                         "type" => return Ok(Some(Self::Text(&fact.fact_type))),
-                        "data" => return Ok(Some(Self::Json(&fact.data))),
+                        "data" => return Ok(Some(Self::Input(&fact.data))),
                         _ => {}
                     }
                 }
                 &fact.data
             }
             Self::Text(_) => return Err(eval_error("cannot access path segment on string")),
-            Self::Json(value) => value,
+            Self::Input(value) => value,
+            Self::Local(value) => return Ok(child(value, segment)?.map(Self::Local)),
         };
-        let child = match (value, segment) {
-            (Value::Object(object), Segment::Field(key) | Segment::Key(key)) => object.get(key),
-            (Value::Array(array), Segment::Index(index)) => array.get(*index),
-            (Value::Null, _) => None,
-            (Value::Object(_), Segment::Index(_)) => {
-                return Err(eval_error("array index cannot be used on an object"));
-            }
-            (Value::Array(_), Segment::Field(key) | Segment::Key(key)) => {
-                return Err(eval_error(format!("cannot access key `{key}` on array")));
-            }
-            (other, _) => {
-                return Err(eval_error(format!(
-                    "cannot access path segment on {}",
-                    type_name(other)
-                )));
-            }
-        };
-        Ok(child.map(Self::Json))
+        Ok(child(value, segment)?.map(Self::Input))
     }
+}
+
+fn child<'a>(value: &'a Value, segment: &Segment) -> Result<Option<&'a Value>, Error> {
+    let child = match (value, segment) {
+        (Value::Object(object), Segment::Field(key) | Segment::Key(key)) => object.get(key),
+        (Value::Array(array), Segment::Index(index)) => array.get(*index),
+        (Value::Null, _) => None,
+        (Value::Object(_), Segment::Index(_)) => {
+            return Err(eval_error("array index cannot be used on an object"));
+        }
+        (Value::Array(_), Segment::Field(key) | Segment::Key(key)) => {
+            return Err(eval_error(format!("cannot access key `{key}` on array")));
+        }
+        (other, _) => {
+            return Err(eval_error(format!(
+                "cannot access path segment on {}",
+                type_name(other)
+            )));
+        }
+    };
+    Ok(child)
 }
 
 fn project_fact(fact: &Fact) -> Value {

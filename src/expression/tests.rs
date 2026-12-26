@@ -1,8 +1,8 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json::json;
 
+use super::operand::Operand;
 use super::parser;
 use super::{Budget, Scope, evaluate};
 use super::{Expr, references, split_conjunction};
@@ -26,9 +26,9 @@ fn reads_borrow_lists_and_recheck_replacements() -> Result<(), Error> {
     let values = HashMap::from([("rhs".to_owned(), json!({"items":[1],"large":[10]}))]);
     let path = parser::path("rhs.items", &Compile::default())?;
     let items = &values["rhs"]["items"];
-    let mut scope = Scope::with(&values, &budget);
+    let mut scope = Scope::with(&values, &budget, 0);
     for _ in 0..2 {
-        let Cow::Borrowed(list) = scope.read(&path)? else {
+        let Operand::Input(list) = scope.read(&path)? else {
             panic!("a read-only list must stay borrowed");
         };
         assert!(std::ptr::eq(list, items));
@@ -440,4 +440,50 @@ fn rejects_invalid_arithmetic_and_function_calls() {
 
         assert_eq!(error.code(), Code::ExpressionParse);
     }
+}
+
+#[test]
+fn variable_fields_keep_input_identity_but_never_borrow_other_slots() -> Result<(), Error> {
+    use crate::{Compiler, Fact};
+
+    let plan = Compiler::new().plan(
+        json!({
+            "schemaVersion":"1.0","id":"reads","payloads":[{"name":"p","value":{"items":["p"]}}],
+            "rules":[{"id":"check","when":[{"type":"order","as":"o"}],"then":[],"vars":[
+                {"name":"root","expression":"o.data"},
+                {"name":"a","expression":"o.items[0]"},
+                {"name":"b","expression":"root['items'][0]"},
+                {"name":"c","expression":"p.items[0]"},
+                {"name":"list","expression":"[a]"},
+                {"name":"local","expression":"list[0]"}
+            ]}]
+        })
+        .into(),
+    )?;
+    let budget = Budget::run(&Run::default());
+    let orders = ["first", "second"].map(|text| Fact::new("order", text, json!({"items":[text]})));
+    let mut scope = Scope::with(plan.payloads(), &budget, 1);
+    scope.bind_vars(plan.rules()[0].vars.as_deref());
+    let condition = parse("a == b && exists(c) && local == a")?;
+    for order in &orders {
+        scope.insert_fact("o", order);
+        assert_eq!(evaluate(&condition, &scope)?, json!(true));
+        for (name, expected) in [
+            ("a", &order.data["items"][0]),
+            ("b", &order.data["items"][0]),
+            ("c", &plan.payloads()["p"]["items"][0]),
+        ] {
+            let path = parser::path(name, &Compile::default())?;
+            let Operand::Input(value) = scope.read(&path)? else {
+                panic!("input field must remain borrowed");
+            };
+            assert!(std::ptr::eq(value, expected));
+        }
+        let local = parser::path("local", &Compile::default())?;
+        let Operand::Local(value) = scope.read(&local)? else {
+            panic!("a projection from a constructed array must be local");
+        };
+        assert_eq!(value, &order.data["items"][0]);
+    }
+    Ok(())
 }

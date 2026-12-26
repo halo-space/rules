@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::{bounds::Bounds, calls::Calls, function::Function};
+use super::{bounds::Bounds, calls::Calls, function::Custom};
 use crate::{
     Error,
     limits::{Compile, Run},
@@ -48,7 +48,8 @@ impl Budget {
         }
     }
 
-    pub(super) fn call(&self, function: &Function, args: &[Value]) -> Result<Value, Error> {
-        self.values.checked(function.call(args, &self.calls)?)
+    pub(super) fn call(&self, function: &Custom, args: &[Value]) -> Result<Value, Error> {
+        self.calls.reserve()?;
+        self.calls.charge(function.call(args)?)
     }
 }

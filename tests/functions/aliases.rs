@@ -1,3 +1,4 @@
+mod fields;
 mod switch;
 
 use std::sync::{Arc, Mutex};

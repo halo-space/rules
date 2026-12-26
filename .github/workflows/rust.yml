@@ -78,5 +78,6 @@ jobs:
         cargo run -p halo-flows --example orders
         cargo run -p halo-flows --example observe
         cargo run -p halo-flows --example pipeline
+        cargo run -p halo-flows --example wire
         cargo run -p halo-flows --example document_business
         cargo run -p halo-flows --example events_business

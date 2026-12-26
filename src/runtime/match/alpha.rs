@@ -1,5 +1,5 @@
 use super::{
-    Bindings, Failure, Stage,
+    Failure, Row, Stage,
     budget::{Budget, expanded_count, push_bounded, reserve_bounded},
     condition,
 };
@@ -15,9 +15,9 @@ pub(super) fn run<'rule>(
     stage: &Stage<'_, 'rule>,
     condition: &Condition,
     budget: &mut Budget,
-) -> Result<Vec<Bindings<'rule>>, Failure> {
+) -> Result<Vec<Row<'rule>>, Failure> {
     let mut selected = Vec::new();
-    let mut scope = Scope::with(stage.payloads, stage.budget);
+    let mut scope = Scope::with(stage.payloads, stage.budget, 1);
     'candidate: for &handle in stage.candidates {
         budget.visit_candidate()?;
         let fact = stage
@@ -51,14 +51,17 @@ pub(super) fn run<'rule>(
     let mut output = Vec::new();
     reserve_bounded(&mut output, count, stage.max_bindings, "partial bindings")?;
     for prefix in stage.bindings {
-        for &handle in &selected {
-            output.push(stage.bind(prefix, handle));
-        }
+        output.extend(
+            selected
+                .iter()
+                .copied()
+                .map(prefix.extend(&stage.pattern.binding)),
+        );
     }
     Ok(output)
 }
 
-fn retain<'rule>(stage: &Stage<'_, 'rule>) -> Result<Vec<Bindings<'rule>>, Failure> {
+fn retain<'rule>(stage: &Stage<'_, 'rule>) -> Result<Vec<Row<'rule>>, Failure> {
     let mut output = Vec::new();
     reserve_bounded(
         &mut output,

@@ -29,6 +29,10 @@ fn business() -> Value {
 fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(record: &T) {
     let wire = serde_json::to_value(record).unwrap();
     let text = serde_json::to_string(record).unwrap();
+    assert_eq!(
+        rules::json::encode(record, text.len()).unwrap(),
+        text.as_bytes()
+    );
     let escaped = text.replace('$', r"\u0024");
     assert_ne!(escaped, text);
     for read in [
@@ -150,4 +154,26 @@ fn duplicate_decoded_business_keys_are_rejected() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn facts_require_names_even_inside_decisions() {
+    let positional = json!(["order", "a", {}]);
+    let wire = serde_json::to_vec(&positional).unwrap();
+    assert!(serde_json::from_slice::<Fact>(&wire).is_err());
+    assert!(Fact::deserialize(&positional).is_err());
+    assert_eq!(
+        Fact::try_from(positional.clone()).unwrap_err(),
+        rules::fact::Shape::Object
+    );
+
+    let fact = Fact::new("order", "a", json!({"nested":business()}));
+    let input = serde_json::to_value(&fact).unwrap();
+    assert_eq!(Fact::try_from(input).unwrap(), fact);
+    round_trip(&fact);
+    let engine = Engine::build(json!({"id":"shape","schemaVersion":"1.0","rules":[]})).unwrap();
+    let mut decision = serde_json::to_value(engine.execute(fact).unwrap()).unwrap();
+    decision["facts"][0] = positional;
+    assert!(serde_json::from_str::<Decision>(&decision.to_string()).is_err());
+    assert!(serde_json::from_value::<Decision>(decision).is_err());
 }
