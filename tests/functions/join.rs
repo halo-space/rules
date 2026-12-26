@@ -62,7 +62,7 @@ fn each_prefix_can_advance_to_a_new_alpha() -> Result<(), Error> {
     let limited = calls.engine("one", MIXED, order.len() - 1)?;
     let error = limited.execute(prefixes()).expect_err("last Join denied");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
-    assert_eq!(error.path(), Some("rules[0].when[1]"));
+    assert_eq!(error.path(), Some("rules[0].when[1].where"));
     assert_eq!(error.location().expect("limit").path(), "function calls");
     assert_eq!(calls.take(), order[..order.len() - 1]);
     Ok(())

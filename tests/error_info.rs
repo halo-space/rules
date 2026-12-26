@@ -41,3 +41,54 @@ fn rules_error_info_round_trips_stable_fields() {
         })
     );
 }
+
+#[test]
+fn a_visit_can_fail_before_the_condition_is_reached() -> Result<(), rules::Error> {
+    use rules::observer::{Collector, Event};
+    use rules::{Compiler, Limits};
+
+    for mode in ["one", "exists", "not"] {
+        for (visits, resource, path) in [
+            (0, "matcher candidate visits", "rules[0].when[0]"),
+            (1, "function calls", "rules[0].when[0].where"),
+        ] {
+            let mut limits = Limits::default();
+            limits.run.max_visits = visits;
+            limits.run.max_calls = 0;
+            let mut compiler = Compiler::with_limits(limits);
+            compiler.register("probe", 1, |_| panic!("call budget exhausted"))?;
+            let engine = compiler.compile(json!({
+                "schemaVersion":"1.0","id":"risk","rules":[{
+                    "id":"inspect","when":[{"type":"order","as":"o","mode":mode,
+                    "where":"o.skip || probe(o.id)"}],"then":[]
+                }]
+            }))?;
+            let order = || Fact::new("order", "one", json!({"skip":false}));
+            let error = engine.execute(order()).unwrap_err();
+            let snapshot = error.info();
+            assert_eq!(snapshot.path(), Some(path));
+            assert_eq!(snapshot.rule_id(), Some("inspect"));
+            assert_eq!(snapshot.code(), Code::ResourceLimitExceeded);
+            let location = snapshot.location().unwrap();
+            assert_eq!(
+                (location.phase(), location.path()),
+                (Phase::Limit, resource)
+            );
+
+            let mut log = Collector::new();
+            assert_eq!(
+                engine.execute_with_observer(order(), &mut log).unwrap_err(),
+                error
+            );
+            assert!(
+                matches!(log.events(), [Event::Start {..}, Event::Error {message}]
+                if message == &error.to_string())
+            );
+            let failure = engine.explain(order()).unwrap_err();
+            assert_eq!(*failure.error, error);
+            assert_eq!(failure.steps.len(), 1);
+            assert_eq!(failure.steps[0].bindings, None);
+        }
+    }
+    Ok(())
+}

@@ -70,6 +70,27 @@ fn documented_rules_surface_compiles() {
 }
 
 #[test]
+fn fact_parts_preserve_the_wire_format_and_original_buffers() {
+    let wire = json!({"type":"order","id":"a1","data":{"key":"value"}});
+    let fact: Fact = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&fact).unwrap(), wire);
+    let buffers = (
+        fact.fact_type.as_ptr(),
+        fact.id.as_ptr(),
+        fact.data["key"].as_str().unwrap().as_ptr(),
+    );
+
+    let (kind, id, data) = fact.into_parts();
+    assert_eq!(kind.as_ptr(), buffers.0);
+    assert_eq!(id.as_ptr(), buffers.1);
+    assert_eq!(data["key"].as_str().unwrap().as_ptr(), buffers.2);
+    assert_eq!(
+        serde_json::to_value(Fact::new(kind, id, data)).unwrap(),
+        wire
+    );
+}
+
+#[test]
 fn preflight_borrows_facts_and_groups() -> Result<(), rules::Error> {
     fn check(engine: &Engine, input: impl Check) -> Result<(), rules::Error> {
         engine.check(input)
@@ -213,6 +234,49 @@ fn flow_constructor_and_variable_inputs_work_outside_the_workspace()
     let explained = pollster::block_on(runner.explain(input, Options::new()))?;
     assert_eq!(output.stats().steps, explained.steps.len());
     assert_eq!(output, explained.output);
+    Ok(())
+}
+
+#[test]
+fn borrowed_flow_batches_can_be_moved_into_execution() -> Result<(), flows::Error> {
+    use flows::run::{Check, Input, View};
+    use futures_util::{StreamExt, TryStreamExt};
+    use pollster::block_on;
+
+    fn check(
+        runner: &Runner,
+        inputs: impl IntoIterator<Item = impl Check>,
+    ) -> Result<(), flows::Error> {
+        block_on(runner.check_batch(inputs).try_collect())
+    }
+
+    let mut registry = Registry::new();
+    registry.bind("echo", [], |_, message| {
+        Box::pin(async move { Ok(Outcome::Complete(message)) })
+    })?;
+    let mut limits = flows::Limits::default();
+    limits.run.max_vars_bytes = 0;
+    let graph = json!({"id":"batch","entry":"n","nodes":[{"id":"n","kind":"echo"}]});
+    let runner = Runner::build_with(graph, &registry, limits)?;
+    let messages = [Message::new(1), Message::new(2)];
+    check(&runner, &messages)?;
+    let vars = Vars::from(std::collections::BTreeMap::from([("key".into(), json!(1))]));
+    let [first, second] = messages;
+    let pairs = [(vars, first), (Vars::new(), second)];
+    let expected = runner.check(&pairs[0]).unwrap_err();
+    assert_eq!(check(&runner, &pairs), Err(expected.clone()));
+    let parts = pairs.iter().map(|(vars, message)| (vars, message));
+    assert_eq!(check(&runner, parts), Err(expected.clone()));
+    let inputs = pairs.map(Input::from);
+    check(
+        &runner,
+        [View::from(&inputs[0].message), View::from(&inputs[1])],
+    )?;
+    let checked = block_on(runner.check_batch(&inputs).collect::<Vec<_>>());
+    assert_eq!(checked, [Err(expected), Ok(())]);
+    let run = runner.batch(inputs, Options::new())?;
+    let results = block_on(run.map(|result| result.map(drop)).collect::<Vec<_>>());
+    assert_eq!(checked, results);
     Ok(())
 }
 

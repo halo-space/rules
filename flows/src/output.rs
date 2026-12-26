@@ -1,35 +1,9 @@
-use crate::{Message, Route, Stats};
+use crate::Stats;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum Completion {
-    Complete {
-        node: String,
-        message: Message,
-    },
-    Unhandled {
-        node: String,
-        route: Route,
-        message: Message,
-    },
-}
+mod completion;
 
-impl Completion {
-    #[must_use]
-    pub fn node(&self) -> &str {
-        match self {
-            Self::Complete { node, .. } | Self::Unhandled { node, .. } => node,
-        }
-    }
-
-    #[must_use]
-    pub const fn message(&self) -> &Message {
-        match self {
-            Self::Complete { message, .. } | Self::Unhandled { message, .. } => message,
-        }
-    }
-}
+pub use completion::Completion;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

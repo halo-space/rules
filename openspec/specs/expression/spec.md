@@ -373,3 +373,52 @@ their original behavior.
 
 - **WHEN** a candidate supplies a different array at the same path or a shared plan runs under stricter limits
 - **THEN** an earlier successful check cannot exempt the new operand or hide the new limit error
+
+### Requirement: Direct variable aliases share one lazy result
+
+A bare reference to a previously declared variable SHALL resolve to the
+same lazy slot as its source, transitively. Distinct expressions SHALL have
+independent slots. The engine SHALL retain the original variable declarations
+for inspection, visibility checks, limit counting and diagnostics.
+
+#### Scenario: A chain is read through different names
+
+- **WHEN** a source invokes a host function and several aliases refer to it
+- **THEN** reading the source and its aliases in one scope executes the function once
+- **AND** a skipped chain performs no work and consumes no call budget
+
+#### Scenario: An expression fails through an alias
+
+- **WHEN** an alias is the first read of a failing variable
+- **THEN** the first error still identifies the original failing declaration
+- **AND** projections, argument arrays and constructed values keep their original checks
+
+#### Scenario: A candidate or action changes
+
+- **WHEN** an expression is used on another candidate or after an assignment
+- **THEN** the new scope evaluates against current bindings without reusing previous results
+- **AND** missing and null semantics and short-circuit order remain unchanged
+
+### Requirement: Candidate switches release initialized variable results
+
+A scope SHALL discard every initialized variable result before evaluating a
+different candidate. It SHALL keep the original lazy evaluation order, first
+error, budget charges and host function calls. Aliases SHALL share a single
+source result only within the current scope and candidate.
+
+#### Scenario: Read sets change between candidates
+
+- **WHEN** a candidate reads a dependent variable and its alias, the next skips them and a later candidate reads them again
+- **THEN** the later read evaluates against the current facts and prefix
+- **AND** the skipped expressions perform no work or budget charges
+
+#### Scenario: Evaluation stops on a failure
+
+- **WHEN** a variable fails after another variable has been evaluated
+- **THEN** the first failing declaration, calls and budget location are preserved
+- **AND** the next execution has no cached result from the failed one
+
+#### Scenario: A match short-circuits
+
+- **WHEN** an exists or not pattern reaches a witness
+- **THEN** later candidates remain unevaluated and a new prefix or action starts with independent variable results

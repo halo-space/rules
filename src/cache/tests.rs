@@ -1,26 +1,23 @@
 use std::sync::Arc;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::Cache;
-use crate::{Compiler, Limits};
+use super::{Cache, Key, digest};
+use crate::{Compiler, Limits, json::Document, size::Budget};
+
+fn key(input: Value) -> Key<'static> {
+    let limits = Limits::default().compile;
+    let document = Document::new(input, Budget::new("rule bytes", limits.max_rule_bytes))
+        .expect("valid cache fixture");
+    let (value, content) = digest::encode(document).expect("fixture fits");
+    Key::new(&value, content, limits).into_owned()
+}
 
 #[test]
 fn canonical_key_ignores_object_order() {
     let left = json!({ "schemaVersion": "1.0", "id": "rules", "rules": [] });
     let right = json!({ "rules": [], "id": "rules", "schemaVersion": "1.0" });
-
-    let limits = Limits::default().compile;
-    assert_eq!(
-        Cache::build_key(
-            &crate::json::decode(left.to_string(), usize::MAX).unwrap(),
-            limits
-        ),
-        Cache::build_key(
-            &crate::json::decode(right.to_string(), usize::MAX).unwrap(),
-            limits
-        )
-    );
+    assert_eq!(key(left), key(right));
 }
 
 #[test]
@@ -42,10 +39,7 @@ fn host_registration_preserves_cache_order() -> Result<(), crate::Error> {
     let cache = Cache::new(2)?;
     let mut compiler = Compiler::new();
     let source = |id: &str| json!({"schemaVersion":"1.0","id":id,"rules":[]});
-    let key = |id| {
-        let value = crate::json::decode(source(id), usize::MAX).expect("valid cache fixture");
-        Cache::build_key(&value, Limits::default().compile)
-    };
+    let lookup = |id| key(source(id));
     compiler.compile_cached(source("a"), &cache)?;
     compiler.compile_cached(source("b"), &cache)?;
 
@@ -53,11 +47,11 @@ fn host_registration_preserves_cache_order() -> Result<(), crate::Error> {
     compiler.register("host.ready", 0, |_| Ok(json!(true)))?;
     compiler.compile_cached(source("a"), &cache)?;
     compiler.compile_cached(source("c"), &cache)?;
-    assert!(cache.get(&key("c")).is_none());
+    assert!(cache.get(&lookup("c")).is_none());
 
     Compiler::new().compile_cached(source("d"), &cache)?;
-    assert!(cache.get(&key("a")).is_none());
-    assert!(cache.get(&key("b")).is_some());
+    assert!(cache.get(&lookup("a")).is_none());
+    assert!(cache.get(&lookup("b")).is_some());
     Ok(())
 }
 
@@ -108,7 +102,7 @@ fn recency_survives_the_old_clock_boundary() {
     }
 }
 
-fn compiled_entry(id: &str) -> (super::Key, Arc<crate::model::Plan>) {
+fn compiled_entry(id: &str) -> (Key<'static>, Arc<crate::model::Plan>) {
     let value = json!({
         "schemaVersion": "1.0",
         "id": id,
@@ -119,7 +113,7 @@ fn compiled_entry(id: &str) -> (super::Key, Arc<crate::model::Plan>) {
         }]
     });
     let limits = Limits::default();
-    let key = Cache::build_key(&value, limits.compile);
+    let key = key(value.clone());
     let plan = Compiler::with_limits(limits)
         .plan(value.into())
         .expect("rule should compile");
@@ -131,7 +125,7 @@ fn byte_limit_can_require_multiple_lru_evictions() {
     let (a, first) = compiled_entry("a");
     let (b, second) = compiled_entry("b");
     let (c, third) = compiled_entry("c");
-    let size = a.bytes;
+    let size = a.digest.bytes;
     let cache = Cache::with_bytes(8, size * 3).expect("positive limits");
     cache.insert_or_get(a.clone(), first);
     cache.insert_or_get(b.clone(), second);
@@ -147,4 +141,5 @@ fn byte_limit_can_require_multiple_lru_evictions() {
 }
 
 mod cost;
+mod encoding;
 mod release;

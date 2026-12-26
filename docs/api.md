@@ -16,7 +16,8 @@
 | 静态检查 | `Compiler::validate`, `inspect::Plan`, `inspect::Rule`, `inspect::Pattern`, `inspect::Action`, `inspect::Binding`, `inspect::Deps`, `inspect::Disabled` |
 | 解释 | `Engine::explain`, `explain::Report`, `explain::Failure`, `explain::Step`, `explain::Rule`, `explain::Pattern`, `explain::Reason` |
 | 缓存 | `Compiler::compile_cached`, `Cache`, `Cache::clear` |
-| JSON 工具 | `json::decode`, `json::Source` |
+| JSON 文档 | `json::decode`, `json::Source` |
+| Serde 业务字段 | [`json::field`](#运行数据往返) |
 
 `Compiler` 持有 `Limits` 和宿主函数，`Engine` 持有只读计划与生效限制，`Cache` 只管理可复用的计划。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
 
@@ -34,6 +35,20 @@
 
 错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 `error::Info` 快照。规则和 Flow 均可通过 `Error::path()` 和 `error::Info::path()` 读取[定义路径](error-contract.md#定义路径)。Flow 的执行错误还可指向[决策节点输入](error-contract.md#决策节点输入)，例如 `payload[1].id`。
 
+### 运行数据往返
+
+直接把原文解码成 `Fact`、`Decision`、`Message`、`Vars`、`Completion` 或 `Output`。解码器在事实数据、事件载荷、赋值结果、命令参数、消息载荷、元数据和变量中都保留字面键。启用 `serde_json/arbitrary_precision` 后，`{"$serde_json::private::Number":"21"}` 仍是对象，旁边的数字仍按数字读回。重复的业务键会报错，包括转义后重名的键。
+
+```rust
+let text = r#"{"type":"order","id":"a","data":{"$serde_json::private::Number":"21"}}"#;
+let fact: rules::Fact = serde_json::from_str(text)?;
+assert_eq!(fact.data["$serde_json::private::Number"], "21");
+```
+
+宿主自定义结构体的 `serde_json::Value` 字段可以标注 `#[serde(deserialize_with = "rules::json::field")]`。该回调只读取当前字段，不对整份文档排序或计费。对象顺序遵循 `serde_json` 的 `preserve_order` 配置。需要限制文档字节和深度时用 `json::decode`。宿主应在反序列化前限制传输大小，执行时仍会检查各项资源预算。
+
+往返保证针对 JSON 数据类型与值。空白、转义写法和对象成员顺序可能变化。已有完整 `Value` 可以用 `serde_json::from_value` 转换。若中间步骤已将业务对象转成数字或丢失数位，后续无法还原。见[外部往返测试](../ci/consumer/tests/json/runtime.rs)。
+
 ### 构建与校验
 
 普通执行用 `Engine::build(source)?.execute(facts)?`。需要配置时先创建 `Compiler::new()` 或 `Compiler::with_limits(limits)`，同一编译器可以处理多份定义。
@@ -47,6 +62,8 @@
 
 以上入口均接受文本和已有的 `serde_json::Value`。只有文本能检测原始重复键。校验会计算静态值，随后需要执行时直接编译一次即可。注册任意宿主函数后，`compile_cached` 跳过缓存读写，避免同名函数跨编译器复用。
 
+`compile_cached` 命中时复用已编译计划。每次调用仍需检查输入、规范化对象键并计算缓存键，传入文本还要重新解析。重复执行同一定义时可直接复用 `Engine`。详见[计划缓存](runtime-architecture.md#计划缓存)。
+
 单条执行用 `engine.execute(facts)`，批量用 `engine.batch(inputs)`。只需判断本次输入能否开始处理时，使用[输入预检](#输入预检)。
 
 ## halo-flows
@@ -57,7 +74,7 @@
 | 构建图 | `Runner::build`, `Runner::build_with`, `Runner::id` |
 | 消息和路由 | `Message`, `Route`, `Emit`, `Outcome` |
 | 运行 | `Runner::run`, `Runner::run_with`, `Runner::batch`, `run::Input`, `run::Options`, `run::Cancellation` |
-| 执行前预检 | `Runner::check`, `Runner::check_batch`, `Runner::limits`, `run::View` |
+| 执行前预检 | `Runner::check`, `Runner::check_batch`, `Runner::limits`, `run::View`, `run::Check` |
 | 运行变量和组件调用 | `Vars`, `flow::Node`, `flow::BoxFuture` |
 | 结果 | `Output`, `Completion`, `Stats` |
 | 错误 | `Error`, `error::Code`, `error::Info`, `error::Join` |
@@ -80,7 +97,7 @@
 | 解释 | `runner.explain(input, options).await?` |
 | 有序批量 | `runner.batch(inputs, options)?` |
 | 单条预检 | `runner.check(&input)?` 或 `runner.check((&vars, &message))?` |
-| 批量预检 | `runner.check_batch(inputs)` |
+| 批量预检 | `runner.check_batch(&inputs)` 或 `runner.check_batch(inputs)` |
 
 同一批次需要混用两种输入时，显式转换成 `run::Input`。空批次请指定元素类型，例如 `std::iter::empty::<Message>()`。详见[批次回归](../flows/tests/scheduling/batch.rs)和[迁移表](release.md#flow-接入迁移)。
 
@@ -92,7 +109,7 @@
 | `Engine::check_batch(inputs)` | 按需对每个事实或每组事实调用 `check` | 与单条预检相同 |
 | `Runner::check(&message)` | 借用消息，检查待处理名额、结构深度、消息字节和缓冲字节 | 组件结果、路由、汇聚、后续缓冲和完成数 |
 | `Runner::check(&input)` | 借用完整输入，消息检查通过后再检查各变量的深度和整表字节 | 与单条消息相同 |
-| `Runner::check_batch(inputs)` | 按需消费每一项，对该项调用 `check` | 与单条预检相同 |
+| `Runner::check_batch(&inputs)` | 按需借用每一项，对该项调用 `check` | 与单条预检相同 |
 
 ### 规则输入
 
@@ -121,6 +138,20 @@ runner.check((&vars, &message))?;
 let output = runner.run((vars, message)).await?;
 ```
 
+批量预检可以借用消息、`run::Input` 或 `(Vars, Message)` 的集合。每项都复用单条预检，成功和失败都不复制 JSON。下面的写法遇到第一个错误就停止，全部通过后直接移交原集合。
+
+```rust
+use flows::run::Options;
+use futures_util::{StreamExt, TryStreamExt};
+
+runner.check_batch(&inputs).try_collect::<()>().await?;
+let results = runner.batch(inputs, Options::new())?.collect::<Vec<_>>().await;
+```
+
+需要逐项查看错误时，使用 `runner.check_batch(&inputs).collect::<Vec<_>>().await`。变量和消息分开存放时可传 `vars.iter().zip(&messages)`，注意 `zip` 只产生两边都有值的项。混合借用形式时将各项转为 `run::View`。流结束或释放后即可移交原集合。
+
+泛型封装可使用 `impl IntoIterator<Item = impl run::Check>`。已有 `Into<run::Input>` 实现自动满足这个约束。传入自有集合时，流持有其迭代器，只在请求元素时转换和检查，提前释放会一起释放尚未读取的自有项。见[批量预检回归](../flows/tests/scheduling/preflight.rs)。
+
 两种预检按相同顺序返回首个错误。先检查待处理名额，再检查 payload 深度、metadata 深度、消息字节、缓冲字节、各变量深度和整表字节。预检不处理并发、取消或截止时间。入口错误保留节点和第 1 步。
 
 ### 执行边界
@@ -133,7 +164,11 @@ let output = runner.run((vars, message)).await?;
 
 每个 `event.payload` 和 `invoke.args` 也各自最多 127 层，根对象计一层。嵌入[完整表达式](expression-language.md#模板)时，包含该字段的对象和数组都要计入。外层事件、命令、集合和 `Decision` 不计入这个上限。宿主读取完整信封时还要为外层结构预留深度。决策节点把完整决策作为消息传递时，仍对整个消息的 payload 执行 [Flow 消息深度](#flow-消息深度)检查。
 
-结构上限独立于 `run.max_value_depth`。例如把求值深度设为 2 后，一份包含 3 层业务数据的事实仍可通过预检。读取其中的标量可以成功，读取超过求值深度的完整对象才会失败。超限时的来源路径见[错误与控制](error-contract.md#规则数据深度)。引擎只负责释放已经接管的数据。借用预检发现超深数据后，原值仍由宿主负责安全释放。宿主也负责未拉取的批次元素和自定义输入转换过程。
+结构上限独立于 `run.max_value_depth`。例如把求值深度设为 2 后，一份包含 3 层业务数据的事实仍可通过预检。读取其中的标量可以成功，读取超过求值深度的完整对象才会失败。超限时的来源路径见[错误与控制](error-contract.md#规则数据深度)。
+
+`Fact` 自身负责安全释放数据。借用预检保留原值，调用方可让它自然离开作用域。把 `Vec<Fact>` 移交给 `batch` 或 `check_batch` 后，首错返回或提前停止都能释放未读取的事实，不会继续拉取输入。此保证也覆盖未经预检的结构体字面量。
+
+要取回全部字段，使用 `let (kind, id, data) = fact.into_parts();`。取出的裸 `Value`、直接替换 `fact.data` 时的旧值和宿主迭代器尚未封装成事实的数据由宿主管理。对不可信数据，先确认深度再克隆、打印或序列化。
 
 ### Flow 消息深度
 

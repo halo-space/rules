@@ -9,6 +9,7 @@ mod batch;
 mod branches;
 mod bytes;
 mod observation;
+mod preflight;
 mod stage;
 
 fn options(width: usize) -> Options {

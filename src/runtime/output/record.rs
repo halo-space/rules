@@ -1,0 +1,60 @@
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use crate::runtime::bindings::Refs;
+use crate::runtime::hit::Hit;
+use crate::runtime::memory::Memory;
+use crate::{Command, Error, Matched};
+
+/// The borrowed wire shape of `Matched`. Resolve handles before charging any bytes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::runtime) struct Selection<'a> {
+    rule_id: &'a str,
+    bindings: Refs<'a>,
+}
+
+impl<'a> Selection<'a> {
+    pub(in crate::runtime) fn new(hit: &Hit<'a>, memory: &'a Memory) -> Result<Self, Error> {
+        Ok(Self {
+            rule_id: &hit.rule.id,
+            bindings: Refs::new(hit, memory)?,
+        })
+    }
+
+    pub(in crate::runtime) fn invoke(self, name: &'a str) -> Invoke<'a> {
+        Invoke {
+            name,
+            args: Value::Object(Map::new()),
+            selection: self,
+        }
+    }
+}
+
+impl From<Selection<'_>> for Matched {
+    fn from(item: Selection<'_>) -> Self {
+        Self {
+            rule_id: item.rule_id.to_owned(),
+            bindings: item.bindings.into(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(in crate::runtime) struct Invoke<'a> {
+    name: &'a str,
+    pub(in crate::runtime) args: Value,
+    #[serde(flatten)]
+    selection: Selection<'a>,
+}
+
+impl From<Invoke<'_>> for Command {
+    fn from(item: Invoke<'_>) -> Self {
+        Self {
+            name: item.name.to_owned(),
+            args: item.args,
+            rule_id: item.selection.rule_id.to_owned(),
+            bindings: item.selection.bindings.into(),
+        }
+    }
+}

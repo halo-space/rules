@@ -91,6 +91,16 @@ cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example prefl
 
 构造输入和编译在测量前完成。每组预热 1 次，随后测量 9 次。每次从保留原值所需的复制或借用开始，至所有检查完成，包含复制品释放。输出分配调用次数和相对开始时的峰值新增存活字节。记录见[事实预检对照](history/benchmarks.md#27-p21-借用事实预检)。
 
+## Flow 批量预检
+
+```bash
+cargo run --release --offline --manifest-path ci/resource-bench/Cargo.toml --example preflight
+```
+
+[Flow 样本](../ci/resource-bench/examples/preflight/flow.rs)复用事实预检的分配计数器。消息组包含 128 条消息，每条有 8 KiB 字符串和一项数字元数据。完整输入组还为每项添加一个 8 KiB 变量。两种路径事先都已测量消息长度，变量表在每次准入时独立校验。
+
+`clone` 使用 `iter().cloned()` 逐项复制，`borrow` 直接借用集合，`flow/empty` 运行同一空流。流以 `try_collect::<()>()` 消费，无需保存结果向量。每组预热一次，取九次的中位数，包含 `pollster::block_on` 和复制品释放，排除图构建与原始输入构造。见[分配对照](history/benchmarks.md#33-p21-flow-批量借用预检)。
+
 ## 关联缓存
 
 [宿主样本](../ci/resource-bench/examples/join.rs)固定 10,000 个候选和零命中。在不成立的 `a.id == b.a` 前放 1、16 或 48 个均为真的 `b.ok`。`one` 和 `four` 分别扫描 1 个和 4 个前缀。`bucket` 先按 `a.group == b.group` 建 100 个桶，4 个前缀都选中同一桶的 100 条记录。每次检查总访问数分别为 10,001、40,004、10,404，最后一项包括建桶。
@@ -109,6 +119,28 @@ done
 
 净增量来自[另一次执行](../ci/resource-bench/examples/join/probe.rs)。两个短路保护条件只在首个前缀的首个候选进入 Alpha 前、最后一个候选离开 Alpha 后各调用一次宿主采样函数。保护条件属于 Join，采样数组预留两个位置。两次读取之间没有命中输出，前缀和索引桶均已建立。差值反映该场景的缓存留存，未包含扩容时新旧表短暂共存的峰值。对照时交替运行两版独立进程，进程 RSS 使用计时版二进制单独读取，见[关联缓存记录](history/benchmarks.md#26-p14-关联缓存)。
 
+## 候选切换
+
+```bash
+cargo test --release -p halo-rules --lib expression::slots::cost::switches -- --exact --nocapture
+cargo run --release --locked --manifest-path ci/resource-bench/Cargo.toml --example switch
+cargo run --release --locked --manifest-path ci/resource-bench/Cargo.toml --example switch --features alloc
+```
+
+[单独计时](../src/expression/slots/cost.rs)使用 128 个独立作用域。每轮先读最后 `k` 个变量并核对当前事实，再计时替换同名事实，下一轮使用另一个值。只计时换入事实和清理上轮变量。预热 3 轮后取 31 轮中位数。`switch` 行依次输出源槽数、读取数、作用域数、整批纳秒数。最后两列相除得到每次切换的平均纳秒数。调试构建缩小批次和轮数。
+
+[完整关联](../ci/resource-bench/examples/switch.rs)使用 4 条用户事实作为前缀，每条遍历 256 个订单。执行前构建事实和引擎。每次执行检查 1,028 次访问、零命中，包含输入准入、关联、结果检查和释放。每个独立变量都读取 `o.qty`。每组预热 3 次后取 21 次中位样本。默认输出纳秒，`alloc` 构建输出分配及重新分配次数和相对执行前的新增存活字节峰值。
+
+| 场景 | 每个候选的变量读取 |
+|---|---|
+| `plain/0` | 未声明变量 |
+| `skip/n` | 条件在首次读取前短路 |
+| `one/n` | 读取最后一个变量 |
+| `half/n` | 偶数订单读取最后一个变量，奇数订单跳过 |
+| `all/32` | 逐个读取全部 32 个独立变量 |
+
+`n` 取 1、32、1,024。比较时按相同场景交替启动新旧二进制，分配计数与计时分开执行。调整 `CANDIDATES` 可以复测每个前缀的候选数对结果的影响。见[候选切换实测](history/benchmarks.md#35-p32-候选切换)。
+
 ## 策略选择
 
 用 1,024 条规则分别匹配 64 条事实，每次产生 65,536 次命中。每条规则只有一个模式，无条件和动作。第 `i` 条规则从零开始，`rank = (i × 641) % ranks`。`ranks` 分别为 1,024、4、1，覆盖等级打散、四档交错和全部并列。每组分别运行 `all`、`first`、`priority` 和 `unique`。
@@ -123,6 +155,28 @@ cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example polic
 - [宿主样本](../ci/resource-bench/examples/policy.rs)排除编译与输入构造，包含 `execute`、完整统计或冲突检查及释放。预热 2 次后取 9 次的中位样本。`run` 行默认输出纳秒，启用 `alloc` 后分别输出分配与重新分配次数、相对执行前的峰值新增存活字节。
 
 比较时分别保存两个版本的可执行文件，交替运行，计时与分配分开测量。不同策略的输出规模不同，按同等级分布、同策略比较。见[策略选择对照](history/benchmarks.md#29-p31-策略选择)。
+
+## 热缓存命中
+
+[宿主样本](../ci/resource-bench/examples/hot.rs)对同一定义连续调用 `Compiler::compile_cached`。使用容量为 2 的独立缓存，先填充一次，再通过计划 ID 的地址确认复用。每组另预热 3 次，小定义取 501 次调用的中位数，其余组取 25 次的中位数。每组结束时核对条目数和预估字节数。
+
+```bash
+cargo run --release --locked --manifest-path ci/resource-bench/Cargo.toml --example hot
+cargo run --release --locked --manifest-path ci/resource-bench/Cargo.toml --example hot --features alloc
+```
+
+每行前两列为场景和紧凑 JSON 字节数。默认构建的第三列为纳秒。`alloc` 构建的第三、四列为分配及重新分配次数、相对调用前的峰值新增存活字节。分配计数不包含栈空间。保序和高精度对照分别使用 `--features serde_json/preserve_order,serde_json/arbitrary_precision` 和 `--features alloc,serde_json/preserve_order,serde_json/arbitrary_precision`。
+
+| 场景 | 负载 |
+|---|---|
+| `small` | 含单个数值的元数据，整份定义 67 字节 |
+| `string` | 1 MiB 无转义字符串 |
+| `escaped` | 含换行、双引号、反斜线和中文的片段重复 65,536 次 |
+| `numbers` | 0 到 32,767 的整数数组 |
+| `rules` | 1,024 条规则，每条一个模式和一个比较条件 |
+| `reordered` | 数组内对象的 `z` 键在 `a` 之前，`z` 的值为 256 KiB 字符串。保序模式下触发重排 |
+
+`/value` 在计量前克隆输入，`/text` 借用预先编码的文本。计量包含准入、查询、输入释放及返回句柄释放。文本还包含解码。未测首次编译和规则执行。对照时先分别保存新旧二进制，再交替启动，避免同时计量两版。见[热缓存实测](history/benchmarks.md#34-p31-热缓存编码)。
 
 ## 缓存并发等待
 
@@ -144,6 +198,28 @@ cargo test --release -p halo-rules --lib cache::tests::cost::contention -- --exa
 [宿主分配器](../ci/resource-bench/examples/cache/watch.rs)记录旧计划 ID 字符串的地址，释放该分配时发出原子信号。读线程收到信号后才开始计时。它分别调用 `len()` 和 `compile_cached`，每次只测一个请求。写线程不等待读线程。该方式依赖当前计划先释放 ID 再释放静态值，适合能让两个线程并行的主机。
 
 每组预热 2 次，测量 21 次。`overlap` 统计写调用返回前启动的请求，`early` 统计其中先于写调用完成的请求。`reader_ns` 与 `writer_ns` 分别取重叠样本排序后下标 `n / 2` 的耗时。读调用包含调度与请求自身工作，写调用包含同步回收及淘汰场景的新定义编译。只在共享计划对照中单独读取 `wait`。配对方式和局限见[实测记录](history/benchmarks.md#22-p32-缓存并发等待)。
+
+## 规则变量链
+
+```bash
+cargo run --manifest-path ci/resource-bench/Cargo.toml --example aliases --release --offline
+cargo run --manifest-path ci/resource-bench/Cargo.toml --example aliases --release --offline --features alloc
+```
+
+[样本](../ci/resource-bench/examples/aliases.rs)预先编译一个规则并在每次测量前准备一条事实。`text` 读取 256 KiB 字符串并取长度，`list` 比较包含 2,048 个 64 字节字符串的列表首项，`host` 调用一次宿主函数复制该字符串并比较首尾变量。分别声明 1、16、128 个变量，第一个是来源，其余直接引用上一项。`skip` 短路跳过整条链，`sum` 逐步加一，`single` 只读取一个整数。每次检查命中数和宿主调用次数。
+
+每组预热两次，取九次完整执行的中位数，包含决策释放。默认报告纳秒，`alloc` 单独报告分配调用次数和相对起点的峰值存活字节，额外测量 `computed` 对照，第一项读取字符串，其余 127 项分别执行 `string.upper`。结果不包含计划构建、输入准备和进程其他常驻内存。见[测量记录](history/benchmarks.md#31-p12-规则变量链)。
+
+## 命中身份计费
+
+```bash
+cargo run --manifest-path ci/resource-bench/Cargo.toml --example identity --release --offline
+cargo run --manifest-path ci/resource-bench/Cargo.toml --example identity --release --offline --features alloc
+```
+
+[宿主样本](../ci/resource-bench/examples/identity.rs)每组只编译一次，给同一条事实按逆序设置不同绑定名。`reject` 使用 256 KiB 的 ID 和 256 字节的决策上限。`accept` 用 12 字节 ID 和 1 MiB 上限，核对成功返回的绑定数。两组都测 1、16、128 个绑定。`command/16` 的上限为 `16 × (262144 + 64) + 256` 字节，允许命中记录通过，拒绝随后携带相同身份的命令。拒绝场景核对限额、规则和动作位置。
+
+每组预热两次，再执行九次取中位数。每次在测量前准备好输入，测量包含校验、匹配、计费和结果释放。默认报告纳秒。`alloc` 构建分别报告分配调用次数和相对起点的存活分配峰值（字节）。在命令末尾追加 `-- reject/128` 可单独执行一组。macOS 上测进程峰值 RSS 时，先构建不带 `alloc` 的版本，再执行 `/usr/bin/time -l ci/resource-bench/target/release/examples/identity reject/128`。若自定义 Cargo 输出目录，使用实际产物路径。见[测量记录](history/benchmarks.md#32-p13-命中身份计费)。
 
 ## Flow 变量窗口
 

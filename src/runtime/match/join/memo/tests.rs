@@ -1,15 +1,15 @@
 use serde_json::json;
 
-use super::{Memo, Predicate, Scope};
+use super::{Failure, Memo, Predicate, Scope};
 use crate::{
-    Error, Fact,
+    Fact,
     expression::{self, Budget, Expr, Functions},
     limits::{Compile, Run},
     runtime::memory::Memory,
 };
 
 #[test]
-fn records_depend_on_reached_handles_only() -> Result<(), Error> {
+fn records_depend_on_reached_handles_only() -> Result<(), Failure> {
     let memory = Memory::new(vec![
         Fact::new("row", "a", json!({})),
         Fact::new("row", "b", json!({})),

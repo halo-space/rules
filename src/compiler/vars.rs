@@ -54,7 +54,7 @@ pub(super) fn compile(
         previous.insert(var.name.as_str());
         vars.push(compiled::Var {
             path,
-            name: var.name.clone(),
+            name: var.name.as_str().into(),
             value,
         });
     }
@@ -74,7 +74,7 @@ pub(super) fn visible<'a>(
     }
     let dependencies = vars
         .iter()
-        .map(|var| (var.name.as_str(), (var, expression::references(&var.value))))
+        .map(|var| (var.name.as_ref(), (var, expression::references(&var.value))))
         .collect::<HashMap<_, _>>();
     let mut bindings = HashSet::new();
     for pattern in patterns {
@@ -95,14 +95,14 @@ pub(super) fn visible<'a>(
         }
     }
     for var in vars {
-        let (_, refs) = &dependencies[var.name.as_str()];
+        let (_, refs) = &dependencies[var.name.as_ref()];
         let names = Names {
             payloads,
             bindings: &bindings,
             vars: &exposed,
         };
         if refs.iter().all(|name| names.contains(name)) {
-            exposed.insert(var.name.as_str());
+            exposed.insert(var.name.as_ref());
         }
     }
     Ok(exposed)
@@ -125,7 +125,7 @@ fn check(
         let Some((var, refs)) = dependencies.get(name) else {
             continue;
         };
-        if !checked.insert(var.name.as_str()) {
+        if !checked.insert(var.name.as_ref()) {
             continue;
         }
         for &reference in refs {

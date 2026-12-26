@@ -178,6 +178,8 @@ let engine = compiler.compile(source)?;
 - 校验或编译时，所有静态 `payloads` 共享一份调用额度。单值受 `max_payload_bytes` 和 `max_expression_depth` 限制，最终保留的所有值另按 `max_payload_bytes` 累计检查。
 - 每次执行、解释或处理一个批次项时重新计数。全部规则、条件、惰性变量和动作模板共享本次调用额度。运行时单值受 `max_value_bytes` 和 `max_value_depth` 限制。
 
+仅引用已声明变量名的表达式与来源共享一份结果。例如 `a = read(o.id)`、`b = a`、`c = b`，同一候选内同时读取 `a` 和 `c` 只调用一次 `read`。若另行声明 `d = read(o.id)` 并读取 `d`，则会再次调用。`b.field`、`b[0]`、数组构造和计算表达式仍分别求值。`max_vars` 计算全部声明，`max_value_bytes` 限制单个结果。详见[变量链测量](benchmarks.md#规则变量链)。
+
 短路跳过的分支、未读取的变量和内置函数不消耗自定义函数额度。在同一作用域内重复读取已经求值的变量不会再次调用宿主。切换候选事实后重新求值，调用额度仍按本次执行累计。见[阶段与批次测试](../tests/functions/phases.rs)。
 
 宿主负责保证相同输入得到相同结果，避免副作用、阻塞和过量分配。调用次数和输出大小限制无法中断正在运行的 Rust 回调。实际 I/O 由宿主消费 `invoke` 命令后执行。完整示例见 [functions.rs](../examples/functions.rs)。

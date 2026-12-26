@@ -10,7 +10,9 @@ serde_json = "1"
 
 [dev-dependencies]
 flows = { package = "halo-flows", path = "../../flows" }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 pollster = "0.4"
+serde = { version = "1", features = ["derive"] }
 
 [features]
 ordered = ["serde_json/preserve_order"]

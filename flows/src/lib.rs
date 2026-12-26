@@ -13,6 +13,7 @@ mod depth;
 mod emit;
 pub mod error;
 pub mod explain;
+mod fields;
 pub mod flow;
 pub mod limits;
 mod message;

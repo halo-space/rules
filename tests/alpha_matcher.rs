@@ -157,6 +157,8 @@ fn alpha_exists_reuses_result_and_preserves_short_circuit() {
         .expect_err("four visits exceed the limit");
     assert_eq!(error.code(), rules::error::Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("enabled_signal_exists"));
+    assert_eq!(error.path(), Some("rules[0].when[1]"));
+    assert_eq!(error.location().unwrap().path(), "matcher candidate visits");
     facts.remove(2);
     let decision = engine
         .execute(facts)

@@ -53,3 +53,58 @@ fn route_deserialization_reuses_label_validation() {
         serde_json::from_value::<Route>(invalid).expect_err("invalid route should fail");
     }
 }
+
+#[test]
+fn unhandled_requires_a_valid_route_even_when_the_tag_arrives_last() {
+    let raw = json!({"node":"n","message":{"payload":null,"metadata":{}},"type":"unhandled"});
+    assert!(serde_json::from_value::<Completion>(raw.clone()).is_err());
+    for invalid in [
+        json!(null),
+        json!(false),
+        json!(""),
+        json!(" retry"),
+        json!("retry "),
+    ] {
+        let mut entry = raw.clone();
+        entry["route"] = invalid;
+        assert!(serde_json::from_value::<Completion>(entry).is_err());
+    }
+    for text in [
+        r#"{"node":"n","message":{"payload":1,"metadata":{}},"type":"other"}"#,
+        r#"{"node":"n","message":{"payload":1,"metadata":{}},"type":"complete","type":"complete"}"#,
+        r#"{"node":"n","message":{"payload":1,"metadata":{}},"type":{"complete":null}}"#,
+    ] {
+        assert!(serde_json::from_str::<Completion>(text).is_err());
+    }
+}
+
+#[test]
+fn completions_read_messages_directly_in_both_record_forms() {
+    let payload = json!({"$serde_json::private::Number":"21"});
+    let message = Message::new(payload);
+    let entries = [
+        (
+            json!(["complete", "n", message]),
+            Completion::Complete {
+                node: "n".into(),
+                message: message.clone(),
+            },
+        ),
+        (
+            json!(["unhandled", "n", "ok", message]),
+            Completion::Unhandled {
+                node: "n".into(),
+                route: Route::new("ok").unwrap(),
+                message,
+            },
+        ),
+    ];
+    for (wire, expected) in entries {
+        assert_eq!(
+            serde_json::from_value::<Completion>(wire).unwrap(),
+            expected
+        );
+        let wire = serde_json::to_string(&expected).unwrap();
+        assert_eq!(serde_json::from_str::<Completion>(&wire).unwrap(), expected);
+    }
+}

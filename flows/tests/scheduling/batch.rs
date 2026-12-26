@@ -227,7 +227,7 @@ fn mixed_inputs_share_one_admission_and_execution_contract()
     assert_eq!(single.completions()[0].message().metadata().len(), 0);
 
     let inputs = [Input::from(pair), Input::from(Message::new(2))];
-    let checked = block_on(runner.check_batch(inputs.clone()).collect::<Vec<_>>());
+    let checked = block_on(runner.check_batch(&inputs).collect::<Vec<_>>());
     assert_eq!(checked, [Ok(()), Ok(())]);
     let results = block_on(runner.batch(inputs, options(2))?.collect::<Vec<_>>());
     let plain = block_on(runner.run(Message::new(2)))?;

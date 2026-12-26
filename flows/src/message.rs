@@ -28,7 +28,9 @@ pub struct Message {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "Message")]
 struct Parts {
+    #[serde(deserialize_with = "rules::json::field")]
     payload: Value,
+    #[serde(deserialize_with = "crate::fields::read")]
     metadata: BTreeMap<String, Value>,
 }
 

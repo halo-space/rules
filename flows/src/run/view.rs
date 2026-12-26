@@ -1,7 +1,8 @@
 use super::{Input, buffer::Buffer};
 use crate::{Error, Message, Plan, Vars};
 
-/// Borrowed input for [`Runner::check`](crate::Runner::check).
+/// Borrowed input for [`Runner::check`](crate::Runner::check) and
+/// [`Runner::check_batch`](crate::Runner::check_batch).
 ///
 /// Pass `&Message`, `&Input`, `&(Vars, Message)` or `(&Vars, &Message)`
 /// directly. The view only borrows the original values.

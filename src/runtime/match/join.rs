@@ -1,7 +1,7 @@
 mod memo;
 
 use super::{
-    Bindings, Stage,
+    Bindings, Failure, Stage,
     budget::{Budget, push_bounded},
     lookup::Index,
 };
@@ -14,7 +14,7 @@ use memo::Memo;
 pub(super) fn run<'rule>(
     stage: &Stage<'_, 'rule>,
     budget: &mut Budget,
-) -> Result<Vec<Bindings<'rule>>, Error> {
+) -> Result<Vec<Bindings<'rule>>, Failure> {
     let pattern = stage.pattern;
     let index = match (&pattern.condition, pattern.mode) {
         (Some(condition), Mode::One) => Index::build(

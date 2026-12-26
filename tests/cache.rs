@@ -253,7 +253,7 @@ fn argument_limits_are_separate_on_cache_hits() -> Result<(), rules::Error> {
     let warm = build(limits)?;
     let error = warm.execute(item()).expect_err("runtime argument limit");
     assert_eq!(error.location().expect("limit").path(), "argument bytes");
-    assert_eq!(error.path(), Some("rules[0].when[0]"));
+    assert_eq!(error.path(), Some("rules[0].when[0].where"));
     assert_eq!(cache.len(), 1);
 
     limits.compile.max_args_bytes = 6;

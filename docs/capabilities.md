@@ -18,7 +18,7 @@
 | 观察和解释 | `halo-rules` | `Observer`、`Engine::explain` | 详细链路交给宿主观察器或 `tracing` |
 | Flow 限制 | `halo-flows` | `Runner::build_with`、`Runner::limits` | [编译与运行限制](api.md#限制配置)独立于规则节点，[变量字节](api.md#flow-变量字节)按输入单独计量 |
 | Flow DAG、组件注册和路由 | `halo-flows` | `Registry::bind`、`Registry::register`、`Runner::build` | 组件由宿主实现，默认串行 |
-| Flow 预检、批量和有界并发 | `halo-flows` | `Runner::check`、`Runner::check_batch`、`Runner::batch`、`run::Input`、`run::View`、`run::Options` | [单条预检](api.md#输入预检)借用消息与变量，批量预检按需消费，执行窗口有界，结果按输入顺序返回 |
+| Flow 预检、批量和有界并发 | `halo-flows` | `Runner::check`、`Runner::check_batch`、`Runner::batch`、`run::Input`、`run::View`、`run::Check`、`run::Options` | [单条与批量预检](api.md#flow-输入)均可借用消息和变量，批量逐项按需检查，执行窗口有界，结果按输入顺序返回 |
 | 显式汇聚和 Decision 节点 | `halo-flows` | `join`、`decision::Factory` | 汇聚来源显式声明，规则错误保留 `source()` |
 | Flow 观察、解释和错误信封 | `halo-flows` | `Observer`、`Runner::explain`、`Error::info` | 只记录运行事实，不推断重试或恢复 |
 

@@ -101,15 +101,15 @@ impl Compiler {
         if !self.functions.is_empty() {
             return self.compile(input);
         }
-        let value = self.source(input.into())?;
-        let plan = cache.resolve(value, self.limits.compile, |value| {
+        let document = self.source(input.into())?;
+        let plan = cache.resolve(document, self.limits.compile, |value| {
             compile::from_value(value, self)
         })?;
         Ok(Engine::from_plan(plan, self.limits.run))
     }
 
     pub(crate) fn plan(&self, input: Source<'_>) -> Result<Plan, Error> {
-        compile::from_value(self.source(input)?, self)
+        compile::from_value(self.source(input)?.normalize()?, self)
     }
 
     fn parse(&self, input: &str) -> Result<Expr, Error> {

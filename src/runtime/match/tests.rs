@@ -43,7 +43,7 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
             memory: &memory,
             max_bindings: 1,
             payloads: &std::collections::HashMap::new(),
-            vars: &[],
+            vars: None,
             budget: &expression::Budget::run(&Run::default()),
         };
         let matches = context

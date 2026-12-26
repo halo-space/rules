@@ -2,14 +2,14 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.11.0. Both text compilers use `rules::json::decode`
+depends on `halo-rules` 0.12.0. Both text compilers use `rules::json::decode`
 to reject duplicate keys, including keys written with JSON escapes.
 
 See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.9.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.10.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -62,7 +62,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.9.0" }
+flows = { package = "halo-flows", version = "=0.10.0" }
 pollster = "0.4"
 ```
 
@@ -99,7 +99,7 @@ as in [the document example](examples/document/plan.rs).
 bytes against `limits.compile.max_definition_bytes` before building any component. Both
 forms use the same graph and component validation as the text constructors.
 Only text input preserves duplicate source keys and original whitespace.
-In the workspace version, `&str` and `&String` are borrowed during construction.
+`&str` and `&String` are borrowed during construction.
 The runner checks the raw UTF-8 length before parsing or copying the document.
 The graph stays usable after the caller drops the text. Both forms preserve
 array order and sort object keys.
@@ -196,13 +196,31 @@ outstanding calls. The default is one. Widths above `limits.run.max_concurrency`
   and never enter message metadata. Items share the deadline and cancellation
   token. The runner checks each input as it pulls it, releasing a rejected
   input before requesting another. Other items in the window can still run.
-- `runner.check_batch(inputs)` consumes one requested item at a time and
-  applies `runner.check` to it. Both checks use the same limit order and
-  return the same entry errors without invoking components.
+- `runner.check_batch(&inputs)` borrows a collection of messages, `run::Input`
+  values or `(Vars, Message)` pairs. The stream checks
+  one item per request, with the same error order as `runner.check`. An error
+  belongs to one item. You can keep polling or stop without pulling the next
+  item. Passing an owned source still works. The stream converts each requested
+  item once and calls no components.
 
-Add `futures-util = "0.3"` to consume the stream. For example, with a
-compiled runner and a collection of messages, use the following in an
+Add `futures-util = "0.3"` to consume the stream. To stop preflight at
+the first error and then execute the original collection, use this in an
 async function.
+
+```rust
+use flows::run::Options;
+use futures_util::{StreamExt, TryStreamExt};
+
+runner.check_batch(&inputs).try_collect::<()>().await?;
+let results = runner.batch(inputs, Options::new())?.collect::<Vec<_>>().await;
+```
+
+Use `.collect::<Vec<_>>()` on the check stream for every result. Separate
+variables and messages can be zipped as `vars.iter().zip(&messages)`.
+Use `run::View` items to mix borrowed forms. Execution repeats admission
+on its actual inputs even after a successful check.
+
+To run a batch directly with a concurrency limit, use the following.
 
 ```rust
 use flows::run::Options;
@@ -405,6 +423,12 @@ The host supplies controls through `run::Options` and `run::Cancellation`.
 representations for host-owned transport. Route deserialization keeps the same
 non-empty, trimmed-label validation as `Route::new`. The framework preserves
 caller metadata and does not persist or deliver messages.
+
+Deserialize the original JSON directly into the target type.
+Payloads, metadata and variables preserve literal keys such as
+`"$serde_json::private::Number"` even with `serde_json/arbitrary_precision`.
+Duplicate business keys fail after unescaping. Both completion variants
+preserve the message and its numeric precision regardless of tag order.
 
 Hosts may use `request`, `tenant`, `trace`, and `idempotency` metadata keys for
 their own correlation policy. The runtime treats metadata as opaque and keeps

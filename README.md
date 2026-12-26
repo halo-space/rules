@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.11.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.12.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.11.0" }
+rules = { package = "halo-rules", version = "=0.12.0" }
 serde_json = "1"
 ```
 
@@ -100,8 +100,8 @@ validating definitions, setting limits, registering functions or sharing plans.
 | Compile | `compiler.compile(source)?` |
 | Reuse cached plans | `compiler.compile_cached(source, &cache)?` |
 
-Each entry accepts JSON text or an owned `serde_json::Value`. In the workspace
-version, `&str` and `&String` borrow the document for the call. The compiler
+Each entry accepts JSON text or an owned `serde_json::Value`.
+`&str` and `&String` borrow the document for the call. The compiler
 checks its UTF-8 byte length, including whitespace, before parsing or copying
 the text. Parsing checks for duplicate keys. The engine and cache own their plans.
 Owned values are checked against compact JSON bytes and cannot recover
@@ -125,18 +125,31 @@ implement `into_facts(self) -> Result<Vec<Fact>, rules::Error>` to supply
 their own inputs. Use `engine.execute(vec![user, order])` to match related
 facts together.
 
-In the workspace version, `engine.check(&order)?` keeps the original fact
+`engine.check(&order)?` keeps the original fact
 available for `engine.execute(order)`. For a `Vec<Fact>` named `orders`, use
 `engine.check(&orders)?` to check the whole group. Pass a slice directly
 with `engine.check(&orders[..])?`. Use `engine.check_batch(&orders)` for
 independent facts, or `engine.check_batch(orders.chunks(32))` for groups.
 Checks are lazy in a batch. Execution validates the input again.
 
+Deserialize JSON directly into `Fact` or `Decision`. The decoder
+preserves literal keys such as `"$serde_json::private::Number"` alongside
+high-precision numbers. It rejects duplicate business keys after unescaping.
+For a `serde_json::Value` field in your own record, use
+`#[serde(deserialize_with = "rules::json::field")]`. A value already converted
+by another decoder cannot recover the original object.
+
 Use `engine.batch(orders)` for independent decisions. Each item can itself
 be a vector of related facts. The iterator pulls one input at a time and
 returns a separate `Result<Decision, Error>` with fresh limits. Handle items
 individually to continue after errors, or collect into `Result<Vec<_>, _>`
 to stop at the first failure. See [batch](examples/batch.rs).
+
+Dropping a `Fact` safely releases deeply nested
+data, including unread items in an owned batch. To move out its fields, use
+`let (kind, id, data) = fact.into_parts();`. The caller owns the raw JSON
+value after this transfer. Check untrusted input before cloning, printing or
+serializing it.
 
 For asynchronous components, Flow supports ordered message batches, bounded
 concurrency and explicit source joins. See the

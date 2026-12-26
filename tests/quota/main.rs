@@ -8,6 +8,7 @@ use rules::{
 use serde_json::{Value, json};
 
 mod counts;
+mod identity;
 mod order;
 
 fn item(id: &str) -> Fact {

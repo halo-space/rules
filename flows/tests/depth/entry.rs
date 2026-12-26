@@ -55,6 +55,9 @@ fn borrowed_check_and_execution_reject_before_invocation() {
             let error = runner.check(&input).unwrap_err();
             depth_error(&error, resource, "start", Some(1));
             assert_eq!(runner.check(&input), Err(error.clone()));
+            let next = Message::new(1);
+            let checked = block_on(runner.check_batch([&input, &next]).collect::<Vec<_>>());
+            assert_eq!(checked, [Err(error.clone()), Ok(())]);
             let control = Options::new().with_observer(calls.clone());
             let failure = block_on(runner.explain(input, control)).unwrap_err();
             assert_eq!(failure.error, error);

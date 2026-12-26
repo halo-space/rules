@@ -14,26 +14,37 @@ pub(crate) fn check(
     resource: &str,
 ) -> Result<(), Error> {
     let maximum = maximum.min(MAX);
-    if depth >= maximum && (value.is_object() || value.is_array()) {
+    if exceeds(value, maximum.saturating_sub(depth)) {
         return Err(resource_limit_error(
             resource,
             maximum,
-            depth.saturating_add(1),
+            maximum.max(depth).saturating_add(1),
         ));
     }
+    Ok(())
+}
+
+fn exceeds(value: &Value, remaining: usize) -> bool {
+    let nested = |child: &Value| {
+        matches!(child, Value::Array(_) | Value::Object(_)) && exceeds(child, remaining - 1)
+    };
     match value {
-        Value::Array(values) => values
-            .iter()
-            .try_for_each(|child| check(child, depth + 1, maximum, resource)),
-        Value::Object(values) => values
-            .values()
-            .try_for_each(|child| check(child, depth + 1, maximum, resource)),
-        _ => Ok(()),
+        Value::Array(items) => remaining == 0 || items.iter().any(nested),
+        Value::Object(fields) => remaining == 0 || fields.values().any(nested),
+        _ => false,
     }
 }
 
-/// Drop untrusted trees iteratively. Keep one iterator per level, not a copy
-/// of every sibling. Reuse that storage across all facts in a rejected input.
+/// Leave shallow data to ordinary drop. Avoid constructing errors or
+/// allocating an iterator stack on the common path.
+pub(crate) fn release(value: &mut Value) {
+    if exceeds(value, MAX) {
+        discard([value.take()]);
+    }
+}
+
+/// Drop deep trees iteratively. Keep one iterator per level, not a copy
+/// of every sibling.
 pub(crate) fn discard(values: impl IntoIterator<Item = Value>) {
     let mut stack = Vec::new();
     for value in values {

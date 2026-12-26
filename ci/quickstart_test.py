@@ -10,7 +10,7 @@ from cargo import Cargo
 import quickstart
 
 
-VERSIONS = {"halo-rules": "0.11.0", "halo-flows": "0.9.0"}
+VERSIONS = {"halo-rules": "0.12.0", "halo-flows": "0.10.0"}
 
 
 def fixture(root, name, path):
@@ -18,7 +18,7 @@ def fixture(root, name, path):
     version = VERSIONS[package]
     dependency = ""
     if name == "flows":
-        dependency = '[dependencies]\nrules = { package = "halo-rules", version = "0.11.0" }\n'
+        dependency = '[dependencies]\nrules = { package = "halo-rules", version = "0.12.0" }\n'
     (root / "src").mkdir(parents=True)
     (root / "Cargo.toml").write_text(
         f'[package]\nname = "{package}"\nversion = "{version}"\nedition = "2024"\n{dependency}'
@@ -76,7 +76,7 @@ class QuickStarts(unittest.TestCase):
             directory, expected, source = call.args
             self.assertIsNone(source)
             self.assertNotIn("[patch", (directory / "Cargo.toml").read_text())
-            self.assertEqual(expected, VERSIONS if name == "flows" else {"halo-rules": "0.11.0"})
+            self.assertEqual(expected, VERSIONS if name == "flows" else {"halo-rules": "0.12.0"})
             result = subprocess.run(
                 ["cargo", "metadata", "--format-version=1"], cwd=directory, env=self.cargo.env,
                 capture_output=True, text=True,
@@ -88,8 +88,8 @@ class QuickStarts(unittest.TestCase):
         readme = (self.rules / "README.md").read_text()
         deps = quickstart.block(readme, "From crates.io", "toml")
         for invalid in (
-            deps.replace("=0.11.0", "=0.10.0"),
-            deps.replace("=0.11.0", "0.11.0"),
+            deps.replace("=0.12.0", "=0.11.0"),
+            deps.replace("=0.12.0", "0.12.0"),
             deps.replace("halo-rules", "halo-flows"),
             deps.replace("rules =", "wrong ="),
             deps.replace(" }", ', path = "../rules" }'),

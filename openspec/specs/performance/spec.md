@@ -346,3 +346,40 @@ multiple returning peers. They SHALL verify exact diagnostics and settlement.
 - **WHEN** a staging optimization is measured
 - **THEN** the report includes early overflow, an exact fit, cached and fresh data and a late rejection
 - **AND** it distinguishes necessary diagnostic work from avoidable work
+
+### Requirement: Variable alias storage is independent of chain length
+
+A direct alias chain SHALL NOT clone JSON, allocate an evaluation frame or
+reserve another value cell per alias at execution time. Host measurements
+SHALL separate allocator instrumentation from latency samples.
+
+#### Scenario: Many names reference one large value
+
+- **WHEN** one source and a chain of direct names expose the same large string or array
+- **THEN** the number of runtime result cells and copies for that source stays constant
+- **AND** the engine preserves independent costs for arguments, constructed results and outputs
+
+### Requirement: Rejected hit memory follows binding count rather than repeated ID size
+
+Host measurements SHALL isolate the execution of a compiled rule binding
+one prebuilt fact repeatedly. They SHALL distinguish extra live allocation
+peak from process memory and measure latency separately.
+
+#### Scenario: Reject an oversized selected record
+
+- **WHEN** a large ID is bound once and under many distinct names at a fixed small decision budget
+- **THEN** rejected output retains only binding metadata and diagnostics, without an owned copy of the ID per binding
+- **AND** a successful control still returns all ordered bindings
+
+### Requirement: Variable reset work follows initialized sources
+
+Candidate changes SHALL reset only initialized source slots. Reset work SHALL
+be independent of unused declarations, without an additional heap allocation
+per switch. Measurements SHALL separate reset timing from full join timing
+and allocator instrumentation.
+
+#### Scenario: Many declared sources and a sparse read set
+
+- **WHEN** a condition reads one variable out of many and then changes candidate
+- **THEN** only that initialized result requires removal
+- **AND** a fully skipped condition leaves no results to clear

@@ -1,13 +1,15 @@
-//! Compare borrowed preflight with cloning to retain the original facts.
+//! Compare borrowed preflight with cloning to retain the original inputs.
 use std::hint::black_box;
 
 use rules::{Engine, Error, Fact};
 use serde_json::json;
 
+#[path = "preflight/flow.rs"]
+mod flow;
 #[path = "../src/meter.rs"]
 mod meter;
 
-fn sample(name: &str, check: impl Fn() -> Result<(), Error>) {
+fn sample<E: std::fmt::Debug>(name: &str, check: impl Fn() -> Result<(), E>) {
     check().expect("warmup");
     let mut samples = std::array::from_fn::<_, 9, _>(|_| {
         meter::reset();
@@ -20,13 +22,12 @@ fn sample(name: &str, check: impl Fn() -> Result<(), Error>) {
     println!("{name}\t{calls}\t{peak}");
 }
 
-fn main() -> Result<(), Error> {
+fn facts() -> Result<(), Error> {
     let engine = Engine::build(json!({"schemaVersion":"1.0","id":"input","rules":[]}))?;
     let make =
         |id: usize, bytes| Fact::new("order", id.to_string(), json!({"text":"z".repeat(bytes)}));
     let fact = make(1, 1024 * 1024);
     let facts: Vec<_> = (0..128).map(|id| make(id, 8192)).collect();
-    println!("case\tcalls\tpeak_bytes");
     sample("fact/clone", || engine.check(black_box(&fact).clone()));
     sample("fact/borrow", || engine.check(black_box(&fact)));
     sample("group/clone", || engine.check(black_box(&facts).clone()));
@@ -47,5 +48,12 @@ fn main() -> Result<(), Error> {
     sample("chunks/borrow", || {
         engine.check_batch(black_box(&facts).chunks(16)).collect()
     });
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("case\tcalls\tpeak_bytes");
+    facts()?;
+    flow::run()?;
     Ok(())
 }

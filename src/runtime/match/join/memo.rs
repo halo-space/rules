@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
-use super::super::{FactHandle, condition};
-use crate::Error;
+use super::super::{FactHandle, Failure, condition};
 use crate::expression::{Expr, Scope};
 use crate::model::compiled::Predicate;
 
@@ -18,7 +17,7 @@ impl Memo {
         handle: FactHandle,
         predicates: &[Predicate],
         scope: &Scope<'_>,
-    ) -> Result<bool, Error> {
+    ) -> Result<bool, Failure> {
         let mut table = self.0.as_mut();
         let mut progress = &mut Progress::New;
         for (index, predicate) in predicates.iter().enumerate() {
@@ -51,7 +50,7 @@ enum Progress {
 }
 
 impl Progress {
-    fn check(&mut self, index: usize, expr: &Expr, scope: &Scope<'_>) -> Result<bool, Error> {
+    fn check(&mut self, index: usize, expr: &Expr, scope: &Scope<'_>) -> Result<bool, Failure> {
         match *self {
             Self::Rejected(at) => return Ok(index < at),
             Self::Passed(at) if index <= at => return Ok(true),

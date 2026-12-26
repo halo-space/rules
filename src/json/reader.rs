@@ -5,13 +5,26 @@ use serde_json::{Map, Number, Value, map::Entry};
 
 use super::key::Key;
 
+/// Serde adapter for a JSON field inside a runtime record.
+///
+/// Use `#[serde(deserialize_with = "rules::json::field")]` on a
+/// [`Value`] to preserve literal keys and high-precision JSON numbers.
+/// For bounded document decoding and key normalization use [`super::decode`].
+///
+/// # Errors
+///
+/// Returns the deserializer error for invalid data or duplicate object keys.
+pub fn field<'de, D: Deserializer<'de>>(input: D) -> Result<Value, D::Error> {
+    input.deserialize_any(Reader)
+}
+
 /// Untyped data read from JSON text or a normalized definition.
 #[derive(Debug)]
 pub(crate) struct Data(pub(crate) Value);
 
 impl<'de> Deserialize<'de> for Data {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-        input.deserialize_any(Reader).map(Self)
+        field(input).map(Self)
     }
 }
 

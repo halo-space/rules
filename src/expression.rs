@@ -15,6 +15,7 @@ pub(crate) mod number;
 mod parser;
 mod path;
 mod scope;
+mod slots;
 mod value;
 
 #[cfg(test)]

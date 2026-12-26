@@ -1,13 +1,11 @@
-use serde_json::Value;
-
 use crate::Error;
 use crate::error::{Code, Phase};
-use crate::json::Source;
+use crate::json::{Document, Source};
 
 use super::Compiler;
 
 impl Compiler {
-    pub(super) fn source(&self, input: Source<'_>) -> Result<Value, Error> {
+    pub(super) fn source(&self, input: Source<'_>) -> Result<Document, Error> {
         input.read("rule bytes", self.limits.compile.max_rule_bytes, invalid)
     }
 }

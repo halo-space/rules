@@ -4,7 +4,8 @@ use crate::{Message, Vars};
 ///
 /// Pass a [`Message`] directly for empty variables, or `(Vars, Message)` for
 /// per-item variables. Use `Input` explicitly to mix both forms in one batch.
-/// [`Runner::check`](crate::Runner::check) borrows an input before execution.
+/// To retain the input, pass `&input` to [`Runner::check`](crate::Runner::check)
+/// or `&inputs` to [`Runner::check_batch`](crate::Runner::check_batch).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     pub vars: Vars,

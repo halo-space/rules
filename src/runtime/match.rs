@@ -11,10 +11,12 @@ use super::Context;
 use super::hit::{Bindings, Hit};
 use super::memory::{FactHandle, Memory};
 use budget::{Budget, reserve_bounded};
+use failure::Failure;
 
 mod alpha;
 mod budget;
 mod condition;
+mod failure;
 mod join;
 mod lookup;
 #[cfg(test)]
@@ -33,7 +35,7 @@ struct Stage<'a, 'rule> {
     memory: &'a Memory,
     max_bindings: usize,
     payloads: &'a HashMap<String, Value>,
-    vars: &'a [compiled::Var],
+    vars: Option<&'a compiled::Vars>,
     budget: &'a crate::expression::Budget,
 }
 
@@ -44,7 +46,7 @@ impl<'rule> Stage<'_, 'rule> {
         result
     }
 
-    fn run(&self, budget: &mut Budget) -> Result<Vec<Bindings<'rule>>, Error> {
+    fn run(&self, budget: &mut Budget) -> Result<Vec<Bindings<'rule>>, Failure> {
         if let Some(condition) = &self.pattern.condition
             && condition
                 .predicates
@@ -117,7 +119,7 @@ fn match_patterns<'a>(
             max_bindings,
             payloads: ctx.payloads,
             budget: &ctx.budget,
-            vars: &rule.vars,
+            vars: rule.vars.as_deref(),
         };
         let next_bindings = stage
             .run(budget)
@@ -129,7 +131,7 @@ fn match_patterns<'a>(
                 if let Some(trace) = &mut trace {
                     trace.interrupt(rule.sequence, index, candidates.len());
                 }
-                condition::locate(error, rule.sequence, index)
+                error.locate(rule.sequence, index)
             })?;
         if let Some(trace) = &mut trace {
             trace

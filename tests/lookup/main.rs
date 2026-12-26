@@ -56,9 +56,14 @@ fn failure(indexed: &str, scan: &str, bytes: usize, facts: &[Fact]) -> Error {
 }
 
 fn limit(error: &Error, name: &str) {
+    limit_at(error, name, "rules[0].when[1].where");
+}
+
+fn limit_at(error: &Error, name: &str, path: &str) {
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     let location = error.location().expect("limit location");
     assert_eq!(location.phase(), Phase::Limit);
     assert_eq!(location.path(), name);
-    assert_eq!(error.path(), Some("rules[0].when[1]"));
+    assert_eq!(error.path(), Some(path));
+    assert_eq!(error.rule_id(), Some("orders"));
 }

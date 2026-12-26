@@ -2,6 +2,24 @@
 
 ## 版本迁移
 
+### halo-rules 0.12.0 与 halo-flows 0.10.0
+
+从 `halo-rules 0.11.0` 和 `halo-flows 0.9.0` 升级时，请检查移出 `Fact` 字段的代码、业务 JSON 中的重复键和条件错误路径。两个包的最低 Rust 版本仍为 1.97.0。
+
+规则引擎复用变量别名的求值结果，在复制命中身份前检查预算，减少热缓存命中的编码开销，并在候选切换时只清理已写入的变量槽。各场景的测量方法和数据见[性能记录](history/benchmarks.md)。
+
+规则的 [`where` 求值超限](error-contract.md#条件限额定位)现在指向 `rules[i].when[j].where`。按路径标注字段或归类错误的宿主请同步更新规则 `path` 和 Flow 决策节点的 `source.path` 匹配逻辑。候选访问和部分绑定超限仍指向 `rules[i].when[j]`，变量内部超限保留变量声明路径。错误码、限额名和信封结构不变。
+
+`halo-flows` 的[批量预检](api.md#flow-输入)支持 `runner.check_batch(&inputs)`。如需保留消息或带变量的输入，可去掉 `inputs.clone()` 或 `inputs.iter().cloned()`。批量预检的元素约束为 `run::Check`，原有 `Into<run::Input>` 转换继续按需执行。`Runner::batch` 仍接管原值并重新校验。见[外部消费测试](../ci/consumer/tests/surface.rs)。
+
+规则与 Flow 的[运行数据解码](api.md#运行数据往返)保留与数字标记同名的业务键，以及高精度模式下的真实数字。字段名和输出结构保持不变。**重复业务键现在会导致解码失败**，包括元数据、变量和嵌套对象里转义后相同的键。升级前请清理依赖后值覆盖前值的输入。
+
+请直接将原始 JSON 反序列化为相应的规则或 Flow 类型。宿主自定义的 `Value` 字段可以使用 `rules::json::field`。已经被中间解码器误转或舍入的值需要从原始数据重新读取。
+
+`halo-rules` 的 [`Fact`](api.md#规则数据深度) 新增 `Drop`，借用预检结束或批次提前停止时，超深事实可以安全释放。`type`、`id` 和 `data` 三个 JSON 字段、构造方式及字段借用保持不变。
+
+**Rust 源码变更**　原来通过解构、`let data = fact.data;` 或结构体更新语法 `..fact` 移出字段的代码需要修改。可用 `let (kind, id, data) = fact.into_parts();` 一次取回原始缓冲区。只需读取时借用 `&fact.data`，只需取走数据时对可变事实调用 `fact.data.take()`。取出的裸 JSON 值由调用方安全释放。见[外部消费者测试](../ci/consumer/tests/surface.rs)。
+
 ### halo-rules 0.11.0 与 halo-flows 0.9.0
 
 从 `halo-rules 0.10.0` 和 `halo-flows 0.8.0` 升级时，请检查显式使用的 `json::Source` 类型、定义中的位置数组和深层模板。两个包的最低 Rust 版本仍为 1.97.0。
@@ -22,7 +40,7 @@
 
 从 `halo-rules 0.9.0` 和 `halo-flows 0.7.0` 升级时，请先检查表达式深度、变量大小和决策节点的输入格式。最低 Rust 版本仍为 1.97.0。
 
-`halo-flows` 的 [`Runner::check`](api.md#输入预检) 通过 `run::View` 借用完整输入。原有 `runner.check(&message)` 仍可用。带变量时直接调用 `runner.check((&vars, &message))`，或传入已有 `run::Input` 或元组的引用。若持有智能指针，请显式传 `&Message`，例如 `runner.check(message.as_ref())`。批量预检仍按需消费输入。
+`halo-flows` 的 [`Runner::check`](api.md#输入预检) 通过 `run::View` 借用完整输入。原有 `runner.check(&message)` 仍可用。带变量时直接调用 `runner.check((&vars, &message))`，或传入已有 `run::Input` 或元组的引用。若持有智能指针，请显式传 `&Message`，例如 `runner.check(message.as_ref())`。该版本的批量预检按需消费输入。
 
 `halo-flows` 的[决策节点输入](error-contract.md#决策节点输入)错误复用可选 `path`，例如 `payload[1].id`。消费端应结合 `step` 区分运行输入与图定义。节点只接收具名事实对象组成的数组。曾使用 `[["order","a",{}]]` 的调用方应改为 `[{"type":"order","id":"a","data":{}}]`。`halo-rules` 在事实数量超限时补充首个超额下标，原有 `facts` 限额名保持不变。
 
@@ -124,10 +142,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.11.0](https://crates.io/crates/halo-rules/0.11.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.9.0](https://crates.io/crates/halo-flows/0.9.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.12.0](https://crates.io/crates/halo-rules/0.12.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.10.0](https://crates.io/crates/halo-flows/0.10.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.11.0"`。两个包分别包含源码、示例、测试、基准和 README。
+上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.12.0"`。两个包分别包含源码、示例、测试、基准和 README。
 
 - [能力矩阵](capabilities.md)说明可用功能与宿主职责。
 - [计划生命周期](plan-lifecycle.md)说明切换、失效和旧请求排空。

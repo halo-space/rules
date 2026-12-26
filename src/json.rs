@@ -1,12 +1,14 @@
-//! Strict JSON decoding for rule and workflow definitions.
+//! Bounded document decoding and Serde support for business data.
 
 pub(crate) mod depth;
+mod document;
 mod key;
 mod reader;
 mod source;
-mod value;
 
+pub(crate) use document::Document;
 pub(crate) use reader::Data;
+pub use reader::field;
 use serde_json::Value;
 pub use source::Source;
 
@@ -28,7 +30,10 @@ use crate::size::Budget;
 /// Returns a rules error for invalid JSON, repeated keys, excessive nesting or
 /// raw or compact JSON larger than `max_bytes`.
 pub fn decode<'a>(input: impl Into<Source<'a>>, max_bytes: usize) -> Result<Value, Error> {
-    input.into().read("JSON bytes", max_bytes, invalid_json)
+    input
+        .into()
+        .read("JSON bytes", max_bytes, invalid_json)?
+        .normalize()
 }
 
 impl Source<'_> {
@@ -37,7 +42,7 @@ impl Source<'_> {
         resource: &'static str,
         max: usize,
         invalid: fn(&serde_json::Error) -> Error,
-    ) -> Result<Value, Error> {
+    ) -> Result<Document, Error> {
         let value = match self {
             Self::Text(text) => {
                 if text.len() > max {
@@ -49,7 +54,7 @@ impl Source<'_> {
             }
             Self::Value(value) => value,
         };
-        value::prepare(value, Budget::new(resource, max))
+        Document::new(value, Budget::new(resource, max))
     }
 }
 

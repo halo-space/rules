@@ -54,7 +54,7 @@ fn compile_entry(
     payloads: &HashMap<String, Value>,
 ) -> Result<compiled::Rule, Error> {
     let vars = vars::compile(rule, payloads, compiler)?;
-    let declared = vars.iter().map(|var| var.name.as_str()).collect();
+    let declared = vars.iter().map(|var| var.name.as_ref()).collect();
     let (when, bindings) = condition::compile(rule, compiler, payloads, &declared)?;
     let exposed = vars::visible(&vars, &when, payloads)?;
     let names = Names {
@@ -67,7 +67,7 @@ fn compile_entry(
     Ok(compiled::Rule {
         when,
         actions,
-        vars,
+        vars: compiled::Vars::bind(vars),
         id: rule.id.clone(),
         rank: rule.rank,
         sequence: rule.sequence,

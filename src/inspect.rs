@@ -66,8 +66,9 @@ fn rule(rule: &compiled::Rule) -> Rule<'_> {
         vars: rule
             .vars
             .iter()
+            .flat_map(|vars| vars.declarations())
             .map(|var| Binding {
-                name: var.name.clone(),
+                name: var.name.to_string(),
                 deps: Deps::expression(&var.value),
             })
             .collect(),

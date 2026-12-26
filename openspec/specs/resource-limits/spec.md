@@ -494,3 +494,54 @@ size SHALL count all original bytes including whitespace.
 
 - **WHEN** the raw definition exceeds its limit and also fails decoding or graph validation
 - **THEN** Flow returns the root byte error without calling a factory
+
+### Requirement: Facts own bounded cleanup
+
+A `Fact` SHALL release its JSON data with bounded call stack use regardless of
+construction method, validation or engine ownership. Dropping a batch SHALL NOT
+request or convert additional items for cleanup. The engine SHALL retain the
+existing admission order and indexed errors.
+
+#### Scenario: Borrowed fact outlives a rejected check
+
+- **WHEN** a borrowed fact with an excessively deep data object fails preflight
+- **THEN** its data remains untouched until the owner releases the fact
+- **AND** automatic destruction completes without stack overflow
+
+#### Scenario: A batch ends before a deeply nested item
+
+- **WHEN** an owned check or execution batch is dropped unopened, after a requested prefix or on the first error
+- **THEN** already constructed facts in the unused tail are safely released without requesting further items
+- **AND** an earlier error keeps its original code and path
+
+#### Scenario: Host takes the original fields
+
+- **WHEN** a consumer calls `Fact::into_parts`
+- **THEN** the type, identity and JSON value are moved in that order without copies
+- **AND** the caller owns the returned value and the serialized fact format remains unchanged
+
+### Requirement: Decision identities are charged before copying
+
+A selected record or command SHALL admit borrowed fact identities before
+copying their strings into owned output. Each record SHALL consume its
+compact JSON size once, using the field order and sorted keys of the public
+record. A rejected write SHALL produce the same first excess, error location
+and rule as encoding the owned record.
+
+#### Scenario: One long ID is repeated under many names
+
+- **WHEN** a hit has several bindings and its encoded record exceeds the remaining budget
+- **THEN** no owned copies of the rejected binding strings are made
+- **AND** all selected hit notifications precede the terminal error and the rejected hit runs no actions
+
+#### Scenario: An earlier action fails before another selected record
+
+- **WHEN** the first selected record fits and its action fails
+- **THEN** no later record can mask that error
+- **AND** completed actions alone receive action notifications
+
+#### Scenario: A command repeats admitted bindings
+
+- **WHEN** a command would exceed the remaining budget before rendering its arguments
+- **THEN** command count admission takes precedence and an oversized envelope skips argument evaluation
+- **AND** a successful command consumes the full record once and leaves final decision validation unchanged

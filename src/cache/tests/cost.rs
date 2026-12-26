@@ -2,16 +2,16 @@ use std::sync::{Arc, Barrier};
 use std::time::Instant;
 
 use super::{Cache, compiled_entry};
-use crate::cache::Key;
 
 // Keep the same key size and a shared, already compiled plan. The sample
 // measures the two actual critical sections, excluding parsing and compilation.
 fn measure(capacity: usize, hit_rate: usize, threads: usize, count: usize) {
     let cache = Cache::new(capacity).expect("positive capacity");
     let (hot, plan) = compiled_entry("00000000");
-    let key = |id: usize| Key {
-        rule_set_id: format!("{id:08}"),
-        ..hot.clone()
+    let key = |id: usize| {
+        let mut key = hot.clone();
+        key.rule_set_id = format!("{id:08}").into();
+        key
     };
     for id in (0..capacity).rev() {
         cache.insert_or_get(key(id), plan.clone());

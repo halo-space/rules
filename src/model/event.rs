@@ -7,5 +7,6 @@ pub struct Event {
     /// The rule that emitted this event.
     pub rule_id: String,
     pub name: String,
+    #[serde(deserialize_with = "crate::json::field")]
     pub payload: Value,
 }

@@ -13,8 +13,12 @@ mod precision {
     }
 }
 
+#[path = "json/cache.rs"]
+mod cache;
 #[path = "precision/keys.rs"]
 mod keys;
+#[path = "json/runtime.rs"]
+mod runtime;
 #[path = "json/text.rs"]
 mod text;
 

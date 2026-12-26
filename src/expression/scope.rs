@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::Budget;
 use super::ast::Path;
 use super::path::{Node, Presence};
+use super::slots::{Slot, Slots};
 use crate::Error;
 use crate::Fact;
 use crate::model::{Bindings, compiled};
@@ -18,13 +19,7 @@ pub(crate) struct Scope<'a> {
     // Only immutable inputs outliving the scope can occupy this slot.
     checked: Cell<Option<&'a Value>>,
     facts: Bindings<'a, &'a Fact>,
-    vars: HashMap<&'a str, Slot<'a>>,
-}
-
-#[derive(Debug)]
-pub(super) struct Slot<'a> {
-    pub var: &'a compiled::Var,
-    pub value: OnceCell<Value>,
+    slots: Option<Slots<'a>>,
 }
 
 impl<'a> Scope<'a> {
@@ -34,7 +29,7 @@ impl<'a> Scope<'a> {
             values: Cow::Owned(HashMap::new()),
             checked: Cell::new(None),
             facts: Bindings::Empty,
-            vars: HashMap::new(),
+            slots: None,
         }
     }
 
@@ -64,31 +59,17 @@ impl<'a> Scope<'a> {
 
     pub(crate) fn insert_fact(&mut self, binding: &'a str, fact: &'a Fact) {
         self.facts.insert(binding, fact);
-        // A reused join scope now represents a different candidate.
-        for slot in self.vars.values_mut() {
-            slot.value.take();
+        if let Some(slots) = &mut self.slots {
+            slots.clear();
         }
     }
 
-    pub(crate) fn bind_vars(&mut self, vars: &'a [compiled::Var]) {
-        self.vars = vars
-            .iter()
-            .map(|var| {
-                (
-                    var.name.as_str(),
-                    Slot {
-                        var,
-                        value: OnceCell::new(),
-                    },
-                )
-            })
-            .collect();
+    pub(crate) fn bind_vars(&mut self, vars: Option<&'a compiled::Vars>) {
+        self.slots = vars.map(Slots::new);
     }
 
-    pub(super) fn pending(&self, path: &Path) -> Option<&Slot<'a>> {
-        self.vars
-            .get(path.root.as_str())
-            .filter(|slot| slot.value.get().is_none())
+    pub(super) fn pending(&self, path: &Path) -> Option<Slot<'_>> {
+        self.slots.as_ref()?.pending(&path.root)
     }
 
     fn input(&self, name: &str) -> Option<Node<'a>> {
@@ -107,7 +88,7 @@ impl<'a> Scope<'a> {
             Cow::Borrowed(_) => None,
         };
         value
-            .or_else(|| self.vars.get(name)?.value.get())
+            .or_else(|| self.slots.as_ref()?.get(name))
             .map(Node::Json)
     }
 

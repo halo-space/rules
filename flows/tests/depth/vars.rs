@@ -84,7 +84,11 @@ fn deep_borrows_preserve_ownership_and_batch_priority() {
         assert_eq!((error.node(), error.step()), (Some("start"), Some(1)));
         assert!(error.message().contains(resource), "{error}");
 
+        let checked = block_on(runner.check_batch([(&vars, &message)]).next());
+        assert_eq!(checked, Some(Err(error.clone())));
         let input = Input { vars, message };
+        let checked = block_on(runner.check_batch([&input]).next());
+        assert_eq!(checked, Some(Err(error.clone())));
         assert_eq!(runner.check(&input), Err(error.clone()));
         assert!(input.vars.get("private").unwrap().is_array());
         assert!(input.message.metadata().contains_key("key"));

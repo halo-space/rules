@@ -3,6 +3,7 @@ mod depth;
 mod json;
 mod numbers;
 mod parser;
+mod release;
 mod template;
 mod text;
 

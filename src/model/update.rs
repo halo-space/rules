@@ -8,5 +8,6 @@ pub struct Update {
     pub fact_type: String,
     pub id: String,
     pub path: String,
+    #[serde(deserialize_with = "crate::json::field")]
     pub value: Value,
 }

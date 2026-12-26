@@ -62,9 +62,9 @@ fn counts_the_compact_map_including_escaped_keys_and_values() {
         assert_eq!(runner.limits().max_vars_bytes, max);
         let pair = input(vars.clone());
         let check = runner.check(&pair);
-        let mut checks = runner.check_batch([pair]);
-        assert_eq!(block_on(checks.next()), Some(check.clone()));
-        let result = block_on(runner.run(input(vars.clone()))).map(drop);
+        let checked = block_on(runner.check_batch([&pair]).next());
+        assert_eq!(checked, Some(check.clone()));
+        let result = block_on(runner.run(pair)).map(drop);
         assert_eq!(check, result);
         if max < bytes {
             let error = result.unwrap_err();
@@ -134,8 +134,10 @@ fn initial_message_and_all_depth_checks_take_precedence() {
             block_on(runner.run(input(vars.clone()))).unwrap_err(),
             error
         );
-        let mut checks = runner.check_batch([pair]);
-        assert_eq!(block_on(checks.next()), Some(Err(error)));
+        let borrowed = block_on(runner.check_batch([&pair]).next());
+        assert_eq!(borrowed, Some(Err(error.clone())));
+        let owned = block_on(runner.check_batch([pair]).next());
+        assert_eq!(owned, borrowed);
     }
 }
 
@@ -144,6 +146,7 @@ fn execution_rechecks_the_value_after_preflight() {
     let runner = runner(budget(0));
     let mut item = Input::from(Message::new(1));
     runner.check(&item).unwrap();
+    assert_eq!(block_on(runner.check_batch([&item]).next()), Some(Ok(())));
     item.vars = private();
     runner.check(&item.message).unwrap();
     let error = runner.check(&item).unwrap_err();

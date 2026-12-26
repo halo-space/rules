@@ -102,7 +102,7 @@ fn value_depth_is_charged_only_when_read() {
         let error = engine.execute(item(depth + 1)).unwrap_err();
         assert_eq!(error.code(), Code::ResourceLimitExceeded);
         assert_eq!(error.location().unwrap().path(), "value depth");
-        assert_eq!(error.path(), Some("rules[0].when[0]"));
+        assert_eq!(error.path(), Some("rules[0].when[0].where"));
         assert_eq!(engine.execute(item(depth)).unwrap().matched.len(), 1);
     }
 }

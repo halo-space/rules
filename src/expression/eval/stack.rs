@@ -5,10 +5,10 @@ use serde_json::Value;
 use crate::Error;
 use crate::expression::ast::{BinaryOp, Expr, UnaryOp};
 use crate::expression::items::Items;
-use crate::expression::scope::Slot;
+use crate::expression::slots::Slot;
 
 pub(super) enum Frame<'a> {
-    Read(&'a Slot<'a>, &'a Expr),
+    Read(Slot<'a>, &'a Expr),
     Unary(UnaryOp),
     Left(BinaryOp, &'a Expr),
     Right(BinaryOp, Cow<'a, Value>),

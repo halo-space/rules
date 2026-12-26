@@ -10,6 +10,7 @@ use super::FactRef;
 #[serde(rename_all = "camelCase")]
 pub struct Command {
     pub name: String,
+    #[serde(deserialize_with = "crate::json::field")]
     pub args: Value,
     pub rule_id: String,
     pub bindings: BTreeMap<String, FactRef>,

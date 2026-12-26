@@ -4,7 +4,9 @@ use crate::model::{Matched, Plan};
 use crate::size::Budget;
 use crate::{Command, Decision, Error, Event, Fact, Stats, Update};
 
+mod record;
 mod slot;
+pub(super) use record::Selection;
 use slot::Slot;
 
 /// Collect complete results. Counts are derived from committed items at finish.
@@ -29,7 +31,7 @@ impl<'a> Output<'a> {
         }
     }
 
-    pub(super) fn selected(&mut self, item: Matched) -> Result<(), Error> {
+    pub(super) fn selected(&mut self, item: Selection<'_>) -> Result<(), Error> {
         Slot::new(
             &mut self.matched,
             &mut self.staged,

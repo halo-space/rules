@@ -11,7 +11,7 @@ pub(in crate::runtime) struct Slot<'a, T> {
     staged: &'a mut Budget,
 }
 
-impl<'a, T: Serialize> Slot<'a, T> {
+impl<'a, T> Slot<'a, T> {
     pub(super) fn new(
         items: &'a mut Vec<T>,
         staged: &'a mut Budget,
@@ -23,15 +23,20 @@ impl<'a, T: Serialize> Slot<'a, T> {
     }
 
     /// Preview the envelope on a copy so only the completed item is charged.
-    pub(in crate::runtime) fn preview(&self, envelope: &T) -> Result<Budget, Error> {
+    pub(in crate::runtime) fn preview(
+        &self,
+        envelope: &(impl Serialize + Into<T>),
+    ) -> Result<Budget, Error> {
         let mut remaining = *self.staged;
         remaining.charge(envelope)?;
         Ok(remaining)
     }
 
-    pub(in crate::runtime) fn commit(self, item: T) -> Result<(), Error> {
+    /// Borrowed records serialize exactly like their owned form. Convert
+    /// only after the entire record fits, without charging it twice.
+    pub(in crate::runtime) fn commit(self, item: impl Serialize + Into<T>) -> Result<(), Error> {
         self.staged.charge(&item)?;
-        self.items.push(item);
+        self.items.push(item.into());
         Ok(())
     }
 }
@@ -69,8 +74,37 @@ mod tests {
     }
 
     #[test]
+    fn rejected_records_never_take_ownership() {
+        use std::cell::Cell;
+
+        #[derive(serde::Serialize)]
+        #[serde(transparent)]
+        struct Record<'a>(&'a str, #[serde(skip)] &'a Cell<bool>);
+
+        impl From<Record<'_>> for String {
+            fn from(record: Record<'_>) -> Self {
+                record.1.set(true);
+                record.0.to_owned()
+            }
+        }
+
+        let copied = Cell::new(false);
+        let mut items = Vec::<String>::new();
+        let mut bytes = Budget::new("decision bytes", 3);
+        let slot = Slot::new(&mut items, &mut bytes, 1, "selected hits").unwrap();
+        slot.commit(Record("ab", &copied)).expect_err("four bytes");
+        assert!(!copied.get());
+        assert_eq!(bytes.used(), 0);
+        let slot = Slot::new(&mut items, &mut bytes, 1, "selected hits").unwrap();
+        slot.commit(Record("a", &copied)).unwrap();
+        assert!(copied.get());
+        assert_eq!(items, ["a"]);
+        assert_eq!(bytes.used(), 3);
+    }
+
+    #[test]
     fn preview_and_failed_commit_leave_the_slot_available() {
-        let mut items = Vec::new();
+        let mut items: Vec<&str> = Vec::new();
         let mut bytes = Budget::new("decision bytes", 3);
         let slot = Slot::new(&mut items, &mut bytes, 1, "events").expect("empty output");
         assert_eq!(slot.preview(&"").expect("empty string").used(), 2);

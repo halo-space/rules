@@ -24,7 +24,7 @@ fn limit(err: &Error, name: &str) {
     let location = err.location().expect("limit location");
     assert_eq!(location.phase(), Phase::Limit);
     assert_eq!(location.path(), name);
-    assert_eq!(err.path(), Some("rules[0].when[0]"));
+    assert_eq!(err.path(), Some("rules[0].when[0].where"));
 }
 
 #[test]

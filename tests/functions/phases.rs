@@ -91,7 +91,7 @@ fn static_and_dynamic_calls_obey_their_own_limits() -> Result<(), Error> {
         .execute(order())
         .expect_err("blocked during matching");
     assert_eq!(err.location().expect("limit").path(), "function calls");
-    assert_eq!(err.path(), Some("rules[0].when[0]"));
+    assert_eq!(err.path(), Some("rules[0].when[0].where"));
 
     limits.run.max_calls = 1;
     limits.compile.max_calls = 0;
@@ -109,6 +109,7 @@ fn static_and_dynamic_calls_obey_their_own_limits() -> Result<(), Error> {
         err.location().expect("limit").path(),
         "function result bytes"
     );
+    assert_eq!(err.path(), Some("rules[0].when[0].where"));
     limits.run.max_call_bytes = 2;
     limits.compile.max_call_bytes = 1;
     let err = build(limits).expect_err("static result too large");
@@ -160,7 +161,7 @@ fn both_phases_discard_deep_host_results_even_with_relaxed_limits() -> Result<()
     let engine = compiler.compile(input.clone())?;
     let order = |skip| Fact::new("order", "a", json!({"skip": skip}));
     let run = engine.execute(order(false)).unwrap_err();
-    assert_eq!(run.path(), Some("rules[0].when[0]"));
+    assert_eq!(run.path(), Some("rules[0].when[0].where"));
     assert_eq!(engine.execute(order(true))?.matched.len(), 1);
 
     input["payloads"] = json!([{"name":"initial","expression":"deep()"}]);

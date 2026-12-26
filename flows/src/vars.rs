@@ -14,6 +14,7 @@ use crate::{Error, depth, size};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Vars {
+    #[serde(deserialize_with = "crate::fields::read")]
     variables: BTreeMap<String, Value>,
 }
 

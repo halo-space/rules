@@ -1,7 +1,10 @@
+mod digest;
+mod key;
 mod state;
 #[cfg(test)]
 mod tests;
 
+use key::Key;
 use state::State;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -9,6 +12,7 @@ use serde_json::Value;
 
 use crate::Error;
 use crate::error::Code;
+use crate::json::Document;
 use crate::limits::Compile;
 use crate::model::Plan;
 
@@ -91,46 +95,25 @@ impl Cache {
     /// publisher may win while the plan is being compiled.
     pub(crate) fn resolve(
         &self,
-        value: Value,
+        document: Document,
         limits: Compile,
         compile: impl FnOnce(Value) -> Result<Plan, Error>,
     ) -> Result<Arc<Plan>, Error> {
-        let key = Self::build_key(&value, limits);
+        let (value, digest) = digest::encode(document)?;
+        let key = Key::new(&value, digest, limits);
         if let Some(plan) = self.get(&key) {
             return Ok(plan);
         }
+        let key = key.into_owned();
         let plan = Arc::new(compile(value)?);
         Ok(self.insert_or_get(key, plan))
     }
 
-    fn build_key(value: &Value, limits: Compile) -> Key {
-        let rule_set_id = value
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let schema = value
-            .get("schemaVersion")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        // The shared definition decoder already sorts all object keys.
-        let encoded = value.to_string();
-
-        Key {
-            rule_set_id,
-            schema,
-            bytes: encoded.len(),
-            content_hash: blake3::hash(encoded.as_bytes()).into(),
-            limits,
-        }
-    }
-
-    fn get(&self, key: &Key) -> Option<Arc<Plan>> {
+    fn get(&self, key: &Key<'_>) -> Option<Arc<Plan>> {
         self.lock().get(key)
     }
 
-    fn insert_or_get(&self, key: Key, plan: Arc<Plan>) -> Arc<Plan> {
+    fn insert_or_get(&self, key: Key<'static>, plan: Arc<Plan>) -> Arc<Plan> {
         // End the guard's lifetime before releasing any last plan references.
         let (selected, retired) = self.lock().insert(key, plan, self.capacity, self.max_bytes);
         drop(retired);
@@ -140,13 +123,4 @@ impl Cache {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Key {
-    rule_set_id: String,
-    schema: String,
-    content_hash: [u8; 32],
-    bytes: usize,
-    limits: Compile,
 }

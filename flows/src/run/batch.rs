@@ -1,7 +1,7 @@
 use futures_util::stream::{self, Stream, StreamExt};
 
 use super::{
-    Input, Options,
+    Check, Input, Options,
     session::{self, Mode},
 };
 use crate::{Error, Output, Runner};
@@ -9,15 +9,26 @@ use crate::{Error, Output, Runner};
 impl Runner {
     /// Checks inputs lazily in order without calling components.
     ///
-    /// The stream takes ownership of each requested item and calls [`Self::check`] on it.
+    /// Pass `&messages`, `&inputs` or an iterator of borrowed pairs to keep the
+    /// originals. Each requested [`Check`] item gets its own [`Self::check`]
+    /// result. After an error, the caller can stop or request the next item.
+    ///
+    /// ```
+    /// # async fn submit(runner: &flows::Runner, inputs: Vec<flows::run::Input>)
+    /// #     -> Result<(), flows::Error> {
+    /// use flows::run::Options;
+    /// use futures_util::TryStreamExt;
+    ///
+    /// runner.check_batch(&inputs).try_collect::<()>().await?;
+    /// let outputs = runner.batch(inputs, Options::new())?.try_collect::<Vec<_>>().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn check_batch(
         &self,
-        inputs: impl IntoIterator<Item = impl Into<Input>>,
+        inputs: impl IntoIterator<Item = impl Check>,
     ) -> impl Stream<Item = Result<(), Error>> {
-        stream::iter(inputs).map(move |input| {
-            let input: Input = input.into();
-            self.check(&input)
-        })
+        stream::iter(inputs).map(move |input| input.preflight(self))
     }
 
     /// Runs messages or `(Vars, Message)` pairs in an ordered, bounded window.

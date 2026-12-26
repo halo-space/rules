@@ -54,7 +54,8 @@ fn initial_reservation_matches_preflight() {
         assert_eq!(error.step(), Some(1));
         assert!(error.message().contains(expected));
         assert_eq!(runner.check(&message), Err(error.clone()));
-        let mut checks = runner.check_batch([message.clone(), Message::new(0)]);
+        let small = Message::new(0);
+        let mut checks = runner.check_batch([&message, &small]);
         assert_eq!(block_on(checks.next()), Some(Err(error)));
         assert_eq!(block_on(checks.next()).unwrap().is_ok(), pending == 1);
     }

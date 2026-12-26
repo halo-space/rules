@@ -49,10 +49,22 @@ impl Budget {
     }
 
     pub(crate) fn charge(&mut self, value: &(impl Serialize + ?Sized)) -> Result<(), Error> {
-        let mut next = *self;
-        serde_json::to_writer(&mut next, value).map_err(|error| {
+        self.encode(value, |_| {})
+    }
+
+    /// Pass each accepted compact write to the caller, committing the charge on success.
+    pub(crate) fn encode(
+        &mut self,
+        value: &(impl Serialize + ?Sized),
+        sink: impl FnMut(&[u8]),
+    ) -> Result<(), Error> {
+        let mut writer = Writer {
+            budget: *self,
+            sink,
+        };
+        serde_json::to_writer(&mut writer, value).map_err(|error| {
             if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
-                resource_limit_error(self.resource, self.maximum, next.used)
+                resource_limit_error(self.resource, self.maximum, writer.budget.used)
             } else {
                 Error::new(
                     Code::InvalidFact,
@@ -60,18 +72,24 @@ impl Budget {
                 )
             }
         })?;
-        *self = next;
+        *self = writer.budget;
         Ok(())
     }
 }
 
-impl Write for Budget {
+struct Writer<F> {
+    budget: Budget,
+    sink: F,
+}
+
+impl<F: FnMut(&[u8])> Write for Writer<F> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let total = self.used.checked_add(bytes.len());
-        self.used = total.unwrap_or(usize::MAX);
-        if total.is_none() || self.used > self.maximum {
+        let total = self.budget.used.checked_add(bytes.len());
+        self.budget.used = total.unwrap_or(usize::MAX);
+        if total.is_none() || self.budget.used > self.budget.maximum {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
+        (self.sink)(bytes);
         Ok(bytes.len())
     }
 

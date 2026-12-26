@@ -37,19 +37,12 @@ fn run<'a>(
             } => {
                 let (path, test) = access(expr)?;
                 if let Some(slot) = scope.pending(path) {
+                    let source = &slot.var.value;
                     stack.push(Frame::Read(slot, expr));
-                    expr = &slot.var.value;
+                    expr = source;
                     continue;
                 }
-                match test {
-                    Some(function) => Cow::Owned(
-                        scope
-                            .budget
-                            .values
-                            .checked(presence(function, path, scope))?,
-                    ),
-                    None => scope.read(path)?,
-                }
+                read(path, test, scope)?
             }
             Expr::Array(items) | Expr::Call { args: items, .. } => {
                 let group = match expr {
@@ -82,7 +75,13 @@ fn run<'a>(
             };
             value = Cow::Owned(match frame {
                 Frame::Read(slot, origin) => {
-                    let _ = slot.value.set(value.into_owned());
+                    let cached = slot.store(value);
+                    // A bare read can borrow the just-checked result. Projections
+                    // and presence tests still need their own path semantics.
+                    if matches!(origin, Expr::Path(path) if path.fields.is_empty()) {
+                        value = Cow::Borrowed(cached);
+                        continue;
+                    }
                     expr = origin;
                     continue 'eval;
                 }
@@ -143,12 +142,20 @@ fn access(expr: &Expr) -> Result<(&Path, Option<Builtin>), Error> {
     }
 }
 
-fn presence(function: Builtin, path: &Path, scope: &Scope<'_>) -> Value {
+fn read<'a>(
+    path: &Path,
+    test: Option<Builtin>,
+    scope: &'a Scope<'_>,
+) -> Result<Cow<'a, Value>, Error> {
+    let Some(function) = test else {
+        return scope.read(path);
+    };
     let state = scope.presence(path);
-    Value::Bool(match function {
+    let result = Value::Bool(match function {
         Builtin::Exists => !matches!(state, Presence::Missing),
         Builtin::IsMissing => matches!(state, Presence::Missing),
         Builtin::IsNull => matches!(state, Presence::Null),
         _ => unreachable!("only presence builtins inspect a path"),
-    })
+    });
+    scope.budget.values.checked(result).map(Cow::Owned)
 }

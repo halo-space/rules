@@ -1,3 +1,5 @@
+#[path = "api/condition.rs"]
+mod condition;
 #[path = "api/input.rs"]
 mod input;
 

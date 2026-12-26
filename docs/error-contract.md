@@ -91,6 +91,21 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 
 解码成功后，引擎负责身份、重复项、`data` 对象形状及输入预算。此时 Flow 保留 `ComponentExecution` 和原始 `rules::Error`，`source.location` 仍标明事实阶段或限额名称。条件与动作失败只保留规则自身的位置。相关回归见[输入测试](../flows/tests/decision/input.rs)与[外部信封往返](../ci/consumer/tests/api/input.rs)。
 
+## 条件限额定位
+
+匹配期间发生 `ResourceLimitExceeded` 时，用 `path` 定位规则定义中的出错位置，用 `location.path` 查看耗尽的资源。`location.phase` 保持 `limit`，`ruleId` 保留当前规则 ID。下标从 0 开始，按原始声明计算，跳过禁用规则也不会重排。
+
+| 出错环节 | `path` | `location.path` 示例 |
+| --- | --- | --- |
+| 扫描、建索引或回退时访问候选 | `rules[i].when[j]` | `matcher candidate visits` |
+| 直接求值 `where`，包括值的字节与深度、函数参数、调用和返回值检查 | `rules[i].when[j].where` | `value bytes` |
+| 求值 `where` 引用的惰性变量时，变量内部超限 | `rules[i].vars[k].expression` | `value bytes` |
+| 匹配过程中扩展绑定 | `rules[i].when[j]` | `partial bindings` |
+
+匹配器先检查[候选访问额度](../tests/lookup/visits.rs)，再求值该候选的条件。若两项额度都不足，先报告候选访问超限，跳过该候选的[宿主函数调用](../tests/error_info.rs)。增加访问额度后才可能看到 `.where` 上的错误。
+
+规则 `Error` 和 `info()` 信封使用相同的路径。Flow 决策节点执行失败时，外层 `ComponentExecution` 保留 `node` 和 `step`，省略外层 `path`。读取 `source.path` 可定位规则，`source.location.path` 给出限额名。见[规则与 Flow 信封往返测试](../ci/consumer/tests/api/condition.rs)。
+
 ## 规则数据深度
 
 深度超限返回 `ResourceLimitExceeded`，`location().phase()` 为 `Phase::Limit`。`location().path()` 给出限额名称，`error.path()` 给出来源。两者都保留在 `info()` 中。
@@ -102,7 +117,7 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 | 事实数据超过结构上限 | `fact depth` | `facts[1].data` |
 | 赋值后的事实会超过结构上限 | `fact depth` | `rules[0].then[0]` |
 | 事件或命令嵌入结果后超过结构上限 | `template depth` | `rules[0].then[1].args.lines[2]["unit.price"]` |
-| 函数结果超过当前阶段的有效深度 | `function result depth` | `payloads[0].expression` 或 `rules[0].when[0]` |
+| 函数结果超过当前阶段的有效深度 | `function result depth` | `payloads[0].expression` 或 `rules[0].when[0].where` |
 
 [解析深度](expression-language.md#解析深度)超限时，诊断中的 `maximum` 为生效的上限，`attempted` 为首次超过该上限的层数。Flow 内嵌规则同时保留图定义与规则内部的路径，见[错误信封测试](../flows/tests/decision/errors.rs)。
 

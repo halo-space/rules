@@ -1,6 +1,6 @@
 use super::hit::Hit;
-use super::output::Output;
-use super::{Context, Hooks, action, bindings};
+use super::output::{Output, Selection};
+use super::{Context, Hooks, action};
 use crate::Error;
 use crate::error::Phase;
 
@@ -12,7 +12,7 @@ pub(super) fn execute(
 ) -> Result<(), Error> {
     for hit in hits {
         let rule = hit.rule;
-        let matched = bindings::matched(hit, &ctx.memory)?;
+        let matched = Selection::new(hit, &ctx.memory)?;
         output
             .selected(matched)
             .map_err(|error| error.with_rule_id(rule.id.clone()))?;

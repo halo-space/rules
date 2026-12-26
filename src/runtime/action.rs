@@ -3,12 +3,12 @@ use serde_json::{Map, Value};
 use crate::Error;
 use crate::error::Path;
 use crate::expression::evaluate;
-use crate::model::{Command, Event, compiled};
+use crate::model::{Event, compiled};
 
 use super::bindings;
 use super::context::Context;
 use super::hit::Hit;
-use super::output::Output;
+use super::output::{Output, Selection};
 use super::template;
 
 mod assign;
@@ -25,7 +25,7 @@ pub(super) fn execute(
             &hit.bindings,
             &ctx.memory,
             ctx.payloads,
-            &hit.rule.vars,
+            hit.rule.vars.as_deref(),
             &ctx.budget,
         )
     };
@@ -52,12 +52,7 @@ pub(super) fn execute(
         }
         compiled::Action::Invoke { name, args } => {
             let slot = output.command()?;
-            let mut item = Command {
-                name: name.clone(),
-                args: Value::Object(Map::new()),
-                rule_id: hit.rule.id.clone(),
-                bindings: bindings::facts(hit, &ctx.memory)?,
-            };
+            let mut item = Selection::new(hit, &ctx.memory)?.invoke(name);
             item.args = template::object(
                 args.as_ref(),
                 &scope()?,

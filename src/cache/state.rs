@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::hash::RandomState;
 use std::sync::Arc;
 
@@ -8,7 +9,17 @@ use super::{Key, Plan};
 #[derive(Debug, Default)]
 pub(super) struct State {
     pub(super) bytes: usize,
-    entries: LinkedHashMap<Key, Entry, RandomState>,
+    entries: LinkedHashMap<Stored, Entry, RandomState>,
+}
+
+/// The map owns keys but accepts lookups with a shorter lifetime.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Stored(Key<'static>);
+
+impl<'a> Borrow<Key<'a>> for Stored {
+    fn borrow(&self) -> &Key<'a> {
+        &self.0
+    }
 }
 
 #[derive(Debug)]
@@ -39,7 +50,7 @@ impl State {
         self.entries.len()
     }
 
-    pub(super) fn get(&mut self, key: &Key) -> Option<Arc<Plan>> {
+    pub(super) fn get(&mut self, key: &Key<'_>) -> Option<Arc<Plan>> {
         self.entries
             .to_back(key)
             .map(|entry| Arc::clone(&entry.plan))
@@ -48,7 +59,7 @@ impl State {
     #[must_use = "release retired plans after unlocking the cache"]
     pub(super) fn insert(
         &mut self,
-        key: Key,
+        key: Key<'static>,
         plan: Arc<Plan>,
         capacity: usize,
         max_bytes: usize,
@@ -59,6 +70,7 @@ impl State {
             return (existing, retired);
         }
         let Some(bytes) = key
+            .digest
             .bytes
             .checked_add(plan.payload_bytes())
             .filter(|n| *n <= max_bytes)
@@ -75,7 +87,7 @@ impl State {
         }
         self.bytes += bytes;
         self.entries.insert(
-            key,
+            Stored(key),
             Entry {
                 plan: Arc::clone(&plan),
                 bytes,

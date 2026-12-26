@@ -1,8 +1,10 @@
+mod vars;
+
 use serde_json::Value;
 
-use crate::expression::Expr;
-
 use super::{Mode, Policy};
+use crate::expression::Expr;
+pub(crate) use vars::{Var, Vars};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Compiled {
@@ -28,14 +30,7 @@ pub(crate) struct Rule {
     pub sequence: usize,
     pub when: Vec<Pattern>,
     pub actions: Vec<Action>,
-    pub vars: Vec<Var>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Var {
-    pub name: String,
-    pub path: String,
-    pub value: Expr,
+    pub vars: Option<Box<Vars>>,
 }
 
 #[derive(Debug, Clone)]

@@ -31,7 +31,7 @@ fn source(id: &str) -> Value {
 
 // The public compiler bypasses caching for callbacks. Private publication lets
 // a test attach a destructor to the plan without instrumenting the runtime.
-fn watched(cache: &Cache, id: &str) -> (Key, Arc<Plan>, Observed) {
+fn watched(cache: &Cache, id: &str) -> (Key<'static>, Arc<Plan>, Observed) {
     let observed = Observed::default();
     let probe = Probe {
         cache: Arc::downgrade(&cache.state),
@@ -45,7 +45,7 @@ fn watched(cache: &Cache, id: &str) -> (Key, Arc<Plan>, Observed) {
         })
         .expect("valid test function");
     let value = source(id);
-    let key = Cache::build_key(&value, Limits::default().compile);
+    let key = super::key(value.clone());
     let plan = compiler.plan(value.into()).expect("valid test definition");
     (key, Arc::new(plan), observed)
 }
@@ -60,7 +60,7 @@ fn clear_releases_after_reset() {
     cache.clone().clear();
     assert_eq!(released.get(), Some(&(0, 0)));
     let (key, next) = compiled_entry("next");
-    let size = key.bytes;
+    let size = key.digest.bytes;
     cache.insert_or_get(key, next);
     assert_eq!(cache.bytes(), size);
 }
@@ -71,7 +71,7 @@ fn capacity_releases_after_publication() {
     let (key, plan, released) = watched(&cache, "old");
     cache.insert_or_get(key, plan);
     let (key, next) = compiled_entry("new");
-    let size = key.bytes;
+    let size = key.digest.bytes;
     cache.insert_or_get(key, next);
     assert_eq!(released.get(), Some(&(1, size)));
 }
@@ -82,7 +82,7 @@ fn eviction_preserves_an_engine_until_its_last_owner_drops() {
     let (key, plan, released) = watched(&cache, "old");
     let old = crate::Engine::from_plan(cache.insert_or_get(key, plan), Limits::default().run);
     let (key, next) = compiled_entry("new");
-    let size = key.bytes;
+    let size = key.digest.bytes;
     cache.insert_or_get(key, next);
 
     assert!(released.get().is_none());
@@ -121,7 +121,7 @@ fn losing_candidate_releases_after_refreshing_the_winner() {
     let cache = Cache::new(2).expect("positive capacity");
     let (key, first, _) = watched(&cache, "a");
     let (other, second) = compiled_entry("b");
-    let bytes = key.bytes + other.bytes;
+    let bytes = key.digest.bytes + other.digest.bytes;
     let winner = cache.insert_or_get(key.clone(), first);
     cache.insert_or_get(other.clone(), second);
 

@@ -350,7 +350,7 @@ Flow SHALL construct observer notifications only when an observer is present. Ex
 
 ### Requirement: One Flow input per invocation
 
-Runner SHALL accept a Message or (Vars, Message) through run::Input for run, run_with, explain, batch and check_batch. Only run SHALL default single-run controls. The other execution methods SHALL accept Options separately. The API SHALL remove run_with_options and batch_with. Message-only inputs SHALL have empty variables. Admission SHALL reserve the initial message using its pending slot, depth, message size and buffer bytes, then validate each supplied variable before checking cancellation, the deadline or the step limit. Runner::check SHALL accept `&Message`, `&run::Input`, `&(Vars, Message)` and `(&Vars, &Message)` through `run::View`. It SHALL validate synchronously without cloning, consuming or retaining the input. Runner::check_batch SHALL perform the same check on each owned item only when requested.
+Runner SHALL accept a Message or (Vars, Message) through run::Input for run, run_with, explain, batch and check_batch. Only run SHALL default single-run controls. The other execution methods SHALL accept Options separately. The API SHALL remove run_with_options and batch_with. Message-only inputs SHALL have empty variables. Admission SHALL reserve the initial message using its pending slot, depth, message size and buffer bytes, then validate each supplied variable before checking cancellation, the deadline or the step limit. Runner::check SHALL accept `&Message`, `&run::Input`, `&(Vars, Message)` and `(&Vars, &Message)` through `run::View`. It SHALL validate synchronously without cloning, consuming or retaining the input. Runner::check_batch SHALL perform the same check on each borrowed or owned item only when requested, without copying borrowed JSON or retaining individual items after validation.
 
 #### Scenario: Shared controls with separate inputs
 
@@ -384,6 +384,12 @@ Runner SHALL accept a Message or (Vars, Message) through run::Input for run, run
 
 - **WHEN** a host checks an input containing a variable with 20,000 nested arrays
 - **THEN** admission rejects the variable depth without copying the tree and the host can safely drop the original Vars
+
+#### Scenario: Batch preflight borrows unchecked input
+
+- **WHEN** a borrowed message, metadata value or variable contains 20,000 nested containers
+- **THEN** the same first limit, entry node and step as single preflight are reported
+- **AND** the owner can inspect or safely drop the original and later items remain checkable
 
 ### Requirement: Flow message depth
 

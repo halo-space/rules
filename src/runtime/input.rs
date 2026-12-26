@@ -13,11 +13,7 @@ pub(crate) fn admit(input: impl Input, limits: &Run) -> Result<Vec<Fact>, Error>
     let facts = input
         .into_facts()
         .map_err(|error| error.at(Phase::Fact, "facts"))?;
-    if let Err(error) = check(&facts, limits) {
-        // Even a count or identity error can precede an unchecked deep sibling.
-        depth::discard(facts.into_iter().map(|fact| fact.data));
-        return Err(error);
-    }
+    check(&facts, limits)?;
     Ok(facts)
 }
 
