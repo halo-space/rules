@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::Error;
 use crate::Fact;
-use crate::error::Error;
 use crate::expression::{NumberKey, number_key};
 use crate::model::compiled::Lookup;
 
@@ -75,7 +75,7 @@ impl<'a> Index<'a> {
 
     pub(super) fn candidates<'b>(
         &'b self,
-        bindings: &Bindings,
+        bindings: &Bindings<'_>,
         memory: &Memory,
     ) -> Option<&'b [FactHandle]> {
         match &self.state {
@@ -164,7 +164,11 @@ fn candidate_key(fact: &Fact, descriptors: &[Lookup]) -> Option<JoinKey> {
     }
 }
 
-fn binding_key(bindings: &Bindings, memory: &Memory, descriptors: &[Lookup]) -> Option<JoinKey> {
+fn binding_key(
+    bindings: &Bindings<'_>,
+    memory: &Memory,
+    descriptors: &[Lookup],
+) -> Option<JoinKey> {
     match descriptors {
         [] => None,
         [descriptor] => previous_key(bindings, memory, descriptor).map(JoinKey::Scalar),
@@ -176,9 +180,9 @@ fn binding_key(bindings: &Bindings, memory: &Memory, descriptors: &[Lookup]) -> 
     }
 }
 
-fn previous_key(bindings: &Bindings, memory: &Memory, descriptor: &Lookup) -> Option<Key> {
+fn previous_key(bindings: &Bindings<'_>, memory: &Memory, descriptor: &Lookup) -> Option<Key> {
     let handle = bindings.get(&descriptor.binding)?;
-    let fact = memory.fact(*handle)?;
+    let fact = memory.fact(handle)?;
     fact_key(fact, &descriptor.previous)
 }
 

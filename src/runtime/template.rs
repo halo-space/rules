@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 
-use crate::error::{Error, Path, Phase};
+use crate::Error;
+use crate::error::{Path, Phase};
 use crate::expression::{Scope, evaluate};
 use crate::model::compiled::Template;
 use crate::size::Budget;

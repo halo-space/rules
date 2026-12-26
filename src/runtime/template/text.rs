@@ -100,7 +100,7 @@ mod tests {
             TemplatePart::Expression(Expr::Literal(Value::Null)),
             TemplatePart::Expression(Expr::Literal(nested)),
         ];
-        let budget = crate::expression::Budget::run(&crate::Limits::default());
+        let budget = crate::expression::Budget::run(&crate::limits::Run::default());
         let scope = Scope::new(&budget);
         let mut exact = Budget::new("decision bytes", size);
         assert_eq!(render(&parts, &scope, &mut exact).unwrap(), expected);
@@ -108,7 +108,7 @@ mod tests {
         let mut short = Budget::new("decision bytes", size - 1);
         assert_eq!(
             render(&parts, &scope, &mut short).unwrap_err().code(),
-            &Code::ResourceLimitExceeded
+            Code::ResourceLimitExceeded
         );
     }
 }

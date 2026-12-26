@@ -27,7 +27,7 @@ fn rules(policy: &str) -> String {
 }
 
 fn execute(policy: &str) -> Result<Decision, rules::Error> {
-    Engine::from_json(rules(policy))?.execute(Fact::new("order", "order-1", json!({})))
+    Engine::build(rules(policy))?.execute(Fact::new("order", "order-1", json!({})))
 }
 
 fn rule_ids(decision: &Decision) -> Vec<&str> {
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(rule_ids(&all), vec!["high", "low"]);
     assert_eq!(rule_ids(&first), vec!["high"]);
     assert_eq!(rule_ids(&priority), vec!["high"]);
-    assert_eq!(unique.code(), &Code::PolicyConflict);
+    assert_eq!(unique.code(), Code::PolicyConflict);
 
     println!("all: {:?}", rule_ids(&all));
     println!("first: {:?}", rule_ids(&first));

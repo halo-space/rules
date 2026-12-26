@@ -1,6 +1,7 @@
 use std::fmt;
 
-use super::{Error, Phase};
+use super::Phase;
+use crate::Error;
 use crate::expression;
 
 /// The call stack owns each segment. Only an error materializes the path.

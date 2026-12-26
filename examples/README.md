@@ -9,9 +9,9 @@ are focused references for individual public capabilities.
 | `complete_workflow` | Rules/Facts files, Limits, Plan Cache, multi-Fact composite Join, `exists`/`not`, actions, and Decision consumption |
 | [`batch`](batch.rs) | Compile a JSON value directly and run independent order decisions with per-item error handling |
 | [`order_business`](order_business.rs) | Order risk, discount assignment and host command output |
-| `basic` | `Engine::from_json`, `Fact`, and `Engine::execute` |
+| `basic` | `Engine::build`, `Fact`, and `Engine::execute` |
 | `expression` | Arithmetic, membership, and built-in pure functions |
-| [`explain`](explain.rs) | Validate a definition, inspect dependencies, compare reached stages and handle a failed comparison |
+| [`explain`](explain.rs) | Compile once, inspect dependencies, compare reached stages and handle a failed comparison |
 | [`functions`](functions.rs) | Register a pure function, set limits and reuse it in a payload and a pattern |
 | `scopes` | payloads, vars, and action output |
 | `presence` | Safe paths plus the difference between missing and null |
@@ -22,8 +22,8 @@ are focused references for individual public capabilities.
 | `mode` | `exists` and `not` pattern mode |
 | `policy` | `all`, `first`, `priority`, and `unique` |
 | `actions` | `assign`, `event`, and command-producing `invoke` |
-| `cache` | Caller-owned Plan cache and execution isolation |
-| `limits` | Explicit execution resource limits and errors |
+| [`cache`](cache.rs) | Reuse a compiler and a caller-owned plan cache across independent engines |
+| [`limits`](limits.rs) | Set compile and run limits separately and inspect execution errors |
 
 Run one example from the repository root:
 

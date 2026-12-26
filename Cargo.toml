@@ -1,6 +1,6 @@
 [package]
 name = "halo-rules"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.97.0"
 description = "A bounded JSON rule engine with expression matching, policies, and actions."
@@ -17,21 +17,25 @@ members = ["flows"]
 default-members = [".", "flows"]
 resolver = "3"
 
-[dependencies]
-blake3 = "1"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-hashlink = "0.12"
+[workspace.dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tracing = { version = "0.1", optional = true }
+
+[dependencies]
+blake3 = { version = "1", default-features = false }
+chrono = { version = "0.4", default-features = false }
+hashlink = "0.12"
+serde.workspace = true
+serde_json.workspace = true
+tracing = { version = "0.1", optional = true, default-features = false, features = ["std"] }
 
 [dev-dependencies]
-criterion = "0.8.2"
+criterion.workspace = true
 
 [features]
 default = []
 tracing = ["dep:tracing"]
-internal-bench = []
 
 [[bench]]
 name = "compile"
@@ -42,22 +46,12 @@ name = "matcher"
 harness = false
 
 [[bench]]
-name = "lifecycle"
-harness = false
-required-features = ["internal-bench"]
-
-[[bench]]
 name = "payloads"
 harness = false
 
 [[bench]]
 name = "tools"
 harness = false
-
-[[bench]]
-name = "orders"
-harness = false
-required-features = ["internal-bench"]
 
 [lints.rust]
 unsafe_code = "warn"

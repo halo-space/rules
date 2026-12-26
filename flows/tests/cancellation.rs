@@ -1,10 +1,11 @@
 use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context as Task, Wake, Waker};
 
 use flows::run::{Cancellation, Options};
-use flows::{Context, Emit, Error, Message, Outcome, Plan, Registry, Route, Runner, error::Code};
+use flows::{Emit, Error, Message, Outcome, Registry, Route, Runner, error::Code};
 
 #[derive(Default)]
 struct Count(AtomicUsize);
@@ -19,27 +20,23 @@ impl Wake for Count {
 fn cancellation_wakes_each_live_waiter_once() {
     let token = Cancellation::new();
     let clone = token.clone();
-    let mut a = Box::pin(token.cancelled());
-    let mut b = Box::pin(clone.cancelled());
-    let mut dropped = Box::pin(token.cancelled());
+    let mut a = pin!(token.cancelled());
+    let mut b = pin!(clone.cancelled());
     let count = Arc::new(Count::default());
     let waker = Waker::from(count.clone());
     let mut cx = Task::from_waker(&waker);
     assert!(a.as_mut().poll(&mut cx).is_pending());
     assert!(b.as_mut().poll(&mut cx).is_pending());
-    assert!(dropped.as_mut().poll(&mut cx).is_pending());
-    drop(dropped);
+    {
+        let dropped = pin!(token.cancelled());
+        assert!(dropped.poll(&mut cx).is_pending());
+    }
     clone.cancel();
     token.cancel();
     assert_eq!(count.0.load(Ordering::Relaxed), 2);
     assert!(a.as_mut().poll(&mut cx).is_ready());
     assert!(b.as_mut().poll(&mut cx).is_ready());
-    assert!(
-        Box::pin(token.cancelled())
-            .as_mut()
-            .poll(&mut cx)
-            .is_ready()
-    );
+    assert!(pin!(token.cancelled()).poll(&mut cx).is_ready());
 }
 
 #[test]
@@ -54,10 +51,10 @@ fn a_waiting_component_exits_without_dispatching_the_next_node() -> Result<(), E
     registry.bind("end", [], |_, _| panic!("cancelled dispatch"))?;
     let source = r#"{"id":"wait","entry":"a","nodes":[{"id":"a","kind":"wait"},{"id":"b","kind":"end"}],
         "edges":[{"from":"a","to":"b","route":"next"}]}"#;
-    let runner = Runner::new(Plan::from_json(source, &registry)?);
+    let runner = Runner::build(source, &registry)?;
     let token = Cancellation::new();
     let options = Options::new().with_cancellation(token.clone());
-    let mut run = Box::pin(runner.run_with_options(Context::new(), Message::new(1), options));
+    let mut run = pin!(runner.run_with(Message::new(1), options));
     let mut cx = Task::from_waker(Waker::noop());
     assert!(run.as_mut().poll(&mut cx).is_pending());
     token.cancel();

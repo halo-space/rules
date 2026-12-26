@@ -38,7 +38,7 @@ mod tests {
         let error = increment(usize::MAX, usize::MAX, "events")
             .expect_err("counter overflow should be rejected");
 
-        assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+        assert_eq!(error.code(), Code::ResourceLimitExceeded);
     }
 
     #[test]
@@ -46,6 +46,6 @@ mod tests {
         let error =
             increment(1, 1, "updates").expect_err("one past the counter limit should be rejected");
 
-        assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+        assert_eq!(error.code(), Code::ResourceLimitExceeded);
     }
 }

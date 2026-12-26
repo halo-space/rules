@@ -8,11 +8,12 @@ use super::{order, source};
 
 #[test]
 fn short_circuits_and_unused_vars_do_not_call_the_host() -> Result<(), Box<dyn std::error::Error>> {
-    let mut compiler = Compiler::with_limits(Limits {
-        max_calls: 0,
-        max_call_bytes: 0,
-        ..Limits::default()
-    });
+    let mut limits = Limits::default();
+    limits.compile.max_calls = 0;
+    limits.run.max_calls = 0;
+    limits.compile.max_call_bytes = 0;
+    limits.run.max_call_bytes = 0;
+    let mut compiler = Compiler::with_limits(limits);
     compiler.register("fail", 0, |_| panic!("unreachable callback"))?;
     let input = json!({"schemaVersion":"1.0","id":"lazy",
         "payloads":[{"name":"flag","expression":"true || fail()"}],
@@ -44,10 +45,9 @@ fn calls_are_shared_across_matches_vars_and_all_action_forms()
     for max_calls in [4, 5] {
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&calls);
-        let mut compiler = Compiler::with_limits(Limits {
-            max_calls,
-            ..Limits::default()
-        });
+        let mut limits = Limits::default();
+        limits.run.max_calls = max_calls;
+        let mut compiler = Compiler::with_limits(limits);
         compiler.register("copy", 1, move |args| {
             counter.fetch_add(1, Ordering::Relaxed);
             Ok(args[0].clone())
@@ -59,7 +59,7 @@ fn calls_are_shared_across_matches_vars_and_all_action_forms()
             let error = result
                 .expect_err("fifth call must be denied before dispatch")
                 .error;
-            assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+            assert_eq!(error.code(), Code::ResourceLimitExceeded);
             assert_eq!(error.path(), Some("rules[1].then[2].args.body"));
             assert_eq!(error.rule_id(), Some("run"));
         } else {
@@ -74,11 +74,12 @@ fn calls_are_shared_across_matches_vars_and_all_action_forms()
 
 #[test]
 fn compilation_and_parallel_runs_have_private_budgets() -> Result<(), Error> {
-    let mut compiler = Compiler::with_limits(Limits {
-        max_calls: 1,
-        max_call_bytes: 2,
-        ..Limits::default()
-    });
+    let mut limits = Limits::default();
+    limits.compile.max_calls = 1;
+    limits.run.max_calls = 1;
+    limits.compile.max_call_bytes = 2;
+    limits.run.max_call_bytes = 2;
+    let mut compiler = Compiler::with_limits(limits);
     compiler.register("copy", 1, |args| Ok(args[0].clone()))?;
     let mut input = json!({"schemaVersion":"1.0","id":"shared",
         "payloads":[{"name":"min","expression":"copy(42)"}],
@@ -106,7 +107,7 @@ fn compilation_and_parallel_runs_have_private_budgets() -> Result<(), Error> {
     let error = compiler
         .compile(input.to_string())
         .expect_err("second payload call");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.path(), Some("payloads[1].expression"));
     Ok(())
 }
@@ -114,16 +115,15 @@ fn compilation_and_parallel_runs_have_private_budgets() -> Result<(), Error> {
 #[test]
 fn result_size_is_cumulative_and_checked_even_for_intermediate_values() -> Result<(), Error> {
     for max_call_bytes in [3, 4] {
-        let mut compiler = Compiler::with_limits(Limits {
-            max_call_bytes,
-            ..Limits::default()
-        });
+        let mut limits = Limits::default();
+        limits.run.max_call_bytes = max_call_bytes;
+        let mut compiler = Compiler::with_limits(limits);
         compiler.register("copy", 1, |args| Ok(args[0].clone()))?;
         let engine = compiler.compile(source("copy(copy(o.amount)) == 42"))?;
         let result = engine.execute(order());
         if max_call_bytes == 3 {
             let error = result.expect_err("two results need four bytes");
-            assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+            assert_eq!(error.code(), Code::ResourceLimitExceeded);
             assert_eq!(
                 error.location().expect("budget").path(),
                 "function result bytes"
@@ -132,16 +132,15 @@ fn result_size_is_cumulative_and_checked_even_for_intermediate_values() -> Resul
             assert_eq!(result?.matched.len(), 1);
         }
     }
-    let mut compiler = Compiler::with_limits(Limits {
-        max_expression_depth: 3,
-        ..Limits::default()
-    });
+    let mut limits = Limits::default();
+    limits.run.max_value_depth = 3;
+    let mut compiler = Compiler::with_limits(limits);
     compiler.register("deep", 0, |_| Ok(json!([[[[1]]]])))?;
     let error = compiler
         .compile(source("deep()"))?
         .execute(order())
         .expect_err("deep result");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(
         error.location().expect("budget").path(),
         "function result depth"
@@ -151,10 +150,10 @@ fn result_size_is_cumulative_and_checked_even_for_intermediate_values() -> Resul
 
 #[test]
 fn joins_charge_only_reached_callbacks() -> Result<(), Box<dyn std::error::Error>> {
-    let mut compiler = Compiler::with_limits(Limits {
-        max_calls: 1,
-        ..Limits::default()
-    });
+    let mut limits = Limits::default();
+    limits.compile.max_calls = 1;
+    limits.run.max_calls = 1;
+    let mut compiler = Compiler::with_limits(limits);
     compiler.register("paid", 1, |args| Ok(args[0].clone()))?;
     let input = json!({"schemaVersion":"1.0","id":"orders","rules":[{
         "id":"matched","when":[{"type":"order","as":"o"},

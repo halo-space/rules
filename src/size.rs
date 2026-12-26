@@ -3,7 +3,8 @@ use std::io::{self, Write};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::error::{Code, Error};
+use crate::Error;
+use crate::error::Code;
 use crate::limits::resource_limit_error;
 
 /// Counts compact JSON bytes and stops encoding at the first excess write.

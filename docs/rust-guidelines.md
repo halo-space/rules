@@ -7,7 +7,7 @@ override broader workspace defaults when the requirements differ.
 
 - Use Rust 1.97.0 and Edition 2024.
 - Keep the crate library-first and preserve the public API shape
-  `Engine::from_json(rule_json)?.execute(facts)?` unless an accepted OpenSpec
+  `Engine::build(rule_json)?.execute(facts)?` unless an accepted OpenSpec
   change explicitly revises it.
 - Use Edition 2024 module files such as `runtime.rs` and `runtime/match.rs`.
   Do not create `mod.rs` files.

@@ -1,6 +1,7 @@
 use std::fmt;
 
-use crate::error::{Error, invalid};
+use crate::Error;
+use crate::error::invalid;
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

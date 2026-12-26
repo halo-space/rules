@@ -6,7 +6,7 @@ use rules::Engine;
 use super::fixture::{ALPHA, SIZES, alpha_facts, configure};
 
 pub(super) fn alpha_filter(c: &mut Criterion) {
-    let engine = Engine::from_json(ALPHA).expect("benchmark rule should compile");
+    let engine = Engine::build(ALPHA).expect("benchmark rule should compile");
     let mut group = c.benchmark_group("matcher/alpha_filter");
     configure(&mut group);
 

@@ -1,7 +1,8 @@
 use super::r#match;
+use crate::limits::Run;
 use crate::model::{Matched, Plan};
 use crate::size::Budget;
-use crate::{Command, Decision, Error, Event, Fact, Limits, Stats, Update};
+use crate::{Command, Decision, Error, Event, Fact, Stats, Update};
 
 mod budget;
 
@@ -11,19 +12,17 @@ pub(super) struct Output<'a> {
     events: Vec<Event>,
     updates: Vec<Update>,
     commands: Vec<Command>,
-    actions: usize,
     staged: Budget,
-    limits: &'a Limits,
+    limits: &'a Run,
 }
 
 impl<'a> Output<'a> {
-    pub(super) fn new(limits: &'a Limits) -> Self {
+    pub(super) fn new(limits: &'a Run) -> Self {
         Self {
             matched: Vec::new(),
             events: Vec::new(),
             updates: Vec::new(),
             commands: Vec::new(),
-            actions: 0,
             staged: Budget::new("decision bytes", limits.max_decision_bytes),
             limits,
         }
@@ -44,11 +43,6 @@ impl<'a> Output<'a> {
             usize::MAX,
             "selected hits",
         )
-    }
-
-    pub(super) fn action(&mut self) -> Result<(), Error> {
-        self.actions = budget::increment(self.actions, usize::MAX, "actions")?;
-        Ok(())
     }
 
     pub(super) fn event(&mut self, item: Event) -> Result<(), Error> {
@@ -88,14 +82,23 @@ impl<'a> Output<'a> {
         scan: r#match::Stats,
         hits: usize,
     ) -> Result<Decision, Error> {
+        // Every successful assign, event or invoke commits exactly one item.
+        let actions = self
+            .updates
+            .len()
+            .checked_add(self.events.len())
+            .and_then(|n| n.checked_add(self.commands.len()))
+            .ok_or_else(|| {
+                crate::limits::resource_limit_error("actions", usize::MAX, usize::MAX)
+            })?;
         let stats = Stats {
             rules: plan.rules().len(),
-            patterns: plan.rules().iter().map(|rule| rule.when.len()).sum(),
+            patterns: plan.patterns(),
             visits: scan.visits,
             bindings: scan.bindings,
             hits,
             selected: self.matched.len(),
-            actions: self.actions,
+            actions,
             events: self.events.len(),
             commands: self.commands.len(),
             updates: self.updates.len(),

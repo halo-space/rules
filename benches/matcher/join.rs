@@ -10,12 +10,10 @@ use super::fixture::{
 };
 
 pub(super) fn beta_join(c: &mut Criterion) {
-    let indexed_string =
-        Engine::from_json(INDEXED_STRING_JOIN).expect("benchmark rule should compile");
-    let indexed_number =
-        Engine::from_json(INDEXED_NUMBER_JOIN).expect("benchmark rule should compile");
+    let indexed_string = Engine::build(INDEXED_STRING_JOIN).expect("benchmark rule should compile");
+    let indexed_number = Engine::build(INDEXED_NUMBER_JOIN).expect("benchmark rule should compile");
     let fallback_number =
-        Engine::from_json(FALLBACK_NUMBER_JOIN).expect("benchmark rule should compile");
+        Engine::build(FALLBACK_NUMBER_JOIN).expect("benchmark rule should compile");
     let mut group = c.benchmark_group("matcher/beta_join");
     configure(&mut group);
 
@@ -83,10 +81,9 @@ pub(super) fn beta_join(c: &mut Criterion) {
 }
 
 pub(super) fn composite_join(c: &mut Criterion) {
-    let composite =
-        Engine::from_json(INDEXED_COMPOSITE_JOIN).expect("benchmark rule should compile");
+    let composite = Engine::build(INDEXED_COMPOSITE_JOIN).expect("benchmark rule should compile");
     let single =
-        Engine::from_json(INDEXED_SINGLE_COMPONENT_JOIN).expect("benchmark rule should compile");
+        Engine::build(INDEXED_SINGLE_COMPONENT_JOIN).expect("benchmark rule should compile");
     let mut group = c.benchmark_group("matcher/composite_join");
     configure(&mut group);
 

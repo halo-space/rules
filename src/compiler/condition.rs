@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::error::{Code, Error, Phase};
+use crate::Error;
+use crate::error::{Code, Phase};
 use crate::expression;
 use crate::model::{Mode, compiled, typed};
 

@@ -18,7 +18,7 @@ fn input() -> String {
 
 fn payloads(c: &mut Criterion) {
     let source = input();
-    let compile = || Engine::from_json(black_box(&source)).expect("valid rule");
+    let compile = || Engine::build(black_box(&source)).expect("valid rule");
     let engine = compile();
     let fact = Fact::new("order", "one", json!({"amount": 100}));
     let run = || {

@@ -3,6 +3,19 @@ use crate::fact::Input;
 use crate::{Decision, Error};
 
 impl Engine {
+    /// Checks independent inputs lazily in order without matching rules or
+    /// executing actions.
+    ///
+    /// Each requested item receives its own admission result. The input
+    /// iterator is not pulled beyond the item requested by the consumer.
+    pub fn check_batch<I>(&self, inputs: I) -> impl Iterator<Item = Result<(), Error>>
+    where
+        I: IntoIterator,
+        I::Item: Input,
+    {
+        inputs.into_iter().map(move |facts| self.check(facts))
+    }
+
     /// Evaluates independent inputs lazily in order, with fresh per-item limits.
     ///
     /// An item can be a single fact or a group of facts. Each error belongs to

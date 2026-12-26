@@ -2,7 +2,7 @@ use rules::{Decision, Engine, Fact};
 use serde_json::{Value, json};
 
 fn decision() -> Result<Decision, rules::Error> {
-    let engine = Engine::from_value(json!({
+    let engine = Engine::build(json!({
         "schemaVersion": "1.0",
         "id": "decision_rules",
         "version": "1",

@@ -24,7 +24,7 @@ const SOURCE: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let decision = Engine::from_json(SOURCE)?.execute(Fact::new(
+    let decision = Engine::build(SOURCE)?.execute(Fact::new(
         "calculation",
         "calculation-1",
         json!({

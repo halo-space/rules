@@ -1,6 +1,7 @@
 use serde_json::Value;
 
-use crate::error::{Code, Error};
+use crate::Error;
+use crate::error::Code;
 use crate::model::compiled::{Step, Target};
 use crate::runtime::memory::Memory;
 use crate::{Fact, Update};
@@ -10,11 +11,11 @@ use super::Hit;
 pub(super) fn execute(
     target: &Target,
     value: Value,
-    hit: &Hit,
+    hit: &Hit<'_>,
     memory: &mut Memory,
 ) -> Result<Update, Error> {
     let binding = &target.binding;
-    let handle = hit.bindings.get(binding).copied().ok_or_else(|| {
+    let handle = hit.bindings.get(binding).ok_or_else(|| {
         Error::new(
             Code::ActionTargetNotFound,
             format!("target binding `{binding}` was not found"),

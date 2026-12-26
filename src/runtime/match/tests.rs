@@ -1,0 +1,259 @@
+use serde_json::json;
+
+use super::{
+    Bindings, Stage,
+    budget::{Budget, expanded_count},
+    lookup::Index,
+};
+use crate::{
+    Fact,
+    error::Code,
+    model::{
+        Mode,
+        compiled::{self, Lookup},
+    },
+    runtime::memory::{FactHandle, Memory},
+};
+
+#[test]
+fn binding_growth_rejects_usize_overflow() {
+    let error =
+        expanded_count(usize::MAX, 2, usize::MAX).expect_err("overflowing growth must fail");
+
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
+}
+
+#[test]
+fn quantified_modes_preserve_only_the_expected_candidate_state() {
+    let memory = Memory::new(vec![Fact::new("order", "order-1", json!({}))]);
+    let run = |mode, candidate_handles: &[FactHandle]| {
+        let pattern = compiled::Pattern {
+            fact_type: "order".to_owned(),
+            binding: "order".to_owned(),
+            mode,
+            condition: None,
+        };
+        let bindings = [Bindings::Empty];
+        let context = Stage {
+            pattern: &pattern,
+            bindings: &bindings,
+            candidates: candidate_handles,
+            memory: &memory,
+            max_bindings: 1,
+            payloads: &std::collections::HashMap::new(),
+            vars: &[],
+            budget: &crate::expression::Budget::run(&crate::limits::Run::default()),
+        };
+        let matches = context
+            .run(&mut Budget::new(usize::MAX))
+            .expect("quantified matching should succeed");
+        assert!(matches.iter().all(|b| matches!(b, Bindings::Empty)));
+        matches.len()
+    };
+
+    assert_eq!(run(Mode::Exists, &[]), 0);
+    assert_eq!(run(Mode::Not, &[]), 1);
+    assert_eq!(run(Mode::Exists, memory.candidate_handles("order")), 1);
+    assert_eq!(run(Mode::Not, memory.candidate_handles("order")), 0);
+}
+
+#[test]
+fn empty_join_lookup_does_not_probe_bindings() {
+    let descriptors = [Lookup {
+        current: vec!["userId".to_owned()],
+        binding: "missing".to_owned(),
+        previous: vec!["id".to_owned()],
+    }];
+    let mut budget = Budget::new(usize::MAX);
+    let memory = Memory::new(Vec::new());
+    let lookup = Index::build(&descriptors, &[], &memory, &mut budget)
+        .expect("empty lookup construction should stay within budget")
+        .expect("valid descriptors should build an empty lookup");
+
+    assert_eq!(lookup.candidates(&Bindings::Empty, &memory), Some(&[][..]));
+    assert_eq!(budget.visits, 0);
+}
+
+#[test]
+fn join_lookup_preserves_bucket_candidate_order() {
+    let memory = Memory::new(vec![
+        Fact::new("user", "user-1", json!({})),
+        Fact::new("order", "order-2", json!({ "userId": "user-1" })),
+        Fact::new("order", "order-x", json!({ "userId": "user-2" })),
+        Fact::new("order", "order-1", json!({ "userId": "user-1" })),
+    ]);
+    let descriptors = [Lookup {
+        current: vec!["userId".to_owned()],
+        binding: "user".to_owned(),
+        previous: vec!["id".to_owned()],
+    }];
+    let user_handle = memory.candidate_handles("user")[0];
+    let order_handles = memory.candidate_handles("order");
+    let mut budget = Budget::new(usize::MAX);
+    let lookup = Index::build(&descriptors, order_handles, &memory, &mut budget)
+        .expect("lookup construction should stay within budget")
+        .expect("homogeneous string keys should build a lookup");
+    let bindings = Bindings::One("user", user_handle);
+
+    assert_eq!(
+        lookup.candidates(&bindings, &memory),
+        Some([order_handles[0], order_handles[2]].as_slice())
+    );
+}
+
+#[test]
+fn join_lookup_uses_numeric_equality_keys() {
+    let memory = Memory::new(vec![
+        Fact::new(
+            "user",
+            "user-1",
+            json!({ "key": 9_223_372_036_854_775_808.0 }),
+        ),
+        Fact::new(
+            "order",
+            "order-2",
+            json!({ "userKey": 9_223_372_036_854_775_808_u64 }),
+        ),
+        Fact::new(
+            "order",
+            "order-x",
+            json!({ "userKey": 9_007_199_254_740_993_u64 }),
+        ),
+        Fact::new(
+            "order",
+            "order-1",
+            json!({ "userKey": 9_223_372_036_854_775_808.0 }),
+        ),
+    ]);
+    let descriptors = [Lookup {
+        current: vec!["userKey".to_owned()],
+        binding: "user".to_owned(),
+        previous: vec!["key".to_owned()],
+    }];
+    let user_handle = memory.candidate_handles("user")[0];
+    let order_handles = memory.candidate_handles("order");
+    let mut budget = Budget::new(usize::MAX);
+    let lookup = Index::build(&descriptors, order_handles, &memory, &mut budget)
+        .expect("lookup construction should stay within budget")
+        .expect("homogeneous numeric keys should build a lookup");
+    let bindings = Bindings::One("user", user_handle);
+
+    assert_eq!(
+        lookup.candidates(&bindings, &memory),
+        Some([order_handles[0], order_handles[2]].as_slice())
+    );
+}
+
+#[test]
+fn join_lookup_combines_components_from_different_bindings() {
+    let memory = Memory::new(vec![
+        Fact::new("account", "tenant-a", json!({})),
+        Fact::new("user", "user-1", json!({ "key": 1.0 })),
+        Fact::new(
+            "order",
+            "order-2",
+            json!({ "tenantId": "tenant-a", "userKey": 1 }),
+        ),
+        Fact::new(
+            "order",
+            "order-x",
+            json!({ "tenantId": "tenant-a", "userKey": 2 }),
+        ),
+        Fact::new(
+            "order",
+            "order-1",
+            json!({ "tenantId": "tenant-a", "userKey": 1.0 }),
+        ),
+    ]);
+    let descriptors = [
+        Lookup {
+            current: vec!["tenantId".to_owned()],
+            binding: "account".to_owned(),
+            previous: vec!["id".to_owned()],
+        },
+        Lookup {
+            current: vec!["userKey".to_owned()],
+            binding: "user".to_owned(),
+            previous: vec!["key".to_owned()],
+        },
+    ];
+    let account_handle = memory.candidate_handles("account")[0];
+    let user_handle = memory.candidate_handles("user")[0];
+    let order_handles = memory.candidate_handles("order");
+    let mut budget = Budget::new(usize::MAX);
+    let lookup = Index::build(&descriptors, order_handles, &memory, &mut budget)
+        .expect("lookup construction should stay within budget")
+        .expect("homogeneous composite keys should build a lookup");
+    let mut bindings = Bindings::One("account", account_handle);
+    bindings.insert("user", user_handle);
+
+    assert_eq!(
+        lookup.candidates(&bindings, &memory),
+        Some([order_handles[0], order_handles[2]].as_slice())
+    );
+}
+
+#[test]
+fn join_lookup_rejects_heterogeneous_composite_component() {
+    let memory = Memory::new(vec![
+        Fact::new(
+            "order",
+            "order-1",
+            json!({ "tenantId": "tenant-a", "userKey": 1 }),
+        ),
+        Fact::new(
+            "order",
+            "order-2",
+            json!({ "tenantId": "tenant-a", "userKey": "1" }),
+        ),
+    ]);
+    let descriptors = [
+        Lookup {
+            current: vec!["tenantId".to_owned()],
+            binding: "user".to_owned(),
+            previous: vec!["tenant".to_owned()],
+        },
+        Lookup {
+            current: vec!["userKey".to_owned()],
+            binding: "user".to_owned(),
+            previous: vec!["key".to_owned()],
+        },
+    ];
+    let mut budget = Budget::new(usize::MAX);
+
+    assert!(
+        Index::build(
+            &descriptors,
+            memory.candidate_handles("order"),
+            &memory,
+            &mut budget,
+        )
+        .expect("lookup construction should stay within budget")
+        .is_none()
+    );
+}
+
+#[test]
+fn join_lookup_rejects_heterogeneous_candidate_keys() {
+    let memory = Memory::new(vec![
+        Fact::new("order", "order-1", json!({ "userId": "user-1" })),
+        Fact::new("order", "order-2", json!({ "userId": 2 })),
+    ]);
+    let descriptors = [Lookup {
+        current: vec!["userId".to_owned()],
+        binding: "user".to_owned(),
+        previous: vec!["id".to_owned()],
+    }];
+    let mut budget = Budget::new(usize::MAX);
+
+    assert!(
+        Index::build(
+            &descriptors,
+            memory.candidate_handles("order"),
+            &memory,
+            &mut budget,
+        )
+        .expect("lookup construction should stay within budget")
+        .is_none()
+    );
+}

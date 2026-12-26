@@ -1,5 +1,5 @@
-use rules::observer::Event;
-use rules::{Collector, Engine, Error, Fact, Limits, error::Code, fact::Input};
+use rules::observer::{Collector, Event};
+use rules::{Compiler, Engine, Error, Fact, Limits, error::Code, fact::Input};
 use serde_json::{Value, json};
 
 fn order() -> Fact {
@@ -44,13 +44,9 @@ fn rejected_inputs_do_not_start_observation() -> Result<(), Error> {
             Err(Error::new(Code::InvalidFact, "conversion"))
         }
     }
-    let engine = Engine::from_value_with_limits(
-        source(),
-        Limits {
-            max_facts: 1,
-            ..Limits::default()
-        },
-    )?;
+    let mut limits = Limits::default();
+    limits.run.max_facts = 1;
+    let engine = Compiler::with_limits(limits).compile(source())?;
     let mut observer = Collector::new();
     let error = engine
         .execute_with_observer(Invalid, &mut observer)
@@ -68,11 +64,11 @@ fn rejected_inputs_do_not_start_observation() -> Result<(), Error> {
 fn matching_and_policy_fail_before_hit_notifications() -> Result<(), Error> {
     let mut input = source();
     input["policy"] = json!("unique");
-    let (error, events) = failure(&Engine::from_value(input.clone())?);
-    assert_eq!(error.code(), &Code::PolicyConflict);
+    let (error, events) = failure(&Engine::build(input.clone())?);
+    assert_eq!(error.code(), Code::PolicyConflict);
     assert!(matches!(events.as_slice(), [Event::Start { .. }]));
     input["rules"][1]["when"][0]["where"] = json!("1 / 0 > 0");
-    let (error, events) = failure(&Engine::from_value(input)?);
+    let (error, events) = failure(&Engine::build(input)?);
     assert_eq!(error.path(), Some("rules[1].when[0].where"));
     assert!(matches!(events.as_slice(), [Event::Start { .. }]));
     Ok(())
@@ -80,13 +76,9 @@ fn matching_and_policy_fail_before_hit_notifications() -> Result<(), Error> {
 
 #[test]
 fn hits_precede_actions_and_failed_actions_are_not_reported() -> Result<(), Error> {
-    let engine = Engine::from_value_with_limits(
-        source(),
-        Limits {
-            max_events: 0,
-            ..Limits::default()
-        },
-    )?;
+    let mut limits = Limits::default();
+    limits.run.max_events = 0;
+    let engine = Compiler::with_limits(limits).compile(source())?;
     let (error, events) = failure(&engine);
     assert_eq!(error.location().expect("event count").path(), "events");
     assert_eq!(error.path(), Some("rules[1].then[1]"));
@@ -115,15 +107,11 @@ fn hits_precede_actions_and_failed_actions_are_not_reported() -> Result<(), Erro
 #[test]
 fn only_a_fully_accounted_decision_can_complete() -> Result<(), Box<dyn std::error::Error>> {
     let build = |max_decision_bytes| {
-        Engine::from_value_with_limits(
-            source(),
-            Limits {
-                max_decision_bytes,
-                ..Limits::default()
-            },
-        )
+        let mut limits = Limits::default();
+        limits.run.max_decision_bytes = max_decision_bytes;
+        Compiler::with_limits(limits).compile(source())
     };
-    let plain = Engine::from_value(source())?.execute(order())?;
+    let plain = Engine::build(source())?.execute(order())?;
     let size = serde_json::to_vec(&plain)?.len();
     let mut log = Collector::new();
     let decision = build(size)?.execute_with_observer(order(), &mut log)?;
@@ -142,5 +130,56 @@ fn only_a_fully_accounted_decision_can_complete() -> Result<(), Box<dyn std::err
         "decision bytes"
     );
     assert_eq!(before, &log.events()[..log.events().len() - 1]);
+    Ok(())
+}
+
+#[test]
+fn diagnostics_share_the_same_committed_counts() -> Result<(), Box<dyn std::error::Error>> {
+    let engine = Engine::build(source())?;
+    let facts = || vec![order(), Fact::new("order", "b", json!({"amount":20}))];
+    let plain = engine.execute(facts())?;
+    let mut log = Collector::new();
+    let observed = engine.execute_with_observer(facts(), &mut log)?;
+    let report = engine.explain(facts())?;
+    assert_eq!(plain, observed);
+    assert_eq!(plain, report.decision);
+    let stats = plain.stats;
+    assert_eq!(stats.actions, 6);
+    assert_eq!(stats.actions, stats.events + stats.commands + stats.updates);
+    assert_eq!(
+        stats.hits,
+        report.rules.iter().map(|r| r.hits).sum::<usize>()
+    );
+    assert_eq!(
+        stats.selected,
+        report.rules.iter().map(|r| r.selected).sum::<usize>()
+    );
+    assert_eq!(
+        log.events()
+            .iter()
+            .filter(|e| matches!(e, Event::Hit { .. }))
+            .count(),
+        stats.selected
+    );
+    assert_eq!(
+        log.events()
+            .iter()
+            .filter(|e| matches!(e, Event::Action { .. }))
+            .count(),
+        stats.actions
+    );
+    assert_eq!(log.events().last(), Some(&Event::Complete { stats }));
+    Ok(())
+}
+
+#[cfg(feature = "tracing")]
+#[test]
+fn tracing_adapter_preserves_the_decision() -> Result<(), Error> {
+    let engine = Engine::build(source())?;
+    let decision = engine.execute(order())?;
+    assert_eq!(
+        engine.execute_with_observer(order(), &mut rules::observer::Tracing)?,
+        decision
+    );
     Ok(())
 }

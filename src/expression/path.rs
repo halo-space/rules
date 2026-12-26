@@ -3,8 +3,8 @@ use serde_json::Value;
 use super::ast::{Path, Segment};
 use super::bounds::Bounds;
 use super::value::{eval_error, type_name};
+use crate::Error;
 use crate::Fact;
-use crate::error::Error;
 
 pub(super) enum Presence {
     Missing,

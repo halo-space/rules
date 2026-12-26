@@ -3,17 +3,23 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::Cache;
-use crate::{Limits, compiler};
+use crate::{Compiler, Limits};
 
 #[test]
 fn canonical_key_ignores_object_order() {
     let left = json!({ "schemaVersion": "1.0", "id": "rules", "rules": [] });
     let right = json!({ "rules": [], "id": "rules", "schemaVersion": "1.0" });
 
-    let limits = Limits::default().compilation();
+    let limits = Limits::default().compile;
     assert_eq!(
-        Cache::build_key(&crate::json::parse(&left.to_string()).unwrap(), limits),
-        Cache::build_key(&crate::json::parse(&right.to_string()).unwrap(), limits)
+        Cache::build_key(
+            &crate::json::decode(left.to_string(), usize::MAX).unwrap(),
+            limits
+        ),
+        Cache::build_key(
+            &crate::json::decode(right.to_string(), usize::MAX).unwrap(),
+            limits
+        )
     );
 }
 
@@ -29,6 +35,27 @@ fn insert_or_get_returns_the_existing_plan() {
     assert!(Arc::ptr_eq(&first, &second));
     assert!(Arc::ptr_eq(&first, &first_candidate));
     assert!(!Arc::ptr_eq(&first, &second_candidate));
+}
+
+#[test]
+fn host_registration_preserves_cache_order() -> Result<(), crate::Error> {
+    let cache = Cache::new(2)?;
+    let mut compiler = Compiler::new();
+    let source = |id: &str| json!({"schemaVersion":"1.0","id":id,"rules":[]});
+    let key = |id| Cache::build_key(&source(id), Limits::default().compile);
+    compiler.compile_cached(source("a"), &cache)?;
+    compiler.compile_cached(source("b"), &cache)?;
+
+    // Even a definition that uses no callback must leave the LRU untouched.
+    compiler.register("host.ready", 0, |_| Ok(json!(true)))?;
+    compiler.compile_cached(source("a"), &cache)?;
+    compiler.compile_cached(source("c"), &cache)?;
+    assert!(cache.get(&key("c")).is_none());
+
+    Compiler::new().compile_cached(source("d"), &cache)?;
+    assert!(cache.get(&key("a")).is_none());
+    assert!(cache.get(&key("b")).is_some());
+    Ok(())
 }
 
 #[test]
@@ -89,8 +116,9 @@ fn compiled_entry(id: &str) -> (super::Key, Arc<crate::model::Plan>) {
         }]
     });
     let limits = Limits::default();
-    let key = Cache::build_key(&value, limits.compilation());
-    let plan = compiler::from_value(value, &crate::Compiler::with_limits(limits))
+    let key = Cache::build_key(&value, limits.compile);
+    let plan = Compiler::with_limits(limits)
+        .plan(value.into())
         .expect("rule should compile");
     (key, Arc::new(plan))
 }

@@ -17,25 +17,4 @@ impl Types {
     pub(super) fn get(&self, kind: &str) -> &[FactHandle] {
         self.0.get(kind).map_or(&[], Vec::as_slice)
     }
-
-    #[cfg(any(test, feature = "internal-bench"))]
-    pub(super) fn remove(&mut self, kind: &str, handle: FactHandle) -> Option<()> {
-        let handles = self.0.get_mut(kind)?;
-        let index = handles.binary_search(&handle).ok()?;
-        handles.remove(index);
-        if handles.is_empty() {
-            self.0.remove(kind);
-        }
-        Some(())
-    }
-
-    #[cfg(any(test, feature = "internal-bench"))]
-    pub(super) fn restore(&mut self, kind: &str, handle: FactHandle) -> bool {
-        let handles = self.0.entry(kind.to_owned()).or_default();
-        let Err(index) = handles.binary_search(&handle) else {
-            return false;
-        };
-        handles.insert(index, handle);
-        true
-    }
 }

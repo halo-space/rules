@@ -21,7 +21,7 @@ fn assign_action_updates_fact_and_records_update() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
@@ -53,7 +53,7 @@ fn explicit_data_path_can_update_fields_named_id_or_type() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "id": "business-1" })))
         .expect("execute should work");
@@ -82,9 +82,9 @@ fn assign_cannot_update_fact_envelope_identity() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("fact envelope must be read-only");
+    let error = Engine::build(input).expect_err("fact envelope must be read-only");
 
-    assert_eq!(error.code(), &rules::error::Code::ActionTargetNotFound);
+    assert_eq!(error.code(), rules::error::Code::ActionTargetNotFound);
 }
 
 #[test]
@@ -101,17 +101,17 @@ fn assign_rejects_missing_intermediate_objects() {
     }
     "#;
 
-    let error = Engine::from_json(input)
+    let error = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new("order", "order-1", json!({})))
         .expect_err("missing intermediate object must fail");
-    assert_eq!(error.code(), &rules::error::Code::ActionTargetNotFound);
+    assert_eq!(error.code(), rules::error::Code::ActionTargetNotFound);
 }
 
 #[test]
 fn assign_updates_existing_array_element() {
     let input = r#"{"schemaVersion":"1.0","id":"indexed_assign","rules":[{"id":"set_price","when":[{"type":"order","as":"order"}],"then":[{"type":"assign","target":"order.items[0].price","value":"99"}]}]}"#;
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "order",
@@ -151,7 +151,7 @@ fn event_action_appends_event_with_rendered_payload() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
@@ -188,7 +188,7 @@ fn event_can_render_the_whole_borrowed_fact_projection() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "order",
@@ -236,7 +236,7 @@ fn invoke_action_appends_rendered_command() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
@@ -301,7 +301,7 @@ fn matching_uses_input_snapshot_while_actions_observe_prior_assignments() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "status": "new" })))
         .expect("execution should work");
@@ -349,7 +349,7 @@ fn arithmetic_and_functions_work_in_actions_and_templates() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "order",

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use flows::{Context, Error, Message, Plan, Registry, Runner, decision, error::Code, run::Options};
+use flows::{Error, Message, Registry, Runner, Vars, decision, error::Code, run::Options};
 use futures_util::StreamExt;
 use pollster::block_on;
 use rules::{Compiler, Limits, Observer, Stats};
@@ -38,10 +38,10 @@ fn compiler(
     Ok(compiler)
 }
 
-fn plan(factory: decision::Factory) -> Result<Plan, Error> {
+fn compile(factory: decision::Factory) -> Result<Runner, Error> {
     let mut registry = Registry::new();
     registry.register(decision::KIND, factory)?;
-    Plan::from_value(graph(), &registry)
+    Runner::build(graph(), &registry)
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn each_factory_compiles_once_with_its_own_functions() -> Result<(), Box<dyn std
     let calls = Arc::new(AtomicUsize::new(0));
     let build = |min| -> Result<Runner, Box<dyn std::error::Error>> {
         let compiler = compiler(Limits::default(), min, calls.clone())?;
-        Ok(Runner::new(plan(decision::Factory::new(compiler))?))
+        Ok(compile(decision::Factory::new(compiler))?)
     };
     let low = build(10)?;
     let high = build(100)?;
@@ -59,8 +59,8 @@ fn each_factory_compiles_once_with_its_own_functions() -> Result<(), Box<dyn std
         assert_eq!(payload["matched"].as_array().unwrap().len(), hits);
     }
     assert_eq!(calls.load(Ordering::Relaxed), 2);
-    let error = plan(decision::Factory::default()).unwrap_err();
-    assert_eq!(cause(&error).code(), &rules::error::Code::ExpressionParse);
+    let error = compile(decision::Factory::default()).unwrap_err();
+    assert_eq!(cause(&error).code(), rules::error::Code::ExpressionParse);
     Ok(())
 }
 
@@ -68,22 +68,18 @@ fn each_factory_compiles_once_with_its_own_functions() -> Result<(), Box<dyn std
 fn rule_limits_preserve_the_source_at_build_and_run() -> Result<(), Box<dyn std::error::Error>> {
     let calls = Arc::new(AtomicUsize::new(0));
     let build = |limits| compiler(limits, 10, calls.clone()).map(decision::Factory::new);
-    let limit = Limits {
-        max_rule_bytes: 1,
-        ..Limits::default()
-    };
-    let error = plan(build(limit)?).unwrap_err();
+    let mut limit = Limits::default();
+    limit.compile.max_rule_bytes = 1;
+    let error = compile(build(limit)?).unwrap_err();
     assert_eq!(
         (error.code(), error.node(), error.step()),
         (Code::InvalidConfiguration, Some("check"), None)
     );
     assert_eq!(cause(&error).location().unwrap().path(), "rule bytes");
     assert_eq!(calls.load(Ordering::Relaxed), 0);
-    let limit = Limits {
-        max_facts: 0,
-        ..Limits::default()
-    };
-    let runner = Runner::new(plan(build(limit)?)?);
+    let mut limit = Limits::default();
+    limit.run.max_facts = 0;
+    let runner = compile(build(limit)?)?;
     let error = block_on(runner.run(facts(50))).unwrap_err();
     assert_eq!(
         (error.code(), error.node(), error.step()),
@@ -137,9 +133,10 @@ fn observer_state_is_local_to_each_invocation() -> Result<(), Box<dyn std::error
     let log = Arc::new(Mutex::new(Vec::new()));
     let records = log.clone();
     let factory = decision::Factory::new(compiler).with_observer(move |ctx| {
-        assert_eq!((ctx.node_id(), ctx.step()), ("check", 1));
+        assert_eq!((ctx.id(), ctx.step()), ("check", 1));
         Audit {
             tenant: ctx
+                .vars()
                 .get("tenant")
                 .and_then(Value::as_str)
                 .unwrap()
@@ -148,16 +145,16 @@ fn observer_state_is_local_to_each_invocation() -> Result<(), Box<dyn std::error
             log: records.clone(),
         }
     });
-    let runner = Runner::new(plan(factory)?);
+    let runner = compile(factory)?;
     let invalid = Message::new(json!([{"type":"order","id":"x","data":{"amount":"bad"}}]));
     let items = [("a", facts(20)), ("b", invalid), ("a", facts(1))].map(|(tenant, message)| {
         (
-            Context::from_variables(BTreeMap::from([("tenant".into(), json!(tenant))])),
+            Vars::from(BTreeMap::from([("tenant".into(), json!(tenant))])),
             message,
         )
     });
     let options = Options::new().with_concurrency(2.try_into()?);
-    let results = block_on(runner.batch_with(items, options)?.collect::<Vec<_>>());
+    let results = block_on(runner.batch(items, options)?.collect::<Vec<_>>());
     assert!(results[0].is_ok() && results[2].is_ok());
     let failure = cause(results[1].as_ref().unwrap_err());
     assert_eq!(failure.rule_id(), Some("accept"));

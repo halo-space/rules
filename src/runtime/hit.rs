@@ -1,15 +1,11 @@
-use std::collections::HashMap;
-
 use super::memory::FactHandle;
 
-pub(crate) type Bindings = HashMap<String, FactHandle>;
+pub(super) type Bindings<'a> = crate::model::Bindings<'a, FactHandle>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Hit {
-    pub rule_index: usize,
-    pub rule_id: String,
-    pub rank: i32,
-    pub sequence: usize,
+/// The immutable rule outlives matching, selection and action dispatch.
+#[derive(Debug)]
+pub(super) struct Hit<'a> {
+    pub rule: &'a crate::model::compiled::Rule,
     pub binding_sequence: usize,
-    pub bindings: Bindings,
+    pub bindings: Bindings<'a>,
 }

@@ -1,60 +1,144 @@
-# Public API
+# 公开 API
 
-两个 crate 的公开接口按职责划分。业务代码优先使用根导出，只有需要扩展或读取诊断时才进入对应模块。
+当前工作区的每个公开类型只有一条导入路径。两个库都从根部导入 `Error`、`Limits`、`Observer` 和 `Stats`。按功能进入 `error`、`limits` 和 `observer` 读取具体类型。已发布版本的差异见[导入路径迁移](release.md#公开路径迁移)。
 
 ## halo-rules
 
 | 用途 | 入口 |
 |---|---|
 | 编译和执行 | `Engine`, `Compiler` |
-| 执行前预检 | `Engine::check`, `Engine::limits` |
+| 执行前预检 | `Engine::check`, `Engine::check_batch`, `Engine::limits` |
 | 输入事实 | `Fact`, `fact::Input` |
 | 决策结果 | `Decision`, `Matched`, `Event`, `Update`, `Command`, `FactRef`, `Stats` |
-| 策略和模式 | `Policy`, `Mode`, `Limits` |
-| 错误 | `Error`, `error::Code`, `error::Phase`, `error::Location` |
-| 观察 | `Observer`, `Collector`, `observer::Event` |
-| 静态检查 | `Engine::validate*`, `Compiler::validate*`, `inspect::Plan` |
-| 解释 | `explain::Report`, `explain::Failure`, `explain::Reason` |
-| 缓存 | `Cache` |
-| JSON 工具 | `json::parse`, `json::normalize` |
+| 策略和模式 | `Policy`, `Mode` |
+| 错误 | `Error`, `error::Info`, `error::Code`, `error::Phase`, `error::Location` |
+| 观察 | `Observer`, `observer::Collector`, `observer::Event`, `observer::Tracing`（需要 `tracing` 特性） |
+| 静态检查 | `Compiler::validate`, `inspect::Plan`, `inspect::Rule`, `inspect::Pattern`, `inspect::Action`, `inspect::Binding`, `inspect::Deps`, `inspect::Disabled` |
+| 解释 | `Engine::explain`, `explain::Report`, `explain::Failure`, `explain::Step`, `explain::Rule`, `explain::Pattern`, `explain::Reason` |
+| 缓存 | `Compiler::compile_cached`, `Cache`, `Cache::clear` |
+| JSON 工具 | `json::decode`, `json::Source` |
 
-`Compiler`, `Engine`, `Cache` 和 `Limits` 负责运行配置。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
+`Compiler` 持有 `Limits` 和宿主函数，`Engine` 持有只读计划与生效限制，`Cache` 只管理可复用的计划。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
 
-规则执行统一使用 `Engine::from_json*` 或 `Engine::from_value*` 构建引擎，再调用
-`execute`、`execute_with_observer`、`explain` 或 `batch`。不再提供只执行一次的
-自由函数，避免和可复用引擎重复。
+`json::decode(input, max_bytes)` 接受文本或 `serde_json::Value`，按键递归排序。规则与 Flow 定义最多嵌套 127 层对象或数组。规则字段和输出格式见[规则 JSON](rule-ir-schema.md)。
 
-原先的一次性调用应改为 `Engine::from_json(rules)?.execute(facts)?`，需要自定义
-限制时使用 `Engine::from_json_with_limits(rules, limits)?.execute(facts)?`。
+- 文本先检查原始字节数和解码后的重复键。已有值无法恢复被覆盖的键。
+- 两种输入都检查紧凑 JSON 字节数。数字展开后可能比原文更长。规则的 `max_rule_bytes` 和 Flow 的 `max_definition_bytes` 分别约束对应定义的原文与紧凑编码。
 
-宿主持有结构化 `serde_json::Value` 时，使用 `Engine::validate_value(value)` 或
-`Compiler::validate_value(value)` 做无引擎校验。文本入口继续使用 `validate`，并保留
-重复 JSON 键检查。
+错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 `error::Info` 快照。
 
-规则编译器、匹配器、动作调度器、运行时内存和增量实验模块属于实现细节。业务代码不应依赖这些模块。`benchmark` 只在 `internal-bench` 特性下提供内部基准支持。
+### 构建与校验
+
+普通执行用 `Engine::build(source)?.execute(facts)?`。需要配置时先创建 `Compiler::new()` 或 `Compiler::with_limits(limits)`，同一编译器可以处理多份定义。
+
+| 用途 | 调用 |
+|---|---|
+| 只校验定义 | `compiler.validate(source)?` |
+| 构建可复用引擎 | `compiler.compile(source)?` |
+| 借用宿主缓存 | `compiler.compile_cached(source, &cache)?` |
+| 绑定宿主函数 | 先调用 `compiler.register(name, arity, callback)?`，再编译 |
+
+以上入口均接受文本和已有的 `serde_json::Value`。只有文本能检测原始重复键。校验会计算静态值，随后需要执行时直接编译一次即可。注册任意宿主函数后，`compile_cached` 跳过缓存读写，避免同名函数跨编译器复用。
+
+单条执行用 `engine.execute(facts)`，批量用 `engine.batch(inputs)`。只需判断本次输入能否开始处理时，使用[输入预检](#输入预检)。
 
 ## halo-flows
 
 | 用途 | 入口 |
 |---|---|
-| 图和组件 | `Plan`, `Registry`, `Component`, `Factory` |
+| 注册组件 | `Registry::bind`, `Registry::register`, `Component`, `Factory` |
+| 构建图 | `Runner::build`, `Runner::build_with`, `Runner::id` |
 | 消息和路由 | `Message`, `Route`, `Emit`, `Outcome` |
-| 运行 | `Runner`, `run::Options`, `run::Cancellation` |
-| 执行前预检 | `Runner::check`, `Runner::limits` |
-| 运行上下文 | `Context`, `flow::Context` |
+| 运行 | `Runner::run`, `Runner::run_with`, `Runner::batch`, `run::Input`, `run::Options`, `run::Cancellation` |
+| 执行前预检 | `Runner::check`, `Runner::check_batch`, `Runner::limits` |
+| 运行变量和组件调用 | `Vars`, `flow::Node`, `flow::BoxFuture` |
 | 结果 | `Output`, `Completion`, `Stats` |
-| 错误 | `Error`, `error::Code`, `error::Join` |
-| 决策节点 | `decision::register`, `decision::Factory` |
-| 观察和解释 | `Observer`, `observer::Call`, `explain::Report`, `explain::Failure` |
+| 错误 | `Error`, `error::Code`, `error::Info`, `error::Join` |
+| 决策节点 | `decision::register`, `decision::Factory`, `decision::KIND`, `decision::MATCHED`, `decision::UNMATCHED` |
+| 观察和解释 | `Observer`, `observer::Call`, `explain::Report`, `explain::Failure`, `explain::Step` |
 
-根部的 `Context` 保存宿主传入的业务变量。`flow::Context` 是组件执行时使用的只读节点上下文。两个类型分别服务于输入和执行过程，组件签名使用 `flow::Context`。
+实现 `Component` 时从 `flows::flow` 一起导入 `Node` 和 `BoxFuture`。[节点](../flows/src/flow/node.rs)提供 `id()`、`step()`、`vars()`、`check()` 和 `cancelled()`。通过 `node.vars().get("tenant")` 读取变量，`node.vars().values()` 读取完整映射。执行完成后通过 `output.stats().steps` 读取步数。
 
-组件实现只需要依赖 `Component`, `Factory`, `Message`, `Outcome`, `Route` 和 `flow::Context`。图构建依赖 `Plan` 和 `Registry`。批量执行和取消控制依赖 `Runner`, `run::Options` 和 `run::Cancellation`。
+### Flow 接入
 
-## 版本
+1. 共享异步处理器用 `registry.bind(kind, routes, handler)`。节点需要独立配置时，用 `registry.register(kind, Stage::new)` 注册返回具体组件的[构造函数](../flows/examples/pipeline.rs)。需要控制组件共享方式时，传入实现 `Factory` 的对象。
+2. `let runner = Runner::build(graph, &registry)?;` 接收文本或 JSON 值。显式限制使用 `Runner::build_with(graph, &registry, limits)?`。构建成功后可以释放注册表。
+3. 每条输入可以是 `Message` 或 `(Vars, Message)`。业务变量不会写入消息。`Options` 只承载控制项和观察器。
 
-所有 Cargo 包和文档中的包版本都使用 `major.minor.patch` 三段格式，例如 `0.7.0`。修复使用 patch 位。向使用者提供新能力时增加 minor 位。项目当前保持 `0.x.y`，不通过省略版本段表达版本变化。
+| 场景 | 调用 |
+|---|---|
+| 默认执行 | `runner.run(message).await?` |
+| 携带变量 | `runner.run((vars, message)).await?` |
+| 并发、截止时间、取消或观察 | `runner.run_with(input, options).await?` |
+| 解释 | `runner.explain(input, options).await?` |
+| 有序批量 | `runner.batch(inputs, options)?` |
+| 预检 | `runner.check(&message)?` 或 `runner.check_batch(inputs)` |
 
-`Stats` 只从两个 crate 根导出，两个 `stats` 实现模块均为私有，因此结果类型只有一个公开路径。
+同一批次需要混用两种输入时，显式转换成 `run::Input`。空批次请指定元素类型，例如 `std::iter::empty::<Message>()`。详见[批次回归](../flows/tests/scheduling/batch.rs)和[迁移表](release.md#flow-接入迁移)。
 
-Rule IR 的 schema 版本只在编译阶段内部使用，不属于公开 API。
+## 输入预检
+
+| 接口 | 检查内容 | 执行时才知道的结果 |
+|---|---|---|
+| `Engine::check(facts)` | 输入转换、数量、身份、数据形状和字节预算 | 条件、变量、动作、命中数量和完整决策大小 |
+| `Runner::check(&message)` | 首条消息的待处理名额、消息字节和缓冲字节 | 组件结果、路由、汇聚、后续缓冲和完成数 |
+
+预检成功仅表示可以开始处理。实际执行仍会检查输入。`check_batch` 延迟到请求元素时逐项检查，规则返回迭代器，Flow 返回流。两者均不预取下一项。`Engine::batch` 逐项执行，`Runner::batch` 可在有界窗口内预取，详见[批量执行](../flows/README.md#concurrency-and-batches)。
+
+## 限制配置
+
+两个库各有一个 `Limits`，类型互相独立。宿主从 `Limits::default()` 开始，只修改关心的字段。
+
+| 构建入口 | `limits.compile` | `limits.run` |
+|---|---|---|
+| `rules::Compiler::with_limits(limits)` | [定义、表达式与静态值](../src/limits/compile.rs) | [输入、求值、匹配与决策](../src/limits/run.rs) |
+| `flows::Runner::build_with(graph, &registry, limits)` | [定义字节、节点与边](../flows/src/limits/compile.rs) | [消息、缓冲、步数、并发与完成数](../flows/src/limits/run.rs) |
+
+```rust
+let mut limits = rules::Limits::default();
+limits.compile.max_rules = 500;
+limits.run.max_facts = 100;
+let engine = rules::Compiler::with_limits(limits).compile(source)?;
+assert_eq!(engine.limits(), limits.run);
+```
+
+两个分组的类型分别是各自 crate 下的 `limits::Compile` 和 `limits::Run`。`Engine::limits()` 与 `Runner::limits()` 只返回各自的运行配置。预检和执行使用同一份上限。规则函数的参数、调用次数和返回字节可以按阶段分别配置，见[求值预算](expression-language.md#求值预算)。
+
+Flow 的 `run::Options` 控制单次请求，并发宽度不能超过 `limits.run.max_concurrency`。规则节点的限制由 `decision::Factory::new(compiler)` 接收的规则编译器提供。
+
+## 诊断入口
+
+| 需求 | 规则 | Flow |
+|---|---|---|
+| 只读成功结果的总数 | `decision.stats` | `output.stats()` |
+| 运行时接收通知 | `engine.execute_with_observer` | `run::Options::with_observer` |
+| 查明执行经过 | `engine.explain` 返回决策和各规则的匹配情况 | `runner.explain` 返回结果和已启动的步骤 |
+
+`explain` 已执行一次。成功时直接用 `report.decision` 或 `report.output`，从中读取统计。再次执行会重复调用宿主函数或组件。失败时从 `failure.error` 和 `failure.steps` 定位问题，没有部分结果。
+
+规则的观察与解释分别使用独立入口。只有需要保留每条通知时才使用 `rules::observer::Collector`。Flow 可以把带观察器的 `Options` 传给 `explain`，回调反映组件实际返回顺序，报告按逻辑步号排列。
+
+### 查看规则依赖
+
+`engine.inspect()` 返回借用引擎的 `inspect::Plan`。静态值、启用规则、变量、模式和动作按声明顺序列出，禁用规则单列原始下标、ID 和排序值。`deps` 按字典序列出直接读取的路径和调用的函数，包含短路分支和未使用的变量。依赖查看不执行匹配或动作。见[检查测试](../tests/inspect.rs)。
+
+### 解释规则结果
+
+`Engine::explain(facts)` 在正常执行路径上收集 `explain::Report`。每条规则按原始下标占一行，`patterns` 仅记录实际到达的模式。`candidates` 是该类型的事实总数，`bindings` 是当前模式处理后剩余的绑定数。具体选中的事实 ID 可从 `report.decision.matched` 查看。
+
+| `reason` 的 JSON 值 | 含义 |
+|---|---|
+| `disabled` | 规则禁用，没有进行匹配 |
+| `noFacts` | 当前模式需要的事实类型不存在 |
+| `noMatch` | 有该类型的事实，条件或关联没有保留绑定 |
+| `excluded` | `not` 模式找到了排除项 |
+| `policy` | 策略淘汰了部分或全部命中，可比较 `hits` 和 `selected` |
+| `null` | 所有命中均被选中 |
+
+`not` 在没有对应类型事实时会保留已有绑定。最后到达的模式若产出零个绑定，后续模式不会执行。`first` 可能保留同一条规则的第一个命中并淘汰其余命中。普通执行的 `stats.patterns` 统计启用规则声明的模式总数。两段模式中首段无匹配时，该值为 2，`report.reached()` 为 1。实际到达数由解释行计算，无需在每次执行时增加计数或扩大 Decision。
+
+匹配、策略、动作或输出校验失败时，[规则解释](../src/explain/failure.rs)返回 `explain::Failure`。其中 `error` 保留原始规则错误，`steps` 按执行顺序列出规则和模式的原始下标、候选数及绑定数。模式执行中断时绑定数为 `None`，正常完成且无匹配时为 `Some(0)`。输入校验失败时列表为空。禁用规则与尚未到达的模式不计入步骤，失败类型没有 Decision 字段。
+
+普通执行与 Observer 路径均不分配解释记录。解释和依赖视图可序列化。`max_decision_bytes` 约束 `report.decision`，解释行数由 `max_rules` 和 `max_patterns` 限制。示例见 [explain.rs](../examples/explain.rs)。
+
+Flow 的回调顺序、并发及解释结构见[Flow 观察指南](../flows/README.md#observation-and-explanations)。包版本规则见[发布与接入](release.md#版本规则)，规则格式版本见[规则集](rule-ir-schema.md#规则集)。

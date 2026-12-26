@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::config::Config;
 use super::error;
 use super::run::{self, Observe, Run};
-use crate::flow::Context;
+use crate::flow::Node;
 use crate::{Component, Error};
 
 /// Compiles each node with local rule functions and limits. Plans are
@@ -31,7 +31,7 @@ impl Factory {
     #[must_use]
     pub fn with_observer<O: Observer>(
         mut self,
-        make: impl Fn(&Context<'_>) -> O + Send + Sync + 'static,
+        make: impl Fn(&Node<'_>) -> O + Send + Sync + 'static,
     ) -> Self {
         self.observe = Some(run::observe(make));
         self
@@ -41,7 +41,7 @@ impl Factory {
 impl crate::Factory for Factory {
     fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error> {
         let Config { rules, output } = Config::parse(config)?;
-        let engine = self.compiler.compile_value(rules).map_err(error::build)?;
+        let engine = self.compiler.compile(rules).map_err(error::build)?;
         Ok(Arc::new(Run::new(engine, output, self.observe.clone())?))
     }
 }

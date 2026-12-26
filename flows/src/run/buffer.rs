@@ -22,7 +22,19 @@ pub(super) struct Buffer<'a> {
 }
 
 impl<'a> Buffer<'a> {
-    pub(super) fn new(plan: &'a Plan, input: Message) -> Result<Self, Error> {
+    #[inline]
+    pub(super) fn start(plan: &'a Plan, input: Message) -> Result<(Self, Work), Error> {
+        let buffer = Self::admit(plan, &input)?;
+        let entry = Work {
+            node: plan.entry,
+            message: input,
+            bytes: buffer.bytes,
+        };
+        Ok((buffer, entry))
+    }
+
+    // Reserve the entry without cloning the message or allocating a queue.
+    pub(super) fn admit(plan: &'a Plan, input: &Message) -> Result<Self, Error> {
         let mut buffer = Self {
             plan,
             pending: VecDeque::new(),
@@ -31,12 +43,9 @@ impl<'a> Buffer<'a> {
             count: 0,
             bytes: 0,
         };
-        let bytes = buffer.reserve(&input, 1)?;
-        buffer.pending.push_back(Work {
-            node: plan.entry,
-            message: input,
-            bytes,
-        });
+        buffer
+            .reserve(input, 1)
+            .map_err(|error| error.with_context(&plan.nodes[plan.entry].id, Some(1)))?;
         Ok(buffer)
     }
 
@@ -123,7 +132,12 @@ impl<'a> Buffer<'a> {
             self.plan.limits.max_completions,
         )?;
         self.charge(completion.message(), 1)?;
-        self.completed.push(completion);
+        // A lone result needs no spare capacity for later branches.
+        if self.completed.is_empty() && self.count == 0 {
+            self.completed = vec![completion];
+        } else {
+            self.completed.push(completion);
+        }
         Ok(())
     }
 

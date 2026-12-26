@@ -23,7 +23,7 @@ fn indexed_candidates_preserve_binding_order() {
       ]
     }
     "#;
-    let engine = Engine::from_json(input).expect("rule should compile");
+    let engine = Engine::build(input).expect("rule should compile");
 
     let decision = engine
         .execute(vec![
@@ -56,7 +56,7 @@ fn memory_is_rebuilt_for_each_execution() {
       ]
     }
     "#;
-    let engine = Engine::from_json(input).expect("rule should compile");
+    let engine = Engine::build(input).expect("rule should compile");
 
     let with_order = engine
         .execute(Fact::new("order", "order-1", json!({})))

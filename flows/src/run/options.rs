@@ -50,7 +50,7 @@ impl Options {
         self
     }
 
-    pub(super) fn width(&self, limits: &crate::Limits) -> Result<usize, crate::Error> {
+    pub(super) fn width(&self, limits: &crate::limits::Run) -> Result<usize, crate::Error> {
         let width = self.concurrency.get();
         crate::limits::check("concurrency", limits.max_concurrency, width)?;
         Ok(width)

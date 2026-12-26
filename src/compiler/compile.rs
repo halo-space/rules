@@ -2,31 +2,18 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::error::{Code, Error, Phase};
+use crate::Error;
+use crate::error::{Code, Phase};
 use crate::model::{Compiled, Plan, Raw, Typed, compiled, typed};
 
 use super::Compiler;
 use super::names::Names;
 use super::{action, condition, input, normalize, vars};
 
-pub(crate) fn parse_json(input: &str) -> Result<Value, Error> {
-    crate::json::parse(input)
-        .map_err(|source| {
-            if source.classify() == serde_json::error::Category::Data {
-                Error::new(
-                    Code::InvalidSchema,
-                    format!("invalid JSON Rule IR schema: {source}"),
-                )
-            } else {
-                Error::new(Code::InvalidJson, format!("invalid JSON Rule IR: {source}"))
-            }
-        })
-        .map_err(|error| error.at(Phase::Compile, "$"))
-}
-
-pub(crate) fn from_value(value: Value, compiler: &Compiler) -> Result<Plan, Error> {
+pub(super) fn from_value(value: Value, compiler: &Compiler) -> Result<Plan, Error> {
     let raw = deserialize(value).map_err(|error| error.at(Phase::Compile, "$"))?;
-    input::validate(&raw, &compiler.limits).map_err(|error| error.at(Phase::Compile, "$"))?;
+    input::validate(&raw, &compiler.limits.compile)
+        .map_err(|error| error.at(Phase::Compile, "$"))?;
     let typed = normalize::normalize(raw, compiler)?;
     compile(typed, compiler).map(Plan::new)
 }

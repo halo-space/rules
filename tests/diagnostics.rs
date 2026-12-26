@@ -1,9 +1,9 @@
 use rules::error::Phase;
-use rules::{Engine, Error, Fact, error::Code};
+use rules::{Compiler, Engine, Error, Fact, error::Code};
 use serde_json::{Value, json};
 
 fn compile(rule: &Value) -> Result<Engine, Error> {
-    Engine::from_json(
+    Engine::build(
         json!({"schemaVersion":"1.0","id":"diagnostics","rules":[
             {"id":"disabled","enabled":false,"when":[{"type":"order","as":"o"}],"then":[]},
             rule
@@ -53,8 +53,12 @@ fn errors_point_to_the_failing_var_even_in_a_dependency_chain() {
         {"name":"large","expression":"unit > 10"}
     ],"when":[{"type":"order","as":"o","where":"large"}],"then":[]});
     let fact = Fact::new("order", "o1", json!({"qty":0,"total":10}));
-    let error = compile(&rule).unwrap().execute(fact.clone()).unwrap_err();
-    assert_location(&error, Phase::Match, "rules[1].vars[0].expression");
+    // The failing read can be the only pending frame or nested under a guard.
+    for condition in ["unit", "large", "o.qty == 0 && large"] {
+        rule["when"][0]["where"] = json!(condition);
+        let error = compile(&rule).unwrap().execute(fact.clone()).unwrap_err();
+        assert_location(&error, Phase::Match, "rules[1].vars[0].expression");
+    }
     rule["when"][0]["where"] = json!("true");
     rule["then"] = json!([{"type":"assign","target":"o.big","value":"large"}]);
     let error = compile(&rule).unwrap().execute(fact).unwrap_err();
@@ -89,7 +93,7 @@ fn invalid_targets_fail_before_execution_even_when_disabled() {
         let rule = json!({"id":"set","enabled":false,"when":[{"type":"order","as":"o"}],
             "then":[{"type":"assign","target":target,"value":"1"}]});
         let error = compile(&rule).expect_err(target);
-        assert_eq!(error.code(), &Code::ActionTargetNotFound);
+        assert_eq!(error.code(), Code::ActionTargetNotFound);
         assert_eq!(error.rule_id(), Some("set"));
         assert_location(&error, Phase::Compile, "rules[1].then[0].target");
     }
@@ -133,7 +137,7 @@ fn var_declarations_reject_collisions_and_invalid_dependencies() {
             {"name":"later","expression":"1"}
         ],"when":[{"type":"order","as":"o","where":"new > 0"},{"type":"payment","as":"p"}],"then":[]});
         let error = compile(&rule).expect_err("invalid var declaration");
-        assert_eq!(error.code(), &code);
+        assert_eq!(error.code(), code);
         assert_location(&error, Phase::Compile, &format!("rules[1].vars[1].{field}"));
     }
 }
@@ -143,7 +147,7 @@ fn payload_errors_distinguish_the_literal_from_the_expression() {
     for (field, value) in [("value", json!(42)), ("expression", json!("42"))] {
         let input = json!({"schemaVersion":"1.0","id":"config","rules":[],
             "payloads":[{"name":"threshold","type":"boolean",field:value}]});
-        let error = Engine::from_json(input.to_string()).expect_err("wrong payload type");
+        let error = Engine::build(input.to_string()).expect_err("wrong payload type");
         assert_location(&error, Phase::Compile, &format!("payloads[0].{field}"));
     }
 }
@@ -151,14 +155,11 @@ fn payload_errors_distinguish_the_literal_from_the_expression() {
 #[test]
 fn fact_limit_preserves_the_resource_and_input_path() {
     let input = json!({"schemaVersion":"1.0","id":"size","rules":[]});
-    let engine = Engine::from_json_with_limits(
-        input.to_string(),
-        rules::Limits {
-            max_fact_bytes: 2,
-            ..rules::Limits::default()
-        },
-    )
-    .expect("valid rules");
+    let mut limits = rules::Limits::default();
+    limits.run.max_fact_bytes = 2;
+    let engine = Compiler::with_limits(limits)
+        .compile(input.to_string())
+        .expect("valid rules");
     let error = engine
         .execute(vec![
             Fact::new("order", "a", json!({})),
@@ -219,16 +220,34 @@ fn template_budget_and_variable_locations_are_preserved() {
 
     rule["then"][0]["payload"]["detail"][0]["price"] = json!("{{o.amount + 1}}");
     rule["vars"] = json!([]);
-    let err = Engine::from_value_with_limits(
-        json!({"schemaVersion":"1.0","id":"templates","rules":[rule]}),
-        rules::Limits {
-            max_expression_bytes: 3,
-            ..rules::Limits::default()
-        },
-    )
-    .expect_err("expression bytes");
+    let mut limits = rules::Limits::default();
+    limits.compile.max_expression_bytes = 3;
+    let err = Compiler::with_limits(limits)
+        .compile(json!({"schemaVersion":"1.0","id":"templates","rules":[rule]}))
+        .expect_err("expression bytes");
     let location = err.location().expect("limit");
     assert_eq!(location.phase(), Phase::Limit);
     assert_eq!(location.path(), "expression bytes");
     assert_eq!(err.path(), Some("rules[0].then[0].payload.detail[0].price"));
+}
+
+#[test]
+fn rule_order_determines_the_first_error() -> Result<(), Error> {
+    let engine = Engine::build(json!({"schemaVersion":"1.0","id":"errors","rules":[
+        {"id":"first","when":[{"type":"order","as":"o","where":"o.first"}],"then":[]},
+        {"id":"second","rank":10,"when":[{"type":"order","as":"o","where":"o.second"}],"then":[]}
+    ]}))?;
+    let a = Fact::new("order", "a", json!({"first":false,"second":1}));
+    let b = Fact::new("order", "b", json!({"first":1,"second":false}));
+    let error = engine
+        .execute(vec![a.clone(), b])
+        .expect_err("first rule fails on b");
+    assert_eq!(error.code(), Code::ExpressionEvaluation);
+    assert_eq!(error.rule_id(), Some("first"));
+    assert_location(&error, Phase::Match, "rules[0].when[0].where");
+
+    let error = engine.execute(a).expect_err("only second rule fails");
+    assert_eq!(error.rule_id(), Some("second"));
+    assert_location(&error, Phase::Match, "rules[1].when[0].where");
+    Ok(())
 }

@@ -4,43 +4,42 @@ use crate::{Decision, Mode, Policy};
 
 pub(crate) struct Trace<'a> {
     policy: Policy,
+    disabled: std::iter::Peekable<std::slice::Iter<'a, compiled::Disabled>>,
     rules: Vec<Rule<'a>>,
     interrupted: Option<Step>,
 }
 
 impl<'a> Trace<'a> {
     pub(crate) fn new(plan: &'a Plan) -> Self {
-        let mut rules = Vec::with_capacity(plan.rules().len() + plan.disabled().len());
-        rules.extend(
-            plan.rules()
-                .iter()
-                .map(|r| Rule::new(&r.id, r.sequence, r.rank, None)),
-        );
-        if !plan.disabled().is_empty() {
-            rules.extend(
-                plan.disabled()
-                    .iter()
-                    .map(|r| Rule::new(&r.id, r.index, r.rank, Some(Reason::Disabled))),
-            );
-            rules.sort_unstable_by_key(|rule| rule.index);
-        }
-
         Self {
             policy: plan.policy(),
+            disabled: plan.disabled().iter().peekable(),
             interrupted: None,
-            rules,
+            rules: Vec::new(),
         }
+    }
+
+    /// Enabled and disabled declarations are both in source order. Merge
+    /// at the point of use so rejected inputs allocate no per-rule rows.
+    pub(crate) fn begin(&mut self, rule: &'a compiled::Rule) {
+        while let Some(off) = self.disabled.next_if(|off| off.index < rule.sequence) {
+            self.rules.push(Rule::disabled(off));
+        }
+        debug_assert_eq!(self.rules.len(), rule.sequence);
+        self.rules.push(Rule {
+            id: &rule.id,
+            index: rule.sequence,
+            rank: rule.rank,
+            // Bound the initial allocation when an early pattern can stop the rule.
+            patterns: Vec::with_capacity(rule.when.len().min(4)),
+            hits: 0,
+            selected: 0,
+            reason: None,
+        });
     }
 
     pub(crate) fn rule(&mut self, index: usize) -> &mut Rule<'a> {
         &mut self.rules[index]
-    }
-
-    pub(crate) fn select(&mut self, selected: impl Iterator<Item = usize>) {
-        for index in selected {
-            // Selection is a subset of the already bounded hit vector.
-            self.rules[index].selected += 1;
-        }
     }
 
     pub(crate) fn interrupt(&mut self, rule: usize, pattern: usize, candidates: usize) {
@@ -77,6 +76,7 @@ impl<'a> Trace<'a> {
                 rule.reason = Some(Reason::Policy);
             }
         }
+        self.rules.extend(self.disabled.map(Rule::disabled));
         Report {
             decision,
             policy: self.policy,
@@ -86,15 +86,15 @@ impl<'a> Trace<'a> {
 }
 
 impl<'a> Rule<'a> {
-    fn new(id: &'a str, index: usize, rank: i32, reason: Option<Reason>) -> Self {
+    fn disabled(rule: &'a compiled::Disabled) -> Self {
         Self {
-            id,
-            index,
-            rank,
+            id: &rule.id,
+            index: rule.index,
+            rank: rule.rank,
             patterns: Vec::new(),
             hits: 0,
             selected: 0,
-            reason,
+            reason: Some(Reason::Disabled),
         }
     }
 
@@ -111,7 +111,6 @@ impl<'a> Rule<'a> {
             candidates,
             bindings,
         });
-        self.hits = bindings;
         if bindings == 0 {
             self.reason = Some(match pattern.mode {
                 Mode::Not => Reason::Excluded,

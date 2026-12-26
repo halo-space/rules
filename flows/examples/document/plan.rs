@@ -1,11 +1,11 @@
-use flows::{Emit, Error, Outcome, Plan, Registry, Route, error::Code};
+use flows::{Emit, Error, Outcome, Registry, Route, Runner, error::Code};
 use serde_json::json;
 
 use super::stage;
 
 const STAGES: [&str; 4] = ["parse", "chunk", "embed", "store"];
 
-pub(super) fn build(steps: usize) -> Result<Plan, Error> {
+pub(super) fn build(steps: usize) -> Result<Runner, Error> {
     let stages = STAGES
         .get(..steps)
         .filter(|s| !s.is_empty())
@@ -23,7 +23,7 @@ pub(super) fn build(steps: usize) -> Result<Plan, Error> {
         };
         registry.bind(name, next, move |ctx, message| {
             Box::pin(async move {
-                let message = stage::run(ctx.node_id(), message)?;
+                let message = stage::run(ctx.id(), message)?;
                 match next {
                     Some(route) => Ok(Outcome::Emit(vec![Emit::new(Route::new(route)?, message)])),
                     None => Ok(Outcome::Complete(message)),
@@ -31,7 +31,7 @@ pub(super) fn build(steps: usize) -> Result<Plan, Error> {
             })
         })?;
     }
-    Plan::from_value(
+    Runner::build(
         json!({
             "id": "document", "strict": true, "entry": stages[0],
             "nodes": nodes, "edges": edges

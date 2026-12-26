@@ -1,22 +1,38 @@
 mod batch;
-mod build;
 mod execute;
 
 use std::sync::Arc;
 
-use crate::limits::Limits;
+use crate::json::Source;
+use crate::limits::Run;
 use crate::model::Plan;
+use crate::{Compiler, Error};
 
+/// Executes an immutable plan with independent state for every input.
 #[derive(Debug, Clone)]
 pub struct Engine {
     plan: Arc<Plan>,
-    limits: Limits,
+    limits: Run,
 }
 
 impl Engine {
-    /// Returns the immutable limits used by this engine.
+    /// Builds with default limits and built-in functions, without a cache.
+    /// Use [`Compiler`] for validation, limits, caching or host functions.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first definition or compilation error.
+    pub fn build(input: impl Into<Source>) -> Result<Self, Error> {
+        Compiler::new().compile(input)
+    }
+
+    pub(crate) fn from_plan(plan: Arc<Plan>, limits: Run) -> Self {
+        Self { plan, limits }
+    }
+
+    /// Returns the limits applied to each input and execution.
     #[must_use]
-    pub const fn limits(&self) -> Limits {
+    pub const fn limits(&self) -> Run {
         self.limits
     }
 

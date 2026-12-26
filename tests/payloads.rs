@@ -1,4 +1,4 @@
-use rules::{Cache, Engine, Fact, Limits, error::Code, error::Phase};
+use rules::{Cache, Compiler, Fact, Limits, error::Code, error::Phase};
 use serde_json::{Value, json};
 
 fn config(payloads: &Value) -> String {
@@ -20,8 +20,10 @@ fn failures_are_compile_errors_and_are_never_cached() {
             {"name":"value","type":"boolean","expression":expression},
             {"name":"later","value":true}
         ]));
-        let error = Engine::from_json_cached(source, &cache).expect_err("invalid declaration");
-        assert_eq!(error.code(), &code);
+        let error = Compiler::new()
+            .compile_cached(source, &cache)
+            .expect_err("invalid declaration");
+        assert_eq!(error.code(), code);
         assert_eq!(
             error.location().expect("compile error").phase(),
             Phase::Compile
@@ -39,18 +41,13 @@ fn prepared_values_are_bounded_across_declarations_and_cache_entries() {
         {"name":"copy","expression":"[base, base]"}
     ]));
     let compile = |max_payload_bytes| {
-        Engine::from_json_cached_with_limits(
-            &source,
-            &cache,
-            Limits {
-                max_payload_bytes,
-                ..Limits::default()
-            },
-        )
+        let mut limits = Limits::default();
+        limits.compile.max_payload_bytes = max_payload_bytes;
+        Compiler::with_limits(limits).compile_cached(&source, &cache)
     };
     compile(12).expect("three plus nine bytes");
     let error = compile(11).expect_err("smaller compilation budget");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.path(), Some("payloads[1].expression"));
     assert_eq!(error.location().expect("limit error").phase(), Phase::Limit);
     assert_eq!(cache.len(), 1);
@@ -69,7 +66,9 @@ fn prepared_payloads_and_fact_dependent_vars_have_distinct_lifetimes() {
     }]});
     let cache = Cache::new(1).expect("valid cache");
     for amount in [11, 10, 30] {
-        let engine = Engine::from_json_cached(source.to_string(), &cache).expect("valid plan");
+        let engine = Compiler::new()
+            .compile_cached(source.to_string(), &cache)
+            .expect("valid plan");
         let decision = engine
             .execute(Fact::new("order", "one", json!({"amount":amount})))
             .expect("valid run");
@@ -92,32 +91,25 @@ fn temporary_arrays_and_cross_declaration_depth_are_bounded() {
         {"name":"size","expression":"list.length([base,base])"}
     ]));
     let compile = |max_payload_bytes| {
-        Engine::from_json_with_limits(
-            &input,
-            Limits {
-                max_payload_bytes,
-                ..Limits::default()
-            },
-        )
+        let mut limits = Limits::default();
+        limits.compile.max_payload_bytes = max_payload_bytes;
+        Compiler::with_limits(limits).compile(&input)
     };
     compile(9).expect("temporary array fits exactly");
     let error = compile(8).expect_err("array too large even though length is small");
     assert_eq!(error.path(), Some("payloads[1].expression"));
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
 
     let input = config(&json!([
         {"name":"a","value":[1]},
         {"name":"b","expression":"[a]"},
         {"name":"c","expression":"[b]"}
     ]));
-    let error = Engine::from_json_with_limits(
-        input,
-        Limits {
-            max_expression_depth: 2,
-            ..Limits::default()
-        },
-    )
-    .expect_err("composed array too deep");
+    let mut limits = Limits::default();
+    limits.compile.max_expression_depth = 2;
+    let error = Compiler::with_limits(limits)
+        .compile(input)
+        .expect_err("composed array too deep");
     assert_eq!(error.path(), Some("payloads[2].expression"));
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
 }

@@ -1,4 +1,4 @@
-use flows::{Message, Outcome, Plan, Registry, Runner, decision};
+use flows::{Message, Outcome, Registry, Runner, decision};
 use serde_json::json;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -7,12 +7,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     registry.bind("sink", [], |ctx, message| {
         Box::pin(async move {
             let (payload, mut metadata) = message.into_parts();
-            metadata.insert("handled".to_owned(), json!(ctx.node_id()));
+            metadata.insert("handled".to_owned(), json!(ctx.id()));
             Ok(Outcome::Complete(Message::with_metadata(payload, metadata)))
         })
     })?;
 
-    let plan = Plan::from_json(
+    let runner = Runner::build(
         r#"
         {
           "id":"event_routing",
@@ -44,7 +44,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &registry,
     )?;
 
-    let runner = Runner::new(plan);
     for (id, amount, request, target) in [
         ("order-1", 12000, "req-1", "notify"),
         ("order-2", 100, "req-2", "archive"),

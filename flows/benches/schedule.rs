@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use flows::{Context, Emit, Error, Message, Outcome, Plan, Registry, Route, Runner, run::Options};
+use flows::{Emit, Error, Message, Outcome, Registry, Route, Runner, run::Options};
 use futures_util::TryStreamExt;
 use serde_json::json;
 
@@ -15,7 +15,7 @@ fn documents(delay: Duration) -> Result<Runner, Error> {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
-            let value = json!([ctx.node_id(), message.payload()]);
+            let value = json!([ctx.id(), message.payload()]);
             Ok(Outcome::Emit(vec![Emit::new(
                 Route::new("next")?,
                 Message::new(value),
@@ -40,7 +40,7 @@ fn documents(delay: Duration) -> Result<Runner, Error> {
             {"from":"tags","to":"end","route":"next"}
         ]
     });
-    Plan::from_json(graph.to_string(), &registry).map(Runner::new)
+    Runner::build(graph.to_string(), &registry)
 }
 
 fn schedule(c: &mut Criterion) {
@@ -55,12 +55,13 @@ fn schedule(c: &mut Criterion) {
             let options = Options::new().with_concurrency(width.try_into().expect("positive"));
             let single = || {
                 runtime
-                    .block_on(runner.run_with_options(
-                        Context::new(),
-                        Message::new(0),
-                        options.clone(),
-                    ))
+                    .block_on(runner.run_with(Message::new(0), options.clone()))
                     .expect("valid document")
+            };
+            let explain = || {
+                runtime
+                    .block_on(runner.explain(Message::new(0), options.clone()))
+                    .expect("valid explanation")
             };
             let batch = || {
                 let stream = runner
@@ -76,6 +77,12 @@ fn schedule(c: &mut Criterion) {
                 &json!([["text", 0], ["tags", 0]])
             );
             assert_eq!(batch()[0], output);
+            if delay == 0 {
+                let report = explain();
+                assert_eq!(report.steps.len(), output.stats().steps);
+                assert_eq!(report.output, output);
+                group.bench_function(BenchmarkId::new("explain", width), |b| b.iter(explain));
+            }
             group.bench_function(BenchmarkId::new("single", width), |b| b.iter(single));
             group.bench_function(BenchmarkId::new("batch4", width), |b| b.iter(batch));
         }

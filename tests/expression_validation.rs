@@ -23,7 +23,7 @@ fn ordered_comparison_preserves_large_integer_precision() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "order",
@@ -53,7 +53,7 @@ fn numeric_equality_treats_integer_and_float_as_one_number_type() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new("value", "value-1", json!({ "number": 1 })))
         .expect("comparison should execute");
@@ -83,7 +83,7 @@ fn mixed_integer_float_comparison_preserves_large_integer_precision() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new(
             "value",
@@ -113,12 +113,12 @@ fn equality_rejects_values_of_different_types() {
     }
     "#;
 
-    let error = Engine::from_json(input)
+    let error = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new("value", "value-1", json!({ "number": 1 })))
         .expect_err("cross-type equality must fail");
 
-    assert_eq!(error.code(), &Code::ExpressionEvaluation);
+    assert_eq!(error.code(), Code::ExpressionEvaluation);
     assert_eq!(error.rule_id(), Some("different_types"));
 }
 
@@ -144,9 +144,9 @@ fn function_arguments_participate_in_reference_validation() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("unknown argument binding must fail");
+    let error = Engine::build(input).expect_err("unknown argument binding must fail");
 
-    assert_eq!(error.code(), &Code::UnknownPatternReference);
+    assert_eq!(error.code(), Code::UnknownPatternReference);
     assert_eq!(error.rule_id(), Some("unknown_function_argument"));
 }
 
@@ -171,9 +171,9 @@ fn unknown_functions_and_invalid_arity_fail_compilation() {
             "#
         );
 
-        let error = Engine::from_json(input).expect_err("function must fail compilation");
+        let error = Engine::build(input).expect_err("function must fail compilation");
 
-        assert_eq!(error.code(), &Code::ExpressionParse);
+        assert_eq!(error.code(), Code::ExpressionParse);
         assert_eq!(error.rule_id(), Some("invalid_function"));
     }
 }
@@ -196,7 +196,7 @@ fn var_cannot_reference_a_future_pattern_binding() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("future binding must be rejected");
-    assert_eq!(error.code(), &Code::UnknownPatternReference);
+    let error = Engine::build(input).expect_err("future binding must be rejected");
+    assert_eq!(error.code(), Code::UnknownPatternReference);
     assert_eq!(error.rule_id(), Some("future_binding"));
 }

@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use flows::{
-    BoxFuture, Component, Emit, Error, Factory, Message, Outcome, Plan, Registry, Route, Runner,
-    flow::Context,
+    Component, Emit, Error, Factory, Message, Outcome, Registry, Route, Runner,
+    flow::{BoxFuture, Node},
 };
 use serde_json::{Value, json};
 
@@ -28,7 +28,7 @@ impl Component for Step {
     fn routes(&self) -> &[Route] {
         &self.0
     }
-    fn execute<'a>(&'a self, _: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, _: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             Ok(match self.0.last() {
                 Some(route) => Outcome::Emit(vec![Emit::new(route.clone(), message)]),
@@ -48,10 +48,10 @@ fn routes(c: &mut Criterion) {
         {"id":"a","kind":"test","config":"source"},{"id":"b","kind":"test"}
     ],"edges":edges})
     .to_string();
-    let compile = || Plan::from_json(black_box(&input), &registry).expect("valid graph");
-    let runner = Runner::new(compile());
+    let compile = || Runner::build(black_box(&input), &registry).expect("valid graph");
+    let runner = compile();
     let run = || pollster::block_on(runner.run(black_box(Message::new(1)))).expect("valid run");
-    assert_eq!(run().steps(), 2);
+    assert_eq!(run().stats().steps, 2);
     c.bench_function("routes/compile", |b| b.iter(compile));
     c.bench_function("routes/once", |b| b.iter(run));
     c.bench_function("routes/repeat32", |b| {

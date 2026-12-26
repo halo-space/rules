@@ -15,7 +15,7 @@ fn engine(condition: &str) -> Engine {
         "when":[{"type":"order","as":"o","where":condition}],
         "then":[{"type":"event","event":"seen","payload":{"ok":"{{safe}}"}}]
     }]});
-    Engine::from_json(input.to_string()).unwrap()
+    Engine::build(input.to_string()).unwrap()
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn guards_skip_variables_and_cache_only_one_candidate() {
     let error = engine("exists(large)")
         .execute(order("zero", 0))
         .unwrap_err();
-    assert_eq!(error.code(), &Code::ExpressionEvaluation);
+    assert_eq!(error.code(), Code::ExpressionEvaluation);
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn indexed_and_scanned_joins_skip_the_same_variables() {
             "when":[{"type":"user","as":"u"},{"type":"order","as":"o","where":format!("{key} == u.id && price > 10")}],
             "then":[]
         }]});
-        let decision = Engine::from_json(input.to_string())
+        let decision = Engine::build(input.to_string())
             .unwrap()
             .execute(vec![
                 Fact::new("user", "u1", json!({})),
@@ -69,7 +69,7 @@ fn action_scope_reads_the_latest_fact_and_skips_unused_vars() {
             {"type":"invoke","name":"save","args":{"price":"{{price}}"}}
         ]
     }]});
-    let decision = Engine::from_json(input.to_string())
+    let decision = Engine::build(input.to_string())
         .unwrap()
         .execute(order("zero", 0))
         .unwrap();
@@ -86,7 +86,7 @@ fn long_dependency_chains_do_not_consume_the_call_stack() {
     let input = json!({"schemaVersion":"1.0","id":"deep","rules":[{
         "id":"check","vars":vars,"when":[{"type":"order","as":"o","where":"v1023 == 1024"}],"then":[]
     }]});
-    let decision = Engine::from_json(input.to_string())
+    let decision = Engine::build(input.to_string())
         .unwrap()
         .execute(order("one", 1))
         .unwrap();
@@ -100,14 +100,13 @@ fn quantified_vars_are_visible_only_inside_their_pattern() {
         "when":[{"type":"order","as":"o","mode":"exists","where":"o.qty != 0 && large"}],
         "then":[]
     }]});
-    let decision = Engine::from_json(input.to_string())
+    let decision = Engine::build(input.to_string())
         .expect("candidate is visible")
         .execute(vec![order("zero", 0), order("one", 1)])
         .expect("guarded division");
     assert_eq!(decision.matched.len(), 1);
     input["rules"][0]["then"] =
         json!([{"type":"event","event":"test","payload":{"ok":"{{large}}"}}]);
-    let error =
-        Engine::from_json(input.to_string()).expect_err("quantified candidate cannot escape");
-    assert_eq!(error.code(), &Code::UnknownExpressionReference);
+    let error = Engine::build(input.to_string()).expect_err("quantified candidate cannot escape");
+    assert_eq!(error.code(), Code::UnknownExpressionReference);
 }

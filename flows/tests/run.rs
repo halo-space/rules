@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flows::{
-    BoxFuture, Completion, Component, Context, Emit, Error, Factory, Limits, Message, Outcome,
-    Plan, Registry, Route, Runner,
+    Completion, Component, Emit, Error, Factory, Limits, Message, Outcome, Registry, Route, Runner,
+    Vars,
     error::Code,
-    flow::Context as FlowContext,
+    flow::{BoxFuture, Node},
     run::{Cancellation, Options},
 };
 use serde::Deserialize;
@@ -91,7 +91,7 @@ impl Component for Step {
         &self.routes
     }
 
-    fn execute<'a>(&'a self, context: &'a FlowContext<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, context: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             self.visits
                 .lock()
@@ -102,7 +102,7 @@ impl Component for Step {
                 Behavior::Complete => Ok(Outcome::Complete(message)),
                 Behavior::Empty => Ok(Outcome::Emit(Vec::new())),
                 Behavior::Context(variable) => {
-                    let payload = context.get(variable).cloned().unwrap_or(Value::Null);
+                    let payload = context.vars().get(variable).cloned().unwrap_or(Value::Null);
                     Ok(Outcome::Complete(Message::new(payload)))
                 }
                 Behavior::Grow(bytes) => Ok(Outcome::Complete(Message::new(json!({
@@ -138,16 +138,15 @@ const FAN_OUT: &str = r#"{
 #[test]
 fn fan_out_executes_in_edge_order() {
     let visits = Arc::new(Mutex::new(Vec::new()));
-    let plan = Plan::from_json(FAN_OUT, &registry(Arc::clone(&visits)))
+    let runner = Runner::build(FAN_OUT, &registry(Arc::clone(&visits)))
         .expect("fan-out graph should compile");
-    let output = pollster::block_on(Runner::new(plan).run(Message::new(json!({"id": 1}))))
-        .expect("run should succeed");
+    let output =
+        pollster::block_on(runner.run(Message::new(json!({"id": 1})))).expect("run should succeed");
 
     assert_eq!(
         *visits.lock().expect("visit log lock should be available"),
         ["a", "b", "c"]
     );
-    assert_eq!(output.steps(), 3);
     assert_eq!(output.stats().steps, 3);
     assert_eq!(output.stats().emits, 1);
     assert_eq!(output.stats().completions, 2);
@@ -158,19 +157,50 @@ fn fan_out_executes_in_edge_order() {
 
 #[test]
 fn route_without_target_completes_the_branch() {
-    let plan = Plan::from_json(
+    let runner = Runner::build(
         r#"{"id":"terminal","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"emit","name":"a","declared":"next","actual":"next"}}]}"#,
         &registry(Arc::new(Mutex::new(Vec::new()))),
     )
     .expect("terminal route graph should compile");
-    let output =
-        pollster::block_on(Runner::new(plan).run(Message::new(7))).expect("run should succeed");
+    let output = pollster::block_on(runner.run(Message::new(7))).expect("run should succeed");
 
     assert!(matches!(
         &output.completions()[0],
         Completion::Unhandled { node, route, .. }
             if node == "a" && route.as_str() == "next"
     ));
+}
+
+#[test]
+fn one_step_can_complete_several_routes_in_order() {
+    let mut registry = Registry::new();
+    registry
+        .bind("split", ["end"], |_, _| {
+            Box::pin(async {
+                let route = Route::new("end")?;
+                Ok(Outcome::Emit(vec![
+                    Emit::new(route.clone(), Message::new(1)),
+                    Emit::new(route, Message::new(2)),
+                ]))
+            })
+        })
+        .unwrap();
+    let graph = r#"{"id":"terminal","entry":"a","nodes":[{"id":"a","kind":"split"}]}"#;
+    let run = |max| {
+        let mut limits = Limits::default();
+        limits.run.max_completions = max;
+        let runner = Runner::build_with(graph, &registry, limits).unwrap();
+        pollster::block_on(runner.run(Message::new(0)))
+    };
+    let error = run(1).unwrap_err();
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
+    assert_eq!((error.node(), error.step()), (Some("a"), Some(1)));
+
+    let output = run(2).unwrap();
+    assert_eq!(output.stats().steps, 1);
+    assert_eq!(output.stats().completions, 2);
+    assert_eq!(output.completions()[0].message(), &Message::new(1));
+    assert_eq!(output.completions()[1].message(), &Message::new(2));
 }
 
 #[test]
@@ -186,9 +216,9 @@ fn empty_and_undeclared_emissions_fail() {
         ),
     ];
     for (input, expected) in cases {
-        let plan = Plan::from_json(input, &registry(Arc::new(Mutex::new(Vec::new()))))
+        let runner = Runner::build(input, &registry(Arc::new(Mutex::new(Vec::new()))))
             .expect("graph should compile");
-        let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+        let error = pollster::block_on(runner.run(Message::new(Value::Null)))
             .expect_err("invalid outcome should fail");
         assert_eq!(error.code(), expected);
         assert_eq!(error.node(), Some("a"));
@@ -199,18 +229,16 @@ fn empty_and_undeclared_emissions_fail() {
 
 #[test]
 fn runs_keep_context_values_isolated() {
-    let plan = Plan::from_json(
+    let runner = Runner::build(
         r#"{"id":"context","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"context","name":"a","variable":"tenant"}}]}"#,
         &registry(Arc::new(Mutex::new(Vec::new()))),
     )
     .expect("context graph should compile");
-    let runner = Runner::new(plan);
 
-    let context =
-        |tenant| Context::from_variables(BTreeMap::from([("tenant".to_owned(), json!(tenant))]));
-    let first = pollster::block_on(runner.run_with(context("one"), Message::new(Value::Null)))
+    let context = |tenant| Vars::from(BTreeMap::from([("tenant".to_owned(), json!(tenant))]));
+    let first = pollster::block_on(runner.run((context("one"), Message::new(Value::Null))))
         .expect("first run should succeed");
-    let second = pollster::block_on(runner.run_with(context("two"), Message::new(Value::Null)))
+    let second = pollster::block_on(runner.run((context("two"), Message::new(Value::Null))))
         .expect("second run should succeed");
 
     assert_eq!(first.completions()[0].message().payload(), "one");
@@ -220,86 +248,72 @@ fn runs_keep_context_values_isolated() {
 #[test]
 fn pending_and_step_limits_fail_without_output() {
     let registry = registry(Arc::new(Mutex::new(Vec::new())));
-    let exact = Limits {
-        max_pending: 2,
-        max_completions: 2,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, exact)
+    let mut exact = Limits::default();
+    exact.run.max_pending = 2;
+    exact.run.max_completions = 2;
+    let runner = Runner::build_with(FAN_OUT, &registry, exact)
         .expect("exact execution limits should accept the graph");
-    let output = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+    let output = pollster::block_on(runner.run(Message::new(Value::Null)))
         .expect("exact execution limits should accept the run");
     assert_eq!(output.completions().len(), 2);
 
-    let pending = Limits {
-        max_pending: 1,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, pending)
+    let mut pending = Limits::default();
+    pending.run.max_pending = 1;
+    let runner = Runner::build_with(FAN_OUT, &registry, pending)
         .expect("plan limits should not reject the graph");
-    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+    let error = pollster::block_on(runner.run(Message::new(Value::Null)))
         .expect_err("fan-out should exceed pending limit");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
 
-    let initial_pending = Limits {
-        max_pending: 0,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, initial_pending)
+    let mut initial_pending = Limits::default();
+    initial_pending.run.max_pending = 0;
+    let runner = Runner::build_with(FAN_OUT, &registry, initial_pending)
         .expect("initial pending limit belongs to execution");
-    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+    let error = pollster::block_on(runner.run(Message::new(Value::Null)))
         .expect_err("zero pending limit should fail before entry");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
 
-    let steps = Limits {
-        max_steps: 2,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, steps)
+    let mut steps = Limits::default();
+    steps.run.max_steps = 2;
+    let runner = Runner::build_with(FAN_OUT, &registry, steps)
         .expect("plan limits should not reject the graph");
-    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+    let error = pollster::block_on(runner.run(Message::new(Value::Null)))
         .expect_err("third step should exceed limit");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("c"));
     assert_eq!(error.step(), Some(3));
 
-    let initial_steps = Limits {
-        max_steps: 0,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, initial_steps)
+    let mut initial_steps = Limits::default();
+    initial_steps.run.max_steps = 0;
+    let runner = Runner::build_with(FAN_OUT, &registry, initial_steps)
         .expect("initial step limit belongs to execution");
-    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+    let error = pollster::block_on(runner.run(Message::new(Value::Null)))
         .expect_err("zero step limit should fail before entry");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(1));
 
-    let completions = Limits {
-        max_completions: 1,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(FAN_OUT, &registry, completions)
+    let mut completions = Limits::default();
+    completions.run.max_completions = 1;
+    let runner = Runner::build_with(FAN_OUT, &registry, completions)
         .expect("completion limit should not reject the graph");
-    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+    let error = pollster::block_on(runner.run(Message::new(Value::Null)))
         .expect_err("second completion should exceed limit");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
 
-    let explicit = Limits {
-        max_completions: 0,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(
+    let mut explicit = Limits::default();
+    explicit.run.max_completions = 0;
+    let runner = Runner::build_with(
         r#"{"id":"explicit","entry":"a","nodes":[{"id":"a","kind":"test","config":{"action":"complete","name":"a"}}]}"#,
         &registry,
         explicit,
     )
     .expect("explicit completion limit belongs to execution");
-    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+    let error = pollster::block_on(runner.run(Message::new(Value::Null)))
         .expect_err("explicit completion should exceed zero limit");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
@@ -309,13 +323,11 @@ fn pending_and_step_limits_fail_without_output() {
 #[test]
 fn message_limit_rejects_oversized_input_before_component() {
     let visits = Arc::new(Mutex::new(Vec::new()));
-    let limits = Limits {
-        max_message_bytes: 32,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(FAN_OUT, &registry(Arc::clone(&visits)), limits)
+    let mut limits = Limits::default();
+    limits.run.max_message_bytes = 32;
+    let runner = Runner::build_with(FAN_OUT, &registry(Arc::clone(&visits)), limits)
         .expect("plan should compile");
-    let error = pollster::block_on(Runner::new(plan).run(Message::new(json!({
+    let error = pollster::block_on(runner.run(Message::new(json!({
         "value": "this message is too large",
     }))))
     .expect_err("oversized entry message should fail");
@@ -334,15 +346,12 @@ fn message_limit_rejects_oversized_input_before_component() {
 #[test]
 fn runner_check_accepts_input_and_exposes_limits_without_calling_component() {
     let visits = Arc::new(Mutex::new(Vec::new()));
-    let limits = Limits {
-        max_pending: 1,
-        ..Limits::default()
-    };
-    let plan = Plan::from_json_with_limits(FAN_OUT, &registry(Arc::clone(&visits)), limits)
+    let mut limits = Limits::default();
+    limits.run.max_pending = 1;
+    let runner = Runner::build_with(FAN_OUT, &registry(Arc::clone(&visits)), limits)
         .expect("plan should compile");
-    let runner = Runner::new(plan);
 
-    assert_eq!(runner.limits(), limits);
+    assert_eq!(runner.limits(), limits.run);
     runner
         .check(&Message::new(json!({"id": 1})))
         .expect("valid message should pass preflight");
@@ -356,34 +365,30 @@ fn runner_check_accepts_input_and_exposes_limits_without_calling_component() {
 
 #[test]
 fn runner_check_rejects_initial_pending_and_message_size_with_context() {
-    let pending = Limits {
-        max_pending: 0,
-        ..Limits::default()
-    };
-    let pending_plan = Plan::from_json_with_limits(
+    let mut pending = Limits::default();
+    pending.run.max_pending = 0;
+    let pending_plan = Runner::build_with(
         FAN_OUT,
         &registry(Arc::new(Mutex::new(Vec::new()))),
         pending,
     )
     .expect("plan should compile");
-    let pending_error = Runner::new(pending_plan)
+    let pending_error = pending_plan
         .check(&Message::new(Value::Null))
         .expect_err("zero pending limit should fail preflight");
     assert_eq!(pending_error.code(), Code::ResourceLimitExceeded);
     assert_eq!(pending_error.node(), Some("a"));
     assert_eq!(pending_error.step(), Some(1));
 
-    let message_limits = Limits {
-        max_message_bytes: 16,
-        ..Limits::default()
-    };
-    let message_plan = Plan::from_json_with_limits(
+    let mut message_limits = Limits::default();
+    message_limits.run.max_message_bytes = 16;
+    let message_plan = Runner::build_with(
         FAN_OUT,
         &registry(Arc::new(Mutex::new(Vec::new()))),
         message_limits,
     )
     .expect("plan should compile");
-    let message_error = Runner::new(message_plan)
+    let message_error = message_plan
         .check(&Message::new(json!({"value": "message is too large"})))
         .expect_err("oversized message should fail preflight");
     assert_eq!(message_error.code(), Code::ResourceLimitExceeded);
@@ -394,20 +399,19 @@ fn runner_check_rejects_initial_pending_and_message_size_with_context() {
 #[test]
 fn message_limit_rejects_component_growth() {
     let registry = registry(Arc::new(Mutex::new(Vec::new())));
-    let plan = Plan::from_json_with_limits(
+    let mut limits = Limits::default();
+    limits.run.max_message_bytes = 64;
+    let runner = Runner::build_with(
         r#"{
             "id":"grow",
             "entry":"a",
             "nodes":[{"id":"a","kind":"test","config":{"action":"grow","name":"a","bytes":128}}]
         }"#,
         &registry,
-        Limits {
-            max_message_bytes: 64,
-            ..Limits::default()
-        },
+        limits,
     )
     .expect("plan should compile");
-    let error = pollster::block_on(Runner::new(plan).run(Message::new(Value::Null)))
+    let error = pollster::block_on(runner.run(Message::new(Value::Null)))
         .expect_err("oversized component output should fail");
 
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
@@ -421,22 +425,21 @@ fn message_limit_accepts_the_exact_serialized_boundary() {
     let bytes = serde_json::to_vec(&message)
         .expect("message should serialize")
         .len();
-    let plan = Plan::from_json_with_limits(
+    let mut limits = Limits::default();
+    limits.run.max_message_bytes = bytes;
+    let runner = Runner::build_with(
         r#"{
             "id":"exact_message",
             "entry":"a",
             "nodes":[{"id":"a","kind":"test","config":{"action":"complete","name":"a"}}]
         }"#,
         &registry(Arc::new(Mutex::new(Vec::new()))),
-        Limits {
-            max_message_bytes: bytes,
-            ..Limits::default()
-        },
+        limits,
     )
     .expect("plan should compile");
 
-    let output = pollster::block_on(Runner::new(plan).run(message))
-        .expect("exact message boundary should pass");
+    let output =
+        pollster::block_on(runner.run(message)).expect("exact message boundary should pass");
     assert_eq!(output.completions().len(), 1);
 }
 
@@ -450,21 +453,20 @@ fn message_limit_includes_metadata() {
         json!({"value": "x"}),
         BTreeMap::from([("trace".to_owned(), json!("metadata that exceeds the limit"))]),
     );
-    let plan = Plan::from_json_with_limits(
+    let mut limits = Limits::default();
+    limits.run.max_message_bytes = payload_bytes;
+    let runner = Runner::build_with(
         r#"{
             "id":"metadata_message",
             "entry":"a",
             "nodes":[{"id":"a","kind":"test","config":{"action":"complete","name":"a"}}]
         }"#,
         &registry(Arc::new(Mutex::new(Vec::new()))),
-        Limits {
-            max_message_bytes: payload_bytes,
-            ..Limits::default()
-        },
+        limits,
     )
     .expect("plan should compile");
 
-    let error = pollster::block_on(Runner::new(plan).run(message))
+    let error = pollster::block_on(runner.run(message))
         .expect_err("metadata should participate in the size limit");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
 }
@@ -472,13 +474,12 @@ fn message_limit_includes_metadata() {
 #[test]
 fn cancelled_run_stops_before_entry() {
     let visits = Arc::new(Mutex::new(Vec::new()));
-    let plan =
-        Plan::from_json(FAN_OUT, &registry(Arc::clone(&visits))).expect("graph should compile");
+    let runner =
+        Runner::build(FAN_OUT, &registry(Arc::clone(&visits))).expect("graph should compile");
     let token = Cancellation::new();
     token.cancel();
 
-    let error = pollster::block_on(Runner::new(plan).run_with_options(
-        Context::new(),
+    let error = pollster::block_on(runner.run_with(
         Message::new(Value::Null),
         Options::new().with_cancellation(token),
     ))
@@ -498,14 +499,13 @@ fn cancelled_run_stops_before_entry() {
 #[test]
 fn expired_deadline_stops_before_entry() {
     let visits = Arc::new(Mutex::new(Vec::new()));
-    let plan =
-        Plan::from_json(FAN_OUT, &registry(Arc::clone(&visits))).expect("graph should compile");
+    let runner =
+        Runner::build(FAN_OUT, &registry(Arc::clone(&visits))).expect("graph should compile");
     let deadline = Instant::now()
         .checked_sub(Duration::from_millis(1))
         .expect("an instant can subtract one millisecond");
 
-    let error = pollster::block_on(Runner::new(plan).run_with_options(
-        Context::new(),
+    let error = pollster::block_on(runner.run_with(
         Message::new(Value::Null),
         Options::new().with_deadline(deadline),
     ))
@@ -530,12 +530,10 @@ fn buffer_counts_all_copies_and_releases_dequeued_messages() {
     let visits = Arc::new(Mutex::new(Vec::new()));
     let registry = registry(Arc::clone(&visits));
     let run = |max_buffer_bytes| {
-        let limits = Limits {
-            max_buffer_bytes,
-            ..Limits::default()
-        };
-        let plan = Plan::from_json_with_limits(FAN_OUT, &registry, limits).expect("valid fan-out");
-        pollster::block_on(Runner::new(plan).run(message.clone()))
+        let mut limits = Limits::default();
+        limits.run.max_buffer_bytes = max_buffer_bytes;
+        let runner = Runner::build_with(FAN_OUT, &registry, limits).expect("valid fan-out");
+        pollster::block_on(runner.run(message.clone()))
     };
 
     let error = run(bytes - 1).expect_err("entry exceeds budget");
@@ -569,13 +567,11 @@ fn completed_and_unhandled_messages_keep_their_budget() {
                 r#""action":"complete","name":"c""#,
                 r#""action":"grow","name":"c","bytes":81"#,
             );
-        let limits = Limits {
-            max_buffer_bytes: bytes * 2,
-            ..Limits::default()
-        };
+        let mut limits = Limits::default();
+        limits.run.max_buffer_bytes = bytes * 2;
         let registry = registry(Arc::new(Mutex::new(Vec::new())));
-        let plan = Plan::from_json_with_limits(&input, &registry, limits).expect("valid graph");
-        let error = pollster::block_on(Runner::new(plan).run(message.clone()))
+        let runner = Runner::build_with(&input, &registry, limits).expect("valid graph");
+        let error = pollster::block_on(runner.run(message.clone()))
             .expect_err("last completion is one byte over");
         assert_eq!(error.code(), Code::ResourceLimitExceeded);
         assert_eq!((error.node(), error.step()), (Some("c"), Some(3)));

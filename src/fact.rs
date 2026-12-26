@@ -1,33 +1,25 @@
-//! Fact data and conversion of caller inputs.
+//! Conversion of caller inputs to facts.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use crate::{Error, Fact};
 
-mod input;
-
-pub use input::Input;
-
-/// A typed business fact with an identity and JSON data.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Fact {
-    #[serde(rename = "type")]
-    pub fact_type: String,
-    pub id: String,
-    pub data: Value,
+/// Converts a single fact, a vector of facts or a host input into runtime facts.
+pub trait Input {
+    /// Converts the input into runtime facts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the input cannot be represented as valid facts.
+    fn into_facts(self) -> Result<Vec<Fact>, Error>;
 }
 
-impl Fact {
-    #[must_use]
-    pub fn new(
-        fact_type: impl Into<String>,
-        id: impl Into<String>,
-        data: impl Into<Value>,
-    ) -> Self {
-        Self {
-            fact_type: fact_type.into(),
-            id: id.into(),
-            data: data.into(),
-        }
+impl Input for Vec<Fact> {
+    fn into_facts(self) -> Result<Vec<Fact>, Error> {
+        Ok(self)
+    }
+}
+
+impl Input for Fact {
+    fn into_facts(self) -> Result<Vec<Fact>, Error> {
+        Ok(vec![self])
     }
 }

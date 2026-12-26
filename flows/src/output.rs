@@ -54,11 +54,6 @@ impl Output {
     }
 
     #[must_use]
-    pub const fn steps(&self) -> usize {
-        self.stats.steps
-    }
-
-    #[must_use]
     pub const fn stats(&self) -> &Stats {
         &self.stats
     }

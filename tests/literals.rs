@@ -2,7 +2,7 @@ use rules::{Engine, Fact, error::Code};
 use serde_json::json;
 
 fn compile(condition: &str) -> Result<Engine, rules::Error> {
-    Engine::from_json(
+    Engine::build(
         json!({"schemaVersion":"1.0","id":"bounds","rules":[{
             "id":"r","when":[{"type":"item","as":"i","where":condition}],"then":[]
         }]})
@@ -18,7 +18,7 @@ fn integer_literals_stay_in_range() {
         "-(9223372036854775809) < 0",
     ] {
         let err = compile(value).expect_err("out-of-range literal");
-        assert_eq!(err.code(), &Code::ExpressionParse);
+        assert_eq!(err.code(), Code::ExpressionParse);
         assert_eq!(err.path(), Some("rules[0].when[0].where"));
     }
     for value in [
@@ -43,7 +43,7 @@ fn integer_literals_stay_in_range() {
 
 #[test]
 fn quoted_keys_read_back_after_assignment() -> Result<(), rules::Error> {
-    let engine = Engine::from_json(
+    let engine = Engine::build(
         json!({"schemaVersion":"1.0","id":"order","rules":[{
             "id":"r","when":[{"type":"item","as":"o"}],"then":[
                 {"type":"assign","target":"o['a.b'][0]['amount + tax']","value":"7"},

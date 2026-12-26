@@ -1,4 +1,5 @@
-use crate::error::{Code, Error};
+use crate::Error;
+use crate::error::Code;
 use crate::limits::resource_limit_error;
 
 pub(super) struct Budget {

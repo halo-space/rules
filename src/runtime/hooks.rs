@@ -22,15 +22,19 @@ impl<'plan> Hooks<'_, 'plan> {
         }
     }
 
-    pub(super) fn selected(&mut self, hits: &[Hit]) {
-        match self {
-            Self::Silent => {}
-            Self::Observe(observer) => {
-                for hit in hits {
-                    observer.on_hit(&hit.rule_id);
-                }
+    pub(super) fn selected(&mut self, hits: &[Hit<'_>]) {
+        if let Self::Observe(observer) = self {
+            // All hit notifications precede the first action, even on failure.
+            for hit in hits {
+                observer.on_hit(&hit.rule.id);
             }
-            Self::Explain(trace) => trace.select(hits.iter().map(|hit| hit.sequence)),
+        }
+    }
+
+    pub(super) fn matched(&mut self, sequence: usize) {
+        if let Self::Explain(trace) = self {
+            // The selected count is bounded by the already checked hit count.
+            trace.rule(sequence).selected += 1;
         }
     }
 

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use flows::{Completion, Context, Message, Output, Route};
+use flows::{Completion, Message, Output, Route, Vars};
 use serde_json::json;
 
 #[test]
@@ -12,7 +12,7 @@ fn boundary_values_round_trip() {
             ("request".to_owned(), json!("req-1")),
         ]),
     );
-    let context = Context::from_variables(BTreeMap::from([("mode".to_owned(), json!("review"))]));
+    let context = Vars::from(BTreeMap::from([("mode".to_owned(), json!("review"))]));
     let completion = Completion::Complete {
         node: "store".to_owned(),
         message: message.clone(),
@@ -38,7 +38,7 @@ fn boundary_values_round_trip() {
         message
     );
     assert_eq!(
-        serde_json::from_value::<Context>(context_value).unwrap(),
+        serde_json::from_value::<Vars>(context_value).unwrap(),
         context
     );
     assert_eq!(serde_json::to_value(output).unwrap(), output_value);

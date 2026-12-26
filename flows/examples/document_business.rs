@@ -1,5 +1,5 @@
 //! Document processing. PDF parsing, embedding and storage remain host components.
-use flows::{Context, Message, Outcome, Plan, Registry, Route, Runner, decision};
+use flows::{Message, Outcome, Registry, Route, Runner, decision};
 use serde_json::json;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(Outcome::Complete(Message::with_metadata(payload, metadata)))
         })
     })?;
-    let plan = Plan::from_json(
+    let runner = Runner::build(
         r#"{"id":"document","entry":"parse","nodes":[
       {"id":"parse","kind":"parse"},{"id":"chunk","kind":"chunk"},{"id":"embed","kind":"embed"},{"id":"store","kind":"store"}],
       "edges":[{"from":"parse","to":"chunk","route":"next"},{"from":"chunk","to":"embed","route":"next"},{"from":"embed","to":"store","route":"next"}]}"#,
@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ]
         .into(),
     );
-    let output = pollster::block_on(Runner::new(plan).run_with(Context::new(), message))?;
+    let output = pollster::block_on(runner.run(message))?;
     println!(
         "{}",
         serde_json::to_string_pretty(output.completions()[0].message())?

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::hash_map::Entry;
 
 use crate::{Error, Factory, error::Code};
 
@@ -7,7 +7,7 @@ mod handler;
 
 #[derive(Default)]
 pub struct Registry {
-    factories: HashMap<String, Arc<dyn Factory>>,
+    factories: HashMap<String, Box<dyn Factory>>,
 }
 
 impl Registry {
@@ -16,7 +16,8 @@ impl Registry {
         Self::default()
     }
 
-    /// Registers one component factory under a stable kind.
+    /// Registers a [`Factory`] or a constructor `fn(&Value) -> Result<C, Error>`
+    /// for a concrete component `C`. Use [`Self::bind`] for a shared async handler.
     ///
     /// # Errors
     ///
@@ -33,17 +34,19 @@ impl Registry {
                 "component kind must be non-empty and trimmed",
             ));
         }
-        if self.factories.contains_key(&kind) {
-            return Err(Error::new(
+        match self.factories.entry(kind) {
+            Entry::Vacant(slot) => {
+                slot.insert(Box::new(factory));
+                Ok(())
+            }
+            Entry::Occupied(slot) => Err(Error::new(
                 Code::DuplicateComponent,
-                format!("component kind '{kind}' is already registered"),
-            ));
+                format!("component kind '{}' is already registered", slot.key()),
+            )),
         }
-        self.factories.insert(kind, Arc::new(factory));
-        Ok(())
     }
 
-    pub(crate) fn get(&self, kind: &str) -> Option<&Arc<dyn Factory>> {
-        self.factories.get(kind)
+    pub(crate) fn get(&self, kind: &str) -> Option<&dyn Factory> {
+        self.factories.get(kind).map(Box::as_ref)
     }
 }

@@ -24,7 +24,7 @@ const RULE_JSON: &str = r#"
 
 #[test]
 fn engine_from_json_execute_returns_decision() {
-    let engine = Engine::from_json(RULE_JSON).expect("valid rule json");
+    let engine = Engine::build(RULE_JSON).expect("valid rule json");
     let facts = vec![Fact::new(
         "order",
         "order-1",
@@ -67,7 +67,7 @@ fn payloads_are_available_to_patterns_and_actions() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("payloads should compile")
         .execute(Fact::new("order", "order-1", json!({"amount":100})))
         .expect("payloads should execute");
@@ -78,8 +78,8 @@ fn payloads_are_available_to_patterns_and_actions() {
 #[test]
 fn payload_references_must_point_to_earlier_declarations() {
     let input = r#"{"schemaVersion":"1.0","id":"bad_payloads","payloads":[{"name":"a","expression":"b"},{"name":"b","value":1}],"rules":[{"id":"r","when":[{"type":"order","as":"order"}],"then":[]}] }"#;
-    let error = Engine::from_json(input).expect_err("later payload references must fail");
-    assert_eq!(error.code(), &Code::UnknownPatternReference);
+    let error = Engine::build(input).expect_err("later payload references must fail");
+    assert_eq!(error.code(), Code::UnknownPatternReference);
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn vars_are_available_to_patterns_and_actions() {
       }]
     }
     "#;
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("vars should compile")
         .execute(Fact::new("order", "order-1", json!({"amount":10})))
         .expect("vars should execute");
@@ -131,7 +131,7 @@ fn var_dependency_chains_are_evaluated_in_declaration_order() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("local dependency chain should compile")
         .execute(Fact::new("order", "order-1", json!({"amount": 1})))
         .expect("local dependency chain should execute");
@@ -156,7 +156,7 @@ fn action_errors_include_structured_location() {
     }
     "#;
 
-    let error = Engine::from_json(input)
+    let error = Engine::build(input)
         .expect("rule should compile")
         .execute(rules::Fact::new(
             "order",
@@ -202,7 +202,7 @@ impl Observer for RecordingObserver {
 
 #[test]
 fn observer_receives_deterministic_success_callbacks() {
-    let engine = Engine::from_json(RULE_JSON).expect("valid rule json");
+    let engine = Engine::build(RULE_JSON).expect("valid rule json");
     let mut observer = RecordingObserver::default();
     engine
         .execute_with_observer(
@@ -235,7 +235,7 @@ fn observer_receives_failure_without_completion() {
       }]
     }
     "#;
-    let engine = Engine::from_json(input).expect("rule should compile");
+    let engine = Engine::build(input).expect("rule should compile");
     let mut observer = RecordingObserver::default();
     let error = engine
         .execute_with_observer(
@@ -244,7 +244,7 @@ fn observer_receives_failure_without_completion() {
         )
         .expect_err("action should fail");
 
-    assert_eq!(error.code(), &Code::ActionTargetNotFound);
+    assert_eq!(error.code(), Code::ActionTargetNotFound);
     assert_eq!(
         observer.events,
         ["start:observer_failure:1", "hit:fail", "error"]
@@ -254,7 +254,7 @@ fn observer_receives_failure_without_completion() {
 
 #[test]
 fn engine_executes_a_rule() {
-    let decision = Engine::from_json(RULE_JSON)
+    let decision = Engine::build(RULE_JSON)
         .expect("rules should compile")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("evaluation should work");
@@ -266,7 +266,7 @@ fn engine_executes_a_rule() {
 
 #[test]
 fn engine_execute_does_not_match_when_where_is_false() {
-    let engine = Engine::from_json(RULE_JSON).expect("valid rule json");
+    let engine = Engine::build(RULE_JSON).expect("valid rule json");
     let facts = vec![Fact::new(
         "order",
         "order-1",
@@ -282,7 +282,7 @@ fn engine_execute_does_not_match_when_where_is_false() {
 
 #[test]
 fn engine_execute_does_not_match_missing_fact_type() {
-    let engine = Engine::from_json(RULE_JSON).expect("valid rule json");
+    let engine = Engine::build(RULE_JSON).expect("valid rule json");
     let facts = vec![Fact::new(
         "user",
         "user-1",
@@ -298,9 +298,9 @@ fn engine_execute_does_not_match_missing_fact_type() {
 
 #[test]
 fn invalid_json_returns_invalid_json() {
-    let error = Engine::from_json("{").expect_err("invalid json should fail");
+    let error = Engine::build("{").expect_err("invalid json should fail");
 
-    assert_eq!(error.code(), &Code::InvalidJson);
+    assert_eq!(error.code(), Code::InvalidJson);
 }
 
 #[test]
@@ -316,9 +316,9 @@ fn duplicate_rule_id_returns_error() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("duplicate id should fail");
+    let error = Engine::build(input).expect_err("duplicate id should fail");
 
-    assert_eq!(error.code(), &Code::DuplicateRuleId);
+    assert_eq!(error.code(), Code::DuplicateRuleId);
     assert_eq!(error.rule_id(), Some("dup"));
 }
 
@@ -344,9 +344,9 @@ fn invalid_where_expression_returns_error() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("invalid expression should fail");
+    let error = Engine::build(input).expect_err("invalid expression should fail");
 
-    assert_eq!(error.code(), &Code::ExpressionParse);
+    assert_eq!(error.code(), Code::ExpressionParse);
     assert_eq!(error.rule_id(), Some("bad_expression"));
 }
 
@@ -361,9 +361,9 @@ fn invalid_policy_returns_invalid_schema() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("invalid hit policy should fail");
+    let error = Engine::build(input).expect_err("invalid hit policy should fail");
 
-    assert_eq!(error.code(), &Code::InvalidSchema);
+    assert_eq!(error.code(), Code::InvalidSchema);
 }
 
 #[test]
@@ -385,9 +385,9 @@ fn duplicate_pattern_binding_returns_error() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("duplicate binding should fail");
+    let error = Engine::build(input).expect_err("duplicate binding should fail");
 
-    assert_eq!(error.code(), &Code::DuplicatePatternBinding);
+    assert_eq!(error.code(), Code::DuplicatePatternBinding);
     assert_eq!(error.rule_id(), Some("bad_binding"));
 }
 
@@ -415,7 +415,7 @@ fn policy_sorts_by_rank_desc_then_sequence_asc() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
@@ -453,7 +453,7 @@ fn policy_first_keeps_first_hit() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
@@ -492,7 +492,7 @@ fn policy_priority_keeps_highest_rank_hits() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect("execute should work");
@@ -528,10 +528,10 @@ fn policy_unique_rejects_multiple_hits() {
     }
     "#;
 
-    let error = Engine::from_json(input)
+    let error = Engine::build(input)
         .expect("valid rule json")
         .execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))
         .expect_err("unique should reject multiple hits");
 
-    assert_eq!(error.code(), &Code::PolicyConflict);
+    assert_eq!(error.code(), Code::PolicyConflict);
 }

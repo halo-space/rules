@@ -5,6 +5,7 @@ mod input;
 mod names;
 mod normalize;
 mod payloads;
+mod source;
 mod target;
 mod template;
 mod validation;
@@ -13,17 +14,16 @@ mod vars;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use compile::from_value;
-
 use std::sync::Arc;
 
 use serde_json::Value;
 
 use crate::expression::{self, Expr, Functions};
+use crate::json::Source;
 use crate::model::Plan;
-use crate::{Engine, Error, Limits};
+use crate::{Cache, Engine, Error, Limits};
 
-/// Builds independent engines with a local set of trusted pure functions.
+/// Validates and compiles definitions with reusable limits and local functions.
 #[derive(Clone, Debug, Default)]
 pub struct Compiler {
     limits: Limits,
@@ -37,7 +37,7 @@ impl Compiler {
         Self::default()
     }
 
-    /// Creates a compiler with explicit compilation and execution limits.
+    /// Checks definitions with `limits.compile` and gives each engine `limits.run`.
     #[must_use]
     pub fn with_limits(limits: Limits) -> Self {
         Self {
@@ -64,68 +64,50 @@ impl Compiler {
         self.functions.register(name, arity, call)
     }
 
-    /// Checks the complete definition, including static payload expressions.
+    /// Checks a text or owned JSON definition, including static payload expressions.
     ///
     /// # Errors
     ///
     /// Returns the same first compilation error as [`Self::compile`].
-    pub fn validate(&self, input: impl AsRef<str>) -> Result<(), Error> {
-        self.plan(input.as_ref()).map(drop)
+    pub fn validate(&self, input: impl Into<Source>) -> Result<(), Error> {
+        self.plan(input.into()).map(drop)
     }
 
-    /// Checks an owned JSON definition, including static payload expressions.
-    ///
-    /// # Errors
-    ///
-    /// Returns the same first compilation error as [`Self::compile_value`].
-    pub fn validate_value(&self, value: Value) -> Result<(), Error> {
-        self.compile_value(value).map(drop)
-    }
-
-    /// Compiles a definition and binds the functions it uses into the plan.
+    /// Compiles a text or owned JSON definition and binds its functions.
     ///
     /// # Errors
     ///
     /// Returns an error for invalid definitions or exceeded compilation limits.
-    pub fn compile(&self, input: impl AsRef<str>) -> Result<Engine, Error> {
-        let plan = self.plan(input.as_ref())?;
-        Ok(Engine::from_plan(Arc::new(plan), self.limits))
+    pub fn compile(&self, input: impl Into<Source>) -> Result<Engine, Error> {
+        let plan = self.plan(input.into())?;
+        Ok(Engine::from_plan(Arc::new(plan), self.limits.run))
     }
 
-    /// Compiles an owned definition with this compiler's limits and functions.
-    /// Byte accounting uses compact JSON. Only text retains duplicate keys.
+    /// Compiles using a caller-owned plan cache and this compiler's limits.
+    ///
+    /// If any host function is registered, compilation bypasses the cache
+    /// entirely. Names and arities cannot identify the bound callbacks.
+    /// Reuse the returned [`Engine`] for repeated executions.
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid or oversized definition.
-    pub fn compile_value(&self, value: Value) -> Result<Engine, Error> {
-        let budget = crate::size::Budget::new("rule bytes", self.limits.max_rule_bytes);
-        let value = crate::json::prepare(value, budget)?;
-        let plan = from_value(value, self)?;
-        Ok(Engine::from_plan(Arc::new(plan), self.limits))
-    }
-
-    pub(crate) fn decode(&self, input: &str) -> Result<Value, Error> {
-        if input.len() > self.limits.max_rule_bytes {
-            return Err(crate::limits::resource_limit_error(
-                "rule bytes",
-                self.limits.max_rule_bytes,
-                input.len(),
-            ));
+    /// Returns the same errors as [`Self::compile`]. Failed plans are not cached.
+    pub fn compile_cached(&self, input: impl Into<Source>, cache: &Cache) -> Result<Engine, Error> {
+        if !self.functions.is_empty() {
+            return self.compile(input);
         }
-        compile::parse_json(input)
+        let value = self.source(input.into())?;
+        let plan = cache.resolve(value, self.limits.compile, |value| {
+            compile::from_value(value, self)
+        })?;
+        Ok(Engine::from_plan(plan, self.limits.run))
     }
 
-    fn plan(&self, input: &str) -> Result<Plan, Error> {
-        from_value(self.decode(input)?, self)
+    pub(crate) fn plan(&self, input: Source) -> Result<Plan, Error> {
+        compile::from_value(self.source(input)?, self)
     }
 
     fn parse(&self, input: &str) -> Result<Expr, Error> {
-        expression::parse(input, &self.limits, &self.functions)
+        expression::parse(input, &self.limits.compile, &self.functions)
     }
-}
-
-#[cfg(any(test, feature = "internal-bench"))]
-pub(crate) fn from_json(input: &str, limits: &Limits) -> Result<Plan, Error> {
-    Compiler::with_limits(*limits).plan(input)
 }

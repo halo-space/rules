@@ -22,7 +22,7 @@ fn main() {
         let mut samples = [0; 7];
         for time in &mut samples {
             let start = Instant::now();
-            let engine = Engine::from_json(&source).expect("valid definition");
+            let engine = Engine::build(&source).expect("valid definition");
             *time = start.elapsed().as_micros();
             let fact = Fact::new("order", "1", json!({"amount":33}));
             assert_eq!(engine.execute(fact).expect("valid order").stats.hits, 0);

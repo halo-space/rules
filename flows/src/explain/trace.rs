@@ -1,36 +1,24 @@
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::Step;
-use crate::Plan;
 
-/// Only explained runs allocate a log. No guard crosses a callback or await.
+/// Shared by in-flight siblings. No guard crosses a callback or an await.
 #[derive(Default)]
-pub(crate) struct Trace(Mutex<Vec<(usize, usize)>>);
+pub(crate) struct Trace(Mutex<Vec<Step>>);
 
 impl Trace {
-    pub(crate) fn start(&self, node: usize, step: usize) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((step, node));
+    pub(crate) fn start(&self, node: &Arc<str>, step: usize) {
+        let mut steps = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        steps.push(Step {
+            node: Arc::clone(node),
+            step,
+        });
     }
 
-    pub(crate) fn finish(self, plan: &Plan) -> Vec<Step> {
-        let mut calls = self.0.into_inner().unwrap_or_else(PoisonError::into_inner);
-        calls.sort_unstable_by_key(|&(step, _)| step);
-        let mut names = HashMap::new();
-        calls
-            .into_iter()
-            .map(|(step, index)| {
-                let name = names
-                    .entry(index)
-                    .or_insert_with(|| Arc::from(plan.nodes[index].id.as_str()));
-                Step {
-                    node: Arc::clone(name),
-                    step,
-                }
-            })
-            .collect()
+    pub(crate) fn finish(self) -> Vec<Step> {
+        let mut steps = self.0.into_inner().unwrap_or_else(PoisonError::into_inner);
+        // Sibling futures may start in a different order from dispatch.
+        steps.sort_unstable_by_key(|call| call.step);
+        steps
     }
 }

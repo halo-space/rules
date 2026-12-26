@@ -1,8 +1,10 @@
+mod bindings;
 mod command;
 pub(crate) mod compiled;
 mod decision;
 pub(crate) mod deps;
 mod event;
+mod fact;
 mod matched;
 mod mode;
 mod payloads;
@@ -12,10 +14,12 @@ pub(crate) mod raw;
 pub(crate) mod typed;
 mod update;
 
+pub(crate) use bindings::Bindings;
 pub use command::Command;
 pub(crate) use compiled::Compiled;
 pub use decision::Decision;
 pub use event::Event;
+pub use fact::Fact;
 pub use matched::{FactRef, Matched};
 pub use mode::Mode;
 pub(crate) use payloads::Payloads;

@@ -2,8 +2,9 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use flows::{
-    BoxFuture, Component, Error, Factory, Message, Outcome, Plan, Registry, Route, Runner,
-    decision, error::Code, flow::Context,
+    Component, Error, Factory, Message, Outcome, Registry, Route, Runner, decision,
+    error::Code,
+    flow::{BoxFuture, Node},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,7 +36,7 @@ impl Component for Report {
         &[]
     }
 
-    fn execute<'a>(&'a self, _context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, _context: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             println!("{}", self.label);
             println!(
@@ -53,7 +54,7 @@ fn main() -> Result<(), Box<dyn StdError>> {
     decision::register(&mut registry)?;
     registry.register("report", Build)?;
 
-    let plan = Plan::from_json(
+    let runner = Runner::build(
         r#"{
             "id":"order_review",
             "strict":true,
@@ -87,7 +88,7 @@ fn main() -> Result<(), Box<dyn StdError>> {
         "id":"order-1",
         "data":{"amount":12000}
     }]));
-    let output = pollster::block_on(Runner::new(plan).run(facts))?;
+    let output = pollster::block_on(runner.run(facts))?;
 
     assert_eq!(output.completions()[0].node(), "review");
     Ok(())

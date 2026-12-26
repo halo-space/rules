@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use flows::{Context, error::Code, run::Cancellation};
+use flows::{error::Code, run::Cancellation};
 use pollster::block_on;
 
 use super::*;
@@ -15,11 +15,11 @@ fn out_of_order_branches_dispatch_in_fifo_order() -> Result<(), Error> {
 
     let probe = Arc::new(Probe::default());
     let runner = fan(probe.registry()?, Limits::default())?;
-    let output = block_on(runner.run_with_options(Context::new(), Message::new(1), options(2)))?;
+    let output = block_on(runner.run_with(Message::new(1), options(2)))?;
     assert_eq!(probe.peak(), 2);
     assert_eq!(probe.done(), [3, 2, 4]);
     assert_eq!(output, expected);
-    assert_eq!(output.steps(), 7);
+    assert_eq!(output.stats().steps, 7);
     assert_eq!(
         output.completions()[0].message().payload(),
         &json!(["a", 2, 1])
@@ -41,8 +41,7 @@ fn admitted_peers_settle_and_the_first_logical_error_wins() -> Result<(), Error>
     })?;
     registry.bind("end", [], |_, _| panic!("no downstream work"))?;
     let runner = fan(registry, Limits::default())?;
-    let error = block_on(runner.run_with_options(Context::new(), Message::new(1), options(2)))
-        .expect_err("both failed");
+    let error = block_on(runner.run_with(Message::new(1), options(2))).expect_err("both failed");
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(2));
     assert_eq!(probe.done(), [3, 2]);
@@ -63,12 +62,8 @@ fn cancellation_before_a_peer_starts_prevents_its_call_and_dispatch() -> Result<
     })?;
     registry.bind("end", [], |_, _| panic!("no downstream work"))?;
     let runner = fan(registry, Limits::default())?;
-    let error = block_on(runner.run_with_options(
-        Context::new(),
-        Message::new(1),
-        options(3).with_cancellation(token),
-    ))
-    .expect_err("cancelled");
+    let error = block_on(runner.run_with(Message::new(1), options(3).with_cancellation(token)))
+        .expect_err("cancelled");
     assert_eq!(error.code(), Code::Cancelled);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(error.node(), Some("a"));
@@ -78,16 +73,11 @@ fn cancellation_before_a_peer_starts_prevents_its_call_and_dispatch() -> Result<
 #[test]
 fn admission_checks_width_deadline_and_remaining_steps() -> Result<(), Error> {
     let probe = Arc::new(Probe::default());
-    let limits = Limits {
-        max_steps: 3,
-        max_concurrency: 3,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.run.max_steps = 3;
+    limits.run.max_concurrency = 3;
     let runner = fan(probe.registry()?, limits)?;
-    let run = |options| {
-        block_on(runner.run_with_options(Context::new(), Message::new(1), options))
-            .expect_err("blocked")
-    };
+    let run = |options| block_on(runner.run_with(Message::new(1), options)).expect_err("blocked");
     let error = run(options(4));
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), None);
@@ -109,13 +99,11 @@ fn staging_budget_is_checked_before_any_dispatch() -> Result<(), Error> {
     let bytes = serde_json::to_vec(&Message::new(1))
         .expect("valid input")
         .len();
-    let limits = Limits {
-        max_buffer_bytes: 3 * bytes,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.run.max_buffer_bytes = 3 * bytes;
     let runner = fan(probe.registry()?, limits)?;
-    let error = block_on(runner.run_with_options(Context::new(), Message::new(1), options(3)))
-        .expect_err("group too large");
+    let error =
+        block_on(runner.run_with(Message::new(1), options(3))).expect_err("group too large");
     assert!(error.message().contains("staged bytes"));
     assert_eq!(error.node(), Some("a"));
     assert_eq!(error.step(), Some(2));
@@ -138,14 +126,11 @@ fn later_inputs_remain_charged_until_fifo_dispatch() -> Result<(), Error> {
     registry.bind("end", [], |_, _| panic!("no downstream work"))?;
     let input = Message::new("12345");
     let bytes = serde_json::to_vec(&input).expect("valid input").len();
-    let limits = Limits {
-        max_buffer_bytes: 3 * bytes,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.run.max_buffer_bytes = 3 * bytes;
     let runner = fan(registry, limits)?;
     let serial = block_on(runner.run(input.clone())).expect_err("one extra byte");
-    let parallel = block_on(runner.run_with_options(Context::new(), input, options(3)))
-        .expect_err("one extra byte");
+    let parallel = block_on(runner.run_with(input, options(3))).expect_err("one extra byte");
     assert_eq!(serial, parallel);
     assert_eq!(parallel.node(), Some("a"));
     assert!(parallel.message().contains("buffer bytes"));
@@ -164,13 +149,10 @@ fn combined_staging_overflow_precedes_an_individual_error() -> Result<(), Error>
         })
     })?;
     registry.bind("end", [], |_, _| panic!("no downstream work"))?;
-    let limits = Limits {
-        max_buffer_bytes: 100,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.run.max_buffer_bytes = 100;
     let runner = fan(registry, limits)?;
-    let error = block_on(runner.run_with_options(Context::new(), Message::new(1), options(3)))
-        .expect_err("overflow");
+    let error = block_on(runner.run_with(Message::new(1), options(3))).expect_err("overflow");
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.node(), Some("a"));
     assert!(error.message().contains("staged bytes"));
@@ -194,8 +176,8 @@ fn fast_success_does_not_admit_more_calls_before_a_slow_failure() -> Result<(), 
     })?;
     registry.bind("end", [], |_, _| panic!("downstream must not start"))?;
     let runner = fan(registry, Limits::default())?;
-    let error = block_on(runner.run_with_options(Context::new(), Message::new(1), options(2)))
-        .expect_err("group must fail");
+    let error =
+        block_on(runner.run_with(Message::new(1), options(2))).expect_err("group must fail");
     assert_eq!((error.node(), error.step()), (Some("b"), Some(3)));
     assert_eq!(*starts.lock().expect("start log"), [2, 3]);
     Ok(())

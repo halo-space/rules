@@ -1,7 +1,7 @@
 use std::error::Error;
 
-use rules::observer::Event;
-use rules::{Collector, Engine, Fact};
+use rules::observer::{Collector, Event};
+use rules::{Engine, Fact};
 use serde_json::json;
 
 const RULES: &str = r#"
@@ -25,7 +25,7 @@ const RULES: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let engine = Engine::from_json(RULES)?;
+    let engine = Engine::build(RULES)?;
     let mut collector = Collector::new();
     let decision = engine.execute_with_observer(
         Fact::new("order", "order-1", json!({"amount": 12_000})),

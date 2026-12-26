@@ -3,8 +3,8 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::Registry;
-use crate::flow::Context;
-use crate::{BoxFuture, Component, Error, Factory, Message, Route, error::Code};
+use crate::flow::{BoxFuture, Node};
+use crate::{Component, Error, Factory, Message, Route, error::Code};
 
 impl Registry {
     /// Binds an async handler shared by all nodes of this kind.
@@ -23,7 +23,7 @@ impl Registry {
         call: F,
     ) -> Result<(), Error>
     where
-        F: for<'ctx> Fn(&'ctx Context<'ctx>, Message) -> BoxFuture<'ctx> + Send + Sync + 'static,
+        F: for<'ctx> Fn(&'ctx Node<'ctx>, Message) -> BoxFuture<'ctx> + Send + Sync + 'static,
     {
         let routes = routes
             .into_iter()
@@ -54,13 +54,13 @@ struct Handler<F> {
 
 impl<F> Component for Handler<F>
 where
-    F: for<'a> Fn(&'a Context<'a>, Message) -> BoxFuture<'a> + Send + Sync,
+    F: for<'a> Fn(&'a Node<'a>, Message) -> BoxFuture<'a> + Send + Sync,
 {
     fn routes(&self) -> &[Route] {
         &self.routes
     }
 
-    fn execute<'a>(&'a self, context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, context: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
         (self.call)(context, message)
     }
 }

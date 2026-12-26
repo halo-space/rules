@@ -1,6 +1,7 @@
 use serde_json::Value;
 
-use crate::error::{Code, Error};
+use crate::Error;
+use crate::error::Code;
 
 pub(super) fn as_bool(value: &Value) -> Result<bool, Error> {
     value

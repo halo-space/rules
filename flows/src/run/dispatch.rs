@@ -15,7 +15,7 @@ pub(super) fn apply(
     let emissions = match outcome {
         Outcome::Complete(message) => {
             buffer.complete(Completion::Complete {
-                node: node.id.clone(),
+                node: node.id.to_string(),
                 message,
             })?;
             return Ok(0);
@@ -40,7 +40,7 @@ pub(super) fn apply(
         match targets.as_slice().split_last() {
             Some((&last, others)) => buffer.enqueue(source, step, others, last, message)?,
             None => buffer.complete(Completion::Unhandled {
-                node: node.id.clone(),
+                node: node.id.to_string(),
                 route,
                 message,
             })?,

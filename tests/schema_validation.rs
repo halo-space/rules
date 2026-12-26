@@ -13,9 +13,9 @@ fn misspelled_when_is_rejected_instead_of_becoming_unconditional() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("unknown field must fail");
+    let error = Engine::build(input).expect_err("unknown field must fail");
 
-    assert_eq!(error.code(), &Code::InvalidSchema);
+    assert_eq!(error.code(), Code::InvalidSchema);
 }
 
 #[test]
@@ -40,9 +40,9 @@ fn old_scope_field_names_are_rejected() {
     ];
 
     for input in inputs {
-        let error = Engine::from_json(input.to_string())
+        let error = Engine::build(input.to_string())
             .expect_err("old scope field names must fail schema validation");
-        assert_eq!(error.code(), &Code::InvalidSchema);
+        assert_eq!(error.code(), Code::InvalidSchema);
     }
 }
 
@@ -77,9 +77,9 @@ fn old_rule_field_names_are_rejected() {
     ];
 
     for input in inputs {
-        let error = Engine::from_json(input.to_string())
+        let error = Engine::build(input.to_string())
             .expect_err("old rule field names must fail schema validation");
-        assert_eq!(error.code(), &Code::InvalidSchema);
+        assert_eq!(error.code(), Code::InvalidSchema);
     }
 }
 
@@ -113,8 +113,8 @@ fn duplicate_json_object_keys_are_rejected_before_overwrite() {
     ];
 
     for input in inputs {
-        let error = Engine::from_json(input).expect_err("duplicate key must fail");
-        assert_eq!(error.code(), &Code::InvalidSchema);
+        let error = Engine::build(input).expect_err("duplicate key must fail");
+        assert_eq!(error.code(), Code::InvalidSchema);
         assert!(error.message().contains("duplicate JSON object key"));
     }
 }
@@ -151,10 +151,10 @@ fn optional_non_null_fields_reject_explicit_null() {
     cases.push(("Invoke.args".to_owned(), invoke));
 
     for (field, input) in cases {
-        let error = Engine::from_json(input.to_string())
+        let error = Engine::build(input.to_string())
             .expect_err("explicit null must not become a missing field");
 
-        assert_eq!(error.code(), &Code::InvalidSchema, "field: {field}");
+        assert_eq!(error.code(), Code::InvalidSchema, "field: {field}");
     }
 }
 
@@ -164,7 +164,7 @@ fn omitted_fields_and_nullable_reserved_groups_remain_valid() {
     input["rules"][0]["agendaGroup"] = Value::Null;
     input["rules"][0]["activationGroup"] = Value::Null;
 
-    let decision = Engine::from_json(input.to_string())
+    let decision = Engine::build(input.to_string())
         .expect("omitted defaults and nullable groups should compile")
         .execute(Fact::new("value", "value-1", json!({})))
         .expect("default one mode should execute");
@@ -201,8 +201,8 @@ fn pattern_bindings_must_be_expression_identifiers() {
             "#
         );
 
-        let error = Engine::from_json(input).expect_err("invalid binding must fail");
-        assert_eq!(error.code(), &Code::InvalidSchema);
+        let error = Engine::build(input).expect_err("invalid binding must fail");
+        assert_eq!(error.code(), Code::InvalidSchema);
         assert_eq!(error.rule_id(), Some("rule"));
         assert!(error.message().contains("invalid pattern binding"));
     }
@@ -220,9 +220,9 @@ fn empty_when_is_rejected() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("empty when must fail");
+    let error = Engine::build(input).expect_err("empty when must fail");
 
-    assert_eq!(error.code(), &Code::InvalidSchema);
+    assert_eq!(error.code(), Code::InvalidSchema);
     assert_eq!(error.rule_id(), Some("unconditional"));
 }
 
@@ -245,7 +245,7 @@ fn disabled_rule_does_not_match_or_execute_actions() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new("order", "order-1", json!({ "status": "new" })))
         .expect("execution should succeed");
@@ -271,9 +271,9 @@ fn disabled_rule_is_still_fully_validated() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("disabled rules must remain valid");
+    let error = Engine::build(input).expect_err("disabled rules must remain valid");
 
-    assert_eq!(error.code(), &Code::UnknownPatternReference);
+    assert_eq!(error.code(), Code::UnknownPatternReference);
 }
 
 #[test]
@@ -294,9 +294,9 @@ fn unknown_expression_reference_is_rejected() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("unknown reference must fail");
+    let error = Engine::build(input).expect_err("unknown reference must fail");
 
-    assert_eq!(error.code(), &Code::UnknownPatternReference);
+    assert_eq!(error.code(), Code::UnknownPatternReference);
     assert_eq!(error.rule_id(), Some("typo"));
 }
 
@@ -323,8 +323,8 @@ fn multiple_unknown_references_report_the_first_source_occurrence() {
     "#;
 
     for _ in 0..16 {
-        let error = Engine::from_json(input).expect_err("unknown references must fail");
-        assert_eq!(error.code(), &Code::UnknownPatternReference);
+        let error = Engine::build(input).expect_err("unknown references must fail");
+        assert_eq!(error.code(), Code::UnknownPatternReference);
         assert!(error.message().contains("`z`"));
     }
 }
@@ -352,9 +352,9 @@ fn reference_to_later_pattern_is_rejected() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("forward reference must fail");
+    let error = Engine::build(input).expect_err("forward reference must fail");
 
-    assert_eq!(error.code(), &Code::UnknownPatternReference);
+    assert_eq!(error.code(), Code::UnknownPatternReference);
 }
 
 #[test]
@@ -380,7 +380,7 @@ fn previous_pattern_can_be_used_for_join() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("join should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({ "level": "vip" })),
@@ -417,16 +417,16 @@ fn unsupported_version_and_mode_are_rejected() {
     "#;
 
     assert_eq!(
-        Engine::from_json(version)
+        Engine::build(version)
             .expect_err("unknown version must fail")
             .code(),
-        &Code::InvalidSchema
+        Code::InvalidSchema
     );
     assert_eq!(
-        Engine::from_json(mode)
+        Engine::build(mode)
             .expect_err("stateful mode must fail")
             .code(),
-        &Code::InvalidSchema
+        Code::InvalidSchema
     );
 }
 
@@ -452,9 +452,9 @@ fn malformed_template_is_rejected_during_compilation() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("template must compile eagerly");
+    let error = Engine::build(input).expect_err("template must compile eagerly");
 
-    assert_eq!(error.code(), &Code::InvalidSchema);
+    assert_eq!(error.code(), Code::InvalidSchema);
     assert_eq!(error.rule_id(), Some("bad_template"));
 }
 
@@ -478,9 +478,9 @@ fn stray_template_closing_delimiter_before_expression_is_rejected() {
     }
     "#;
 
-    let error = Engine::from_json(input).expect_err("stray closing delimiter must fail");
+    let error = Engine::build(input).expect_err("stray closing delimiter must fail");
 
-    assert_eq!(error.code(), &Code::InvalidSchema);
+    assert_eq!(error.code(), Code::InvalidSchema);
     assert_eq!(error.rule_id(), Some("bad_template_closing"));
     assert!(
         error

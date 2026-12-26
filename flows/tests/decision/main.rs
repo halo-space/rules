@@ -8,8 +8,8 @@ use errors::cause;
 use std::sync::Arc;
 
 use flows::{
-    BoxFuture, Component, Error, Factory, Message, Outcome, Plan, Registry, Route, Runner,
-    decision, flow::Context,
+    Component, Error, Factory, Message, Outcome, Registry, Route, Runner, decision,
+    flow::{BoxFuture, Node},
 };
 use serde_json::{Value, json};
 
@@ -28,18 +28,18 @@ impl Component for Sink {
         &[]
     }
 
-    fn execute<'a>(&'a self, _context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, _context: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move { Ok(Outcome::Complete(message)) })
     }
 }
 
-fn plan() -> Plan {
+fn runner() -> Runner {
     let mut registry = Registry::new();
     decision::register(&mut registry).expect("decision registration should succeed");
     registry
         .register("sink", Complete)
         .expect("sink registration should succeed");
-    Plan::from_json(
+    Runner::build(
         r#"{
             "id":"route_order",
             "entry":"check",
@@ -80,8 +80,7 @@ fn facts(amount: i64) -> Message {
 
 #[test]
 fn decision_routes_matched_output() {
-    let output = pollster::block_on(Runner::new(plan()).run(facts(150)))
-        .expect("matched decision should run");
+    let output = pollster::block_on(runner().run(facts(150))).expect("matched decision should run");
 
     assert_eq!(output.completions()[0].node(), "accepted");
     assert_eq!(
@@ -92,8 +91,8 @@ fn decision_routes_matched_output() {
 
 #[test]
 fn decision_routes_unmatched_output() {
-    let output = pollster::block_on(Runner::new(plan()).run(facts(20)))
-        .expect("unmatched decision should run");
+    let output =
+        pollster::block_on(runner().run(facts(20))).expect("unmatched decision should run");
 
     assert_eq!(output.completions()[0].node(), "ignored");
     assert_eq!(
@@ -104,7 +103,7 @@ fn decision_routes_unmatched_output() {
 
 #[test]
 fn invalid_decision_input_reports_the_node() {
-    let error = pollster::block_on(Runner::new(plan()).run(Message::new(json!({"bad":true}))))
+    let error = pollster::block_on(runner().run(Message::new(json!({"bad":true}))))
         .expect_err("invalid Fact payload should fail");
 
     assert!(error.message().contains("node 'check'"));

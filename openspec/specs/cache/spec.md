@@ -7,14 +7,17 @@ leakage or implicit process-global behavior.
 ## Requirements
 ### Requirement: cache ownership is explicit
 
-The engine SHALL use a caller-provided `Cache` only when constructed through
-the cached construction API and SHALL NOT use process-global cache state.
+Only Compiler::compile_cached SHALL consult a caller-provided Cache. No process-global cache is permitted. Compilers with registered host functions SHALL bypass both lookup and publication for all definitions.
 
-#### Scenario: uncached construction remains independent
+#### Scenario: Uncached construction remains independent
 
-- GIVEN valid JSON Rule IR
-- WHEN two engines are built with `Engine::from_json`
-- THEN both are compiled without consulting a `Cache`
+- **WHEN** a caller uses Engine::build, Compiler::validate or Compiler::compile
+- **THEN** no cache is consulted
+
+#### Scenario: Host registrations cannot leak
+
+- **WHEN** two compilers bind different callbacks with the same name and use the same cache
+- **THEN** each engine uses its own callback and the cache contents and recency remain unchanged
 
 ### Requirement: equivalent JSON shares a Plan
 
@@ -90,3 +93,15 @@ The cache SHALL bound total estimated bytes and entry count atomically. Each est
 
 - **WHEN** concurrent callers insert or reuse equivalent entries
 - **THEN** each retained key is charged once and neither bound is exceeded
+
+### Requirement: Cache can be fully invalidated
+
+`rules::Cache` SHALL expose a clear operation that removes all entries and
+resets its estimated byte count. The operation SHALL not affect Engine or Plan
+instances that already own an `Arc` to a cached plan.
+
+#### Scenario: Clear after a version switch
+
+- **WHEN** a host clears the old cache after activating a new definition
+- **THEN** `len()` is zero, `is_empty()` is true and `bytes()` is zero
+- **AND** an Engine built before the clear can still execute

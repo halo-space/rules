@@ -3,23 +3,18 @@ use crate::Fact;
 mod types;
 use types::Types;
 
-#[cfg(any(test, feature = "internal-bench"))]
-mod slots;
-#[cfg(any(test, feature = "internal-bench"))]
-pub(super) use slots::{ReplaceError, Slots, Stored};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct FactHandle(usize);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct FactHandle(usize);
 
 /// Input order is stable for the whole execution. Assignments only edit data.
 #[derive(Debug)]
-pub(crate) struct Memory {
+pub(super) struct Memory {
     facts: Vec<Fact>,
     types: Types,
 }
 
 impl Memory {
-    pub(crate) fn new(facts: Vec<Fact>) -> Self {
+    pub(super) fn new(facts: Vec<Fact>) -> Self {
         let mut types = Types::default();
         for (index, fact) in facts.iter().enumerate() {
             types.push(&fact.fact_type, FactHandle(index));
@@ -27,19 +22,19 @@ impl Memory {
         Self { facts, types }
     }
 
-    pub(crate) fn fact(&self, handle: FactHandle) -> Option<&Fact> {
+    pub(super) fn fact(&self, handle: FactHandle) -> Option<&Fact> {
         self.facts.get(handle.0)
     }
 
-    pub(crate) fn fact_mut(&mut self, handle: FactHandle) -> Option<&mut Fact> {
+    pub(super) fn fact_mut(&mut self, handle: FactHandle) -> Option<&mut Fact> {
         self.facts.get_mut(handle.0)
     }
 
-    pub(crate) fn candidate_handles(&self, kind: &str) -> &[FactHandle] {
+    pub(super) fn candidate_handles(&self, kind: &str) -> &[FactHandle] {
         self.types.get(kind)
     }
 
-    pub(crate) fn into_facts(self) -> Vec<Fact> {
+    pub(super) fn into_facts(self) -> Vec<Fact> {
         self.facts
     }
 }
@@ -85,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn slot_storage() {
+    fn reuses_input() {
         let facts: Vec<_> = (0..4096)
             .map(|i| Fact::new("order", i.to_string(), json!({})))
             .collect();
@@ -94,7 +89,7 @@ mod tests {
         let memory = Memory::new(facts);
         assert_eq!(memory.facts.as_ptr(), address);
         println!(
-            "fact_size={} slots={} revisions=0",
+            "fact_size={} input_bytes={}",
             size_of::<Fact>(),
             capacity * size_of::<Fact>()
         );

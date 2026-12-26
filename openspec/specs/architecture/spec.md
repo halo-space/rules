@@ -131,84 +131,10 @@ Decision, JSON Rule IR, or the primary Engine API.
 
 #### Scenario: existing caller executes rules
 
-- GIVEN a caller uses Engine::from_json(rule_json)?.execute(facts)?
+- GIVEN a caller uses Engine::build(rule_json)?.execute(facts)?
 - WHEN the handle-based matcher runs
 - THEN the caller observes the same public Decision shape
 - AND no handle field is serialized
-
-### Requirement: candidate index and state have separate owners
-
-The test-only incremental matcher Index SHALL own only immutable ordered
-rule-local Pattern paths, while State SHALL own Facts, handles, candidate evaluation results,
-quantified frontiers, and Hits.
-
-#### Scenario: two states use one index
-
-- GIVEN one compiled incremental Index
-- WHEN two States insert different Facts
-- THEN they share only the immutable Index
-- AND their handles, evaluations, and snapshots remain isolated
-
-### Requirement: unsupported shapes are rejected explicitly
-
-Incremental Index compilation SHALL reject malformed empty paths without
-invoking the scan matcher as a fallback, while supporting one or more Patterns
-using mode one, exists, or not.
-
-#### Scenario: quantified path is compiled
-
-- GIVEN a Rule contains one, exists, and not Patterns
-- WHEN incremental Index compilation is attempted
-- THEN it succeeds with mode retained in each ordered Pattern stage
-- AND no scan fallback is invoked
-
-### Requirement: incremental matcher remains non-production
-
-M9.4.4 SHALL keep the incremental matcher crate-internal and test-only and SHALL
-NOT change Engine::execute or add runtime backend selection.
-
-#### Scenario: existing Engine executes
-
-- GIVEN an application calls Engine::execute
-- WHEN M9.4.4 is present
-- THEN the existing scan matcher remains the production path
-- AND no incremental configuration is visible to the caller
-
-### Requirement: ordered rule paths preserve Pattern order
-
-The incremental Index SHALL preserve Rule and Pattern source order in immutable
-rule-local paths.
-
-#### Scenario: three Patterns are compiled
-
-- GIVEN a Rule contains three mode-one Patterns
-- WHEN its Index is compiled
-- THEN propagation stages are ordered Pattern zero, one, and two
-- AND terminal metadata remains associated with the source Rule
-
-### Requirement: prefix state is execution-owned
-
-State SHALL own candidate, bound-prefix, and quantified-frontier evaluation
-results and SHALL NOT store them in Index or Plan.
-
-#### Scenario: two States share one index
-
-- GIVEN one Index is used by two States
-- WHEN different Fact sets are inserted
-- THEN prefix results and terminal matches remain isolated
-- AND the Index contains no FactHandle or Fact-derived result
-
-### Requirement: quantified state is execution-owned
-
-Quantified frontier cursors, witnesses, failures, and candidate results SHALL
-belong to State and SHALL NOT be stored in Index, Plan, Engine, or Plan Cache.
-
-#### Scenario: two States share quantified paths
-
-- GIVEN one Index containing an exists Pattern
-- WHEN two States insert different candidate Facts
-- THEN each State has independent frontier and witness state
-- AND the immutable Index contains no FactHandle or Fact-derived result
 
 ### Requirement: quantified candidates remain unbound
 
@@ -314,12 +240,12 @@ The workspace SHALL verify local dependencies, the documented registry release a
 
 ### Requirement: Independent scan storage
 
-Ordinary execution SHALL reuse its dense input vector and SHALL NOT hold revisions, tombstones or incremental-only configuration. The experimental matcher SHALL keep revision overflow protection, stable handles and rollback with private bounds for evaluations, frontiers and dependencies.
+Execution SHALL reuse the dense fact vector with execution-local type and equality indexes. The crate SHALL have one stateless matcher and no revision slots, cross-run mutation state or internal benchmark backend.
 
-#### Scenario: Independent memory
+#### Scenario: Reuse an engine
 
-- **WHEN** the same facts are used for a scan and an incremental replay
-- **THEN** the scan preserves input order without allocating revision slots and the replay retains the original mutation limits
+- **WHEN** an engine processes two different inputs in sequence
+- **THEN** only the compiled plan and configuration are reused and each input retains its own order
 
 ### Requirement: Runtime ownership
 
@@ -352,11 +278,11 @@ be `rules::Update` and `rules::Command`. Replaced names SHALL have no aliases.
 
 ### Requirement: Public API has one owner per responsibility
 
-The published rules crate SHALL expose rule execution, facts, decision records, errors and observation through intentional modules. The published Flow crate SHALL expose graph construction, component registration, message execution, run controls and output through intentional modules. Implementation helpers SHALL remain private.
+The published rules crate SHALL expose rule execution, facts, decision records, errors and observation through intentional modules. The published Flow crate SHALL expose graph construction, component registration, message execution, run controls and output through intentional modules. Flow Plan SHALL be internal. Registry SHALL own component registration and Runner SHALL be the public handle to the compiled graph.
 
 #### Scenario: External consumer uses the documented surface
 
-- **WHEN** an independent crate uses a Fact, Engine, Decision, Command, Update, error::Code, fact::Input, Plan, Registry and Runner
+- **WHEN** an independent crate uses a Fact, Engine, Decision, Command, Update, error::Code, fact::Input, Registry, Runner and run::Input
 - **THEN** it compiles without importing implementation modules
 - **AND** internal matcher, compiler and scheduler modules are not required
 
@@ -369,3 +295,115 @@ The rules and Flow crates SHALL expose statistics through `rules::Stats` and `fl
 - **WHEN** an independent crate reads `Decision::stats` or `Output::stats`
 - **THEN** it can import the type from the crate root
 - **AND** it does not need a second public module path for the same type
+
+### Requirement: Capability documentation has one current source
+
+The repository SHALL maintain one capability matrix that identifies supported
+public APIs, host-owned responsibilities and planned capabilities. Architecture
+and release documentation SHALL link to that matrix and SHALL not contradict
+its current-support entries.
+
+#### Scenario: A consumer checks a published capability
+
+- **WHEN** a consumer reads the release documentation and follows the
+  capability matrix
+- **THEN** the matrix identifies the owning crate, public entry point and
+  supported boundary for that capability
+
+#### Scenario: A maintainer reviews the runtime boundary
+
+- **WHEN** the architecture documentation describes a runtime feature
+- **THEN** it agrees with the matrix about whether the feature is supported,
+  host-owned or planned
+
+### Requirement: Historical and planned scope stay distinct
+
+The documentation SHALL label historical migration notes separately from the
+current capability matrix. It SHALL identify internal experimental facilities
+and SHALL not present host-owned persistence, retry, idempotency, messaging,
+storage or monitoring as framework capabilities.
+
+#### Scenario: An unsupported feature is evaluated
+
+- **WHEN** a reader looks for DSL, stateful memory, Rete, editor or hot-update
+  support
+- **THEN** the documentation marks it as planned or outside the core boundary
+  without implying that a public API exists
+
+### Requirement: Plan switching is immutable and host-coordinated
+
+The repository SHALL document that version switching builds a new immutable
+Engine or Runner, activates it for new requests through a host-owned handle,
+and lets already admitted requests finish with their original plan. The
+framework SHALL not mutate an active Plan or provide a global plan registry.
+
+#### Scenario: A host activates a new rule version
+
+- **WHEN** the new definition builds and validates successfully
+- **THEN** the host can atomically publish the new Engine for new requests
+- **AND** requests already holding the old Engine continue using the old plan
+
+### Requirement: Cache invalidation has explicit semantics
+
+The rules Cache SHALL provide a full clear operation. Clearing a Cache SHALL
+remove cached entries and reset its byte accounting without invalidating
+Engine or Plan instances that already own their plan. A host requiring
+selective invalidation SHALL replace its caller-owned Cache instance.
+
+#### Scenario: A host clears an old cache
+
+- **WHEN** the host calls `Cache::clear`
+- **THEN** the cache is empty and reports zero cached bytes
+- **AND** an existing Engine remains executable
+
+### Requirement: Old plans have a drain boundary
+
+The lifecycle contract SHALL assign request admission, active-handle swapping,
+cancellation and draining to the host. The framework SHALL keep plan execution
+local and SHALL not infer that a cache clear or version swap cancels old work.
+
+#### Scenario: Old work is drained after a swap
+
+- **WHEN** the host stops admitting requests to the old handle
+- **THEN** it waits for admitted work to finish or applies its own cancellation
+  policy before releasing the old handle
+
+### Requirement: Current documentation and historical evidence
+
+The documentation index SHALL direct readers to one maintained reference for
+each contract. Runtime internals SHALL cross-reference public contracts and
+host responsibilities. The project SHALL distinguish workspace behavior from
+released examples and label historical designs, proposals and measurements
+separately from supported usage.
+
+#### Scenario: A reader finds an earlier plan
+
+- **WHEN** a reader opens a superseded design or unimplemented proposal
+- **THEN** it identifies its historical status and links to the current scope
+- **AND** a reader can locate the corresponding current contract from the index
+
+#### Scenario: Work continues across review rounds
+
+- **WHEN** a previous issue is carried into the active review
+- **THEN** the historical record preserves its original identifier and evidence
+- **AND** only the current issue list tracks remaining work
+
+### Requirement: Dependencies follow build roles
+
+The two libraries SHALL keep benchmarking, timer-runtime and test-executor
+dependencies outside normal builds. Tracing SHALL remain opt-in and its adapter
+SHALL work without the tracing attribute macros. The workspace SHALL keep the
+consumer and resource measurement projects independently buildable and outside
+the set of published packages.
+
+#### Scenario: A library is built without development targets
+
+- **WHEN** the host resolves the default rules or Flow library
+- **THEN** the normal and build edges contain no benchmark harness, host executor or optional tracing adapter dependencies
+- **AND** enabling the rules tracing feature adds event support without requiring the attribute macro crate
+
+#### Scenario: A maintainer verifies development and host targets
+
+- **WHEN** the workspace tests, benchmarks and independent host tools run
+- **THEN** benchmark timing and cancellation checks work with the intended features
+- **AND** the independent clients still resolve the expected packages and resource report schema

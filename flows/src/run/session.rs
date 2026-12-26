@@ -5,7 +5,7 @@ use super::{dispatch, group};
 use crate::explain::Trace;
 use crate::limits::checked_add;
 use crate::observer::Call;
-use crate::{Context, Error, Message, Output, Plan, Stats};
+use crate::{Error, Message, Output, Plan, Stats, Vars};
 
 pub(super) enum Mode<'a> {
     Single,
@@ -24,7 +24,7 @@ impl Mode<'_> {
 
 pub(super) struct Session<'a> {
     pub(super) plan: &'a Plan,
-    pub(super) context: &'a Context,
+    pub(super) vars: &'a Vars,
     pub(super) options: &'a Options,
     pub(super) mode: Mode<'a>,
 }
@@ -32,24 +32,30 @@ pub(super) struct Session<'a> {
 impl<'a> Session<'a> {
     pub(super) fn new(
         plan: &'a Plan,
-        context: &'a Context,
+        vars: &'a Vars,
         options: &'a Options,
         mode: Mode<'a>,
     ) -> Self {
         Self {
             plan,
-            context,
+            vars,
             options,
             mode,
         }
     }
 
-    pub(super) fn call(&self, source: usize, step: usize) -> Call<'_> {
-        Call {
+    pub(super) fn observation(
+        &self,
+        source: usize,
+        step: usize,
+    ) -> Option<(&dyn crate::Observer, Call<'_>)> {
+        let observer = self.options.observer.as_deref()?;
+        let call = Call {
             item: self.mode.item(),
             node: &self.plan.nodes[source].id,
             step,
-        }
+        };
+        Some((observer, call))
     }
 
     pub(super) async fn run(&self, message: Message) -> Result<Output, Error> {
@@ -64,12 +70,10 @@ impl<'a> Session<'a> {
         } else {
             self.options.width(&self.plan.limits)?
         };
-        let entry = &self.plan.nodes[self.plan.entry];
-        let mut buffer = Buffer::new(self.plan, message)
-            .map_err(|error| error.with_context(&entry.id, Some(1)))?;
+        let (mut buffer, mut first) = Buffer::start(self.plan, message)?;
         let mut stats = Stats::default();
         let max = self.plan.limits.max_steps;
-        while let Some(first) = buffer.pop() {
+        loop {
             let next = stats.steps.saturating_add(1);
             let node = &self.plan.nodes[first.node];
             self.options.check(&node.id, next)?;
@@ -85,6 +89,10 @@ impl<'a> Session<'a> {
                     self.commit(reply, &mut stats, &mut buffer)?;
                 }
             }
+            let Some(work) = buffer.pop() else {
+                break;
+            };
+            first = work;
         }
         let completions = buffer.finish()?;
         stats.completions = completions.len();
@@ -107,9 +115,10 @@ impl<'a> Session<'a> {
         let outcome = result.map_err(|error| error.with_context(&node.id, Some(step)))?;
         self.options.check(&node.id, step)?;
         buffer.release(bytes);
+        let observation = self.observation(source, step);
         let emits = dispatch::apply(source, step, node, outcome, buffer, |route, targets| {
-            if let Some(observer) = &self.options.observer {
-                observer.on_route(self.call(source, step), route, targets);
+            if let Some((observer, call)) = observation {
+                observer.on_route(call, route, targets);
             }
         })
         .map_err(|error| {

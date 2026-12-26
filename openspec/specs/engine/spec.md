@@ -4,23 +4,22 @@
 
 Define the primary Engine construction and execution contract for Canonical
 JSON Rule IR and Facts.
-
 ## Requirements
 ### Requirement: Engine can be built from JSON Rule IR
 
-The library SHALL provide `Engine::from_json(input)` as the primary public
+The library SHALL provide `Engine::build(input)` as the primary public
 constructor for JSON Rule IR.
 
 #### Scenario: valid JSON rule set
 
 - GIVEN a JSON Rule IR document with a schema version, id, and rules array
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN it returns an `Engine`
 
 #### Scenario: invalid JSON
 
 - GIVEN a syntactically invalid JSON document
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN it returns an error with code `InvalidJson`
 
 ### Requirement: Engine can execute facts
@@ -44,7 +43,7 @@ The compiler SHALL reject duplicate rule ids in one JSON Rule IR document.
 #### Scenario: duplicate rule id
 
 - GIVEN a JSON Rule IR document with two rules using the same id
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN it returns an error with code `DuplicateRuleId`
 
 ### Requirement: bindings count all materialized pattern outputs
@@ -67,7 +66,7 @@ Compilation, Fact validation, match, var and action failures SHALL identify thei
 
 ### Requirement: prepare static payloads once per plan
 
-Plan construction SHALL evaluate each payload exactly once in declaration order under compile limits, allowing references only to earlier payloads. Invalid expressions, type mismatches and evaluation errors SHALL fail construction at the original declaration. Scan, actions and incremental matching SHALL share immutable prepared values.
+Plan construction SHALL evaluate each payload exactly once in declaration order under compile limits, allowing references only to earlier payloads. Invalid expressions, type mismatches and evaluation errors SHALL fail construction at the original declaration. Matching and actions SHALL share immutable prepared values.
 
 #### Scenario: invalid arithmetic
 
@@ -185,3 +184,17 @@ no aliases or defaults for replaced fields.
 
 - **WHEN** a caller sets the limit to the compact size of the renamed decision
 - **THEN** that size succeeds and one byte less fails
+
+### Requirement: Single-pass rule diagnostics
+
+Ordinary and observed execution SHALL produce the same decision counters without building explanation rows. The declared enabled pattern count SHALL be prepared with the plan. Hits SHALL borrow rule metadata until an owned result is needed. Explanation SHALL record only reached patterns and SHALL NOT repeat matching or actions.
+
+#### Scenario: Admission fails
+
+- **WHEN** an explained input fails conversion or validation
+- **THEN** execution creates no per-rule rows and returns the same error with no reached steps
+
+#### Scenario: A mixed decision
+
+- **WHEN** a policy selects some hits with assignments, events and commands
+- **THEN** summary counters correspond to the committed results, completion receives those counters, and explanation preserves declaration order and policy counts

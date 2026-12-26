@@ -22,6 +22,11 @@ impl State {
         self.entries.len()
     }
 
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
     pub(super) fn get(&mut self, key: &Key) -> Option<Arc<Plan>> {
         self.entries
             .to_back(key)

@@ -2,8 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use flows::{
-    BoxFuture, Component, Error, Factory, Limits, Message, Outcome, Plan, Registry, Route,
-    error::Code, flow::Context,
+    Component, Error, Factory, Limits, Message, Outcome, Registry, Route, Runner,
+    error::Code,
+    flow::{BoxFuture, Node},
 };
 use serde_json::Value;
 
@@ -36,7 +37,7 @@ impl Component for Complete {
         &self.routes
     }
 
-    fn execute<'a>(&'a self, _context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, _context: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move { Ok(Outcome::Complete(message)) })
     }
 }
@@ -58,7 +59,7 @@ fn registry(count: Arc<AtomicUsize>) -> Registry {
 #[test]
 fn valid_graph_compiles() {
     let registry = registry(Arc::new(AtomicUsize::new(0)));
-    let plan = Plan::from_json(
+    let runner = Runner::build(
         r#"{
             "id":"sample",
             "entry":"a",
@@ -72,7 +73,7 @@ fn valid_graph_compiles() {
     )
     .expect("valid graph should compile");
 
-    assert_eq!(plan.id(), "sample");
+    assert_eq!(runner.id(), "sample");
 }
 
 #[test]
@@ -90,7 +91,7 @@ fn duplicate_registration_preserves_the_first_factory() {
         .expect_err("duplicate kind should fail");
 
     assert_eq!(error.code(), Code::DuplicateComponent);
-    Plan::from_json(
+    Runner::build(
         r#"{"id":"sample","entry":"a","nodes":[{"id":"a","kind":"test"}]}"#,
         &registry,
     )
@@ -117,7 +118,7 @@ fn invalid_graphs_fail_before_execution() {
     ];
 
     for (input, expected) in cases {
-        let error = Plan::from_json(input, &registry).expect_err("invalid graph should fail");
+        let error = Runner::build(input, &registry).expect_err("invalid graph should fail");
         assert_eq!(error.code(), expected);
     }
 }
@@ -125,14 +126,14 @@ fn invalid_graphs_fail_before_execution() {
 #[test]
 fn unknown_components_and_routes_are_rejected() {
     let registry = registry(Arc::new(AtomicUsize::new(0)));
-    let unknown = Plan::from_json(
+    let unknown = Runner::build(
         r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"missing"}]}"#,
         &registry,
     )
     .expect_err("unknown component should fail");
     assert_eq!(unknown.code(), Code::UnknownComponent);
 
-    let route = Plan::from_json(
+    let route = Runner::build(
         r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test"},{"id":"b","kind":"test"}],"edges":[{"from":"a","to":"b","route":"other"}]}"#,
         &registry,
     )
@@ -144,11 +145,9 @@ fn unknown_components_and_routes_are_rejected() {
 fn node_limit_is_checked_before_factories_build() {
     let count = Arc::new(AtomicUsize::new(0));
     let registry = registry(Arc::clone(&count));
-    let limits = Limits {
-        max_nodes: 1,
-        ..Limits::default()
-    };
-    let error = Plan::from_json_with_limits(
+    let mut limits = Limits::default();
+    limits.compile.max_nodes = 1;
+    let error = Runner::build_with(
         r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test"},{"id":"b","kind":"test"}],"edges":[{"from":"a","to":"b","route":"next"}]}"#,
         &registry,
         limits,
@@ -164,24 +163,13 @@ fn definition_byte_limit_is_checked_before_factories_build() {
     let count = Arc::new(AtomicUsize::new(0));
     let registry = registry(Arc::clone(&count));
     let input = r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test"}]}"#;
-    Plan::from_json_with_limits(
-        input,
-        &registry,
-        Limits {
-            max_definition_bytes: input.len(),
-            ..Limits::default()
-        },
-    )
-    .expect("exact definition byte limit should compile");
-    let error = Plan::from_json_with_limits(
-        input,
-        &registry,
-        Limits {
-            max_definition_bytes: input.len() - 1,
-            ..Limits::default()
-        },
-    )
-    .expect_err("one-past definition byte limit should fail");
+    let mut limits = Limits::default();
+    limits.compile.max_definition_bytes = input.len();
+    Runner::build_with(input, &registry, limits)
+        .expect("exact definition byte limit should compile");
+    limits.compile.max_definition_bytes = input.len() - 1;
+    let error = Runner::build_with(input, &registry, limits)
+        .expect_err("one-past definition byte limit should fail");
 
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("definition bytes"));
@@ -204,7 +192,7 @@ fn duplicate_json_keys_are_rejected_before_factories_build() {
     ];
 
     for (input, key) in inputs {
-        let error = Plan::from_json(input, &registry).expect_err("duplicate key should fail");
+        let error = Runner::build(input, &registry).expect_err("duplicate key should fail");
         assert_eq!(error.code(), Code::InvalidJson);
         assert!(
             error
@@ -231,24 +219,12 @@ fn edge_limit_accepts_exact_and_rejects_one_past() {
             {"from":"b","to":"c","route":"next"}
         ]
     }"#;
-    Plan::from_json_with_limits(
-        input,
-        &registry,
-        Limits {
-            max_edges: 2,
-            ..Limits::default()
-        },
-    )
-    .expect("exact edge limit should compile");
-    let error = Plan::from_json_with_limits(
-        input,
-        &registry,
-        Limits {
-            max_edges: 1,
-            ..Limits::default()
-        },
-    )
-    .expect_err("one-past edge limit should fail");
+    let mut limits = Limits::default();
+    limits.compile.max_edges = 2;
+    Runner::build_with(input, &registry, limits).expect("exact edge limit should compile");
+    limits.compile.max_edges = 1;
+    let error =
+        Runner::build_with(input, &registry, limits).expect_err("one-past edge limit should fail");
 
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
 }
@@ -265,7 +241,7 @@ fn factory_errors_include_the_node() {
             },
         )
         .expect("registration should succeed");
-    let error = Plan::from_json(
+    let error = Runner::build(
         r#"{"id":"x","entry":"bad","nodes":[{"id":"bad","kind":"test"}]}"#,
         &registry,
     )
@@ -286,7 +262,7 @@ fn duplicate_edges_fail_before_building_components() {
             {"from":"a","to":"b","route":"next"}
         ]
     }"#;
-    let error = Plan::from_json(input, &registry(Arc::clone(&count))).expect_err("duplicate edge");
+    let error = Runner::build(input, &registry(Arc::clone(&count))).expect_err("duplicate edge");
     assert_eq!(error.code(), Code::InvalidDefinition);
     assert_eq!(error.node(), Some("a"));
     assert_eq!(count.load(Ordering::Relaxed), 0);
@@ -302,7 +278,7 @@ fn different_routes_can_reach_the_same_target() {
             {"from":"a","to":"b","route":"alternate"}
         ]
     }"#;
-    Plan::from_json(input, &registry(Arc::new(AtomicUsize::new(0)))).expect("distinct routes");
+    Runner::build(input, &registry(Arc::new(AtomicUsize::new(0)))).expect("distinct routes");
 }
 
 #[test]
@@ -313,28 +289,61 @@ fn structured_definitions_share_limits_and_factory_order() -> Result<(), Error> 
         {"id":"a","kind":"test","config":{"label":"中文\"\n"}}
     ]});
     let text = value.to_string();
-    let limits = Limits {
-        max_definition_bytes: text.len(),
-        ..Limits::default()
-    };
-    let plan = Plan::from_value_with_limits(value.clone(), &registry, limits)?;
+    let mut limits = Limits::default();
+    limits.compile.max_definition_bytes = text.len();
+    let runner = Runner::build_with(value.clone(), &registry, limits)?;
     assert_eq!(
-        plan.id(),
-        Plan::from_json_with_limits(&text, &registry, limits)?.id()
+        runner.id(),
+        Runner::build_with(&text, &registry, limits)?.id()
     );
-    assert!(Plan::from_json_with_limits(format!(" {text}"), &registry, limits).is_err());
-    let short = Limits {
-        max_definition_bytes: text.len() - 1,
-        ..limits
-    };
-    let error = Plan::from_value_with_limits(value.clone(), &registry, short).unwrap_err();
+    assert!(Runner::build_with(format!(" {text}"), &registry, limits).is_err());
+    let mut short = limits;
+    short.compile.max_definition_bytes = text.len() - 1;
+    let error = Runner::build_with(value.clone(), &registry, short).unwrap_err();
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("definition bytes"));
     assert_eq!(count.load(Ordering::Relaxed), 2);
     let mut invalid = value;
     invalid["entry"] = "unknown".into();
-    let reference = Plan::from_json(invalid.to_string(), &registry).unwrap_err();
-    assert_eq!(Plan::from_value(invalid, &registry).unwrap_err(), reference);
+    let reference = Runner::build(invalid.to_string(), &registry).unwrap_err();
+    assert_eq!(Runner::build(invalid, &registry).unwrap_err(), reference);
     assert_eq!(count.load(Ordering::Relaxed), 2);
+    Ok(())
+}
+
+#[test]
+fn constructor_runs_once_per_node_and_reports_configuration_errors() -> Result<(), Error> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut registry = Registry::new();
+    let count = Arc::clone(&calls);
+    registry.register("task", move |config: &Value| {
+        count.fetch_add(1, Ordering::Relaxed);
+        let label = config
+            .as_str()
+            .ok_or_else(|| Error::new(Code::InvalidConfiguration, "expected a route"))?;
+        Ok(Complete {
+            routes: vec![Route::new(label)?],
+        })
+    })?;
+    let mut graph = serde_json::json!({
+        "id":"pair", "entry":"a",
+        "nodes":[{"id":"a","kind":"task","config":"next"},{"id":"b","kind":"task"}],
+        "edges":[{"from":"a","to":"b","route":"next"}]
+    });
+    let error = Runner::build(graph.clone(), &registry).expect_err("missing config");
+    assert_eq!(error.node(), Some("b"));
+    assert_eq!(error.step(), None);
+    assert_eq!(error.code(), Code::InvalidConfiguration);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+    graph["nodes"][1]["config"] = "done".into();
+    let runner = Runner::build(graph, &registry)?;
+    drop(registry);
+    let other = runner.clone();
+    assert_eq!(other.id(), "pair");
+    let output = pollster::block_on(runner.run(Message::new(7)))?;
+    drop(runner);
+    assert_eq!(output, pollster::block_on(other.run(Message::new(7)))?);
+    assert_eq!(calls.load(Ordering::Relaxed), 4);
     Ok(())
 }

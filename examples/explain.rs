@@ -11,9 +11,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {"id":"refund","when":[{"type":"refund","as":"r"}],"then":[]}
         ]
     }"#;
-    // A definition editor can validate without any facts.
-    Engine::validate(source)?;
-    let engine = Engine::from_json(source)?;
+    // Compile once to inspect the plan and explain an execution.
+    let engine = Engine::build(source)?;
     let plan = engine.inspect();
     assert_eq!(plan.rules[0].patterns[0].deps.reads, ["o.amount"]);
     println!("{}", serde_json::to_string_pretty(&plan)?);

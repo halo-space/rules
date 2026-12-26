@@ -1,4 +1,5 @@
-use crate::error::{Error, Path, Phase};
+use crate::Error;
+use crate::error::{Path, Phase};
 use crate::model::{compiled, typed};
 
 use super::Compiler;
@@ -22,7 +23,7 @@ pub(super) fn compile(
             };
             match action {
                 typed::Action::Assign { target, value } => {
-                    let target = target::parse(target, names.bindings, &compiler.limits)
+                    let target = target::parse(target, names.bindings, &compiler.limits.compile)
                         .map_err(|error| at(error, "target"))?;
                     let value = compiler.parse(value).map_err(|error| at(error, "value"))?;
                     names

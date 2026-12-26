@@ -3,17 +3,41 @@
 A Rust workspace with a Fact-based decision engine and a separate lightweight
 DAG orchestration runtime.
 
+See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
+
 ## Quick start
 
-The package is `halo-rules`. Import the library as `rules`. Pick one
-dependency block for your application's `Cargo.toml`.
+The package is `halo-rules`. Import it as `rules`. Version 0.8.0 accepts JSON
+text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.7.0" }
+rules = { package = "halo-rules", version = "=0.8.0" }
 serde_json = "1"
+```
+
+### Run from crates.io
+
+Save this as `src/main.rs` and run `cargo run` with the dependency above.
+
+```rust
+use rules::{Engine, Fact};
+use serde_json::json;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let engine = Engine::build(r#"{
+        "schemaVersion":"1.0", "id":"orders", "rules":[{
+            "id":"high_risk_order",
+            "when":[{"type":"order","as":"order","where":"order.amount >= 10000"}],
+            "then":[]
+        }]
+    }"#)?;
+    let order = Fact::new("order", "order-1", json!({"amount": 10000}));
+    assert_eq!(engine.execute(order)?.matched[0].rule_id, "high_risk_order");
+    Ok(())
+}
 ```
 
 ### From source
@@ -28,8 +52,7 @@ serde_json = "1"
 
 ### Run
 
-Save this as `src/main.rs` and run `cargo run`. Both dependencies support
-this example.
+Save this as `src/main.rs` and run `cargo run` with the source dependency.
 
 ```rust
 use rules::{Engine, Fact};
@@ -48,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       }]
     }
     "#;
-    let engine = Engine::from_json(rule_json)?;
+    let engine = Engine::build(rule_json)?;
     let order = Fact::new("order", "order-1", json!({"amount": 10000}));
     let decision = engine.execute(order)?;
     assert_eq!(decision.matched[0].rule_id, "high_risk_order");
@@ -60,29 +83,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For DAG orchestration, see
 the [Flow quick start](https://github.com/halo-space/rules/tree/main/flows#quick-start).
-The two libraries can be consumed separately. The quick start above uses
-published APIs. The following sections describe the 0.4 source checkout.
+Both crates require Rust 1.97.0 or later and use Edition 2024. See
+the [capability matrix](https://github.com/halo-space/rules/blob/main/docs/capabilities.md)
+for the responsibilities of each crate and the host.
 
-### Structured definitions
+### Building an engine
 
-If the host already owns a `serde_json::Value`, use `Engine::from_value(value)?`
-or `Engine::from_value_with_limits(value, limits)?`. For host functions, call
-`compiler.compile_value(value)?`. These paths check compact JSON bytes and
-compile the value directly. See the [order batch](examples/batch.rs).
+Use `Engine::build(source)?` for default execution. Reuse a `Compiler` when
+validating definitions, setting limits, registering functions or sharing plans.
 
-Use `from_json` for incoming JSON text. It checks the original byte count,
-including whitespace, and rejects duplicate keys before decoding. A value
-cannot recover overwritten keys. Both forms sort object keys recursively,
-retain array order and reject a 128th nested container.
+| Task | Call |
+|---|---|
+| Use default limits | `let compiler = Compiler::new();` |
+| Set limits | `let compiler = Compiler::with_limits(limits);` |
+| Validate only | `compiler.validate(source)?` |
+| Compile | `compiler.compile(source)?` |
+| Reuse cached plans | `compiler.compile_cached(source, &cache)?` |
+
+Each entry accepts JSON text or an owned `serde_json::Value`. Text preserves
+the original byte count, including whitespace, and allows duplicate-key checks.
+Owned values are checked against compact JSON bytes and cannot recover
+overwritten keys. Both forms sort object keys recursively, retain array order
+and reject a 128th nested container. See the [order batch](examples/batch.rs).
 
 The engine prepares read-only `payloads` in declaration order when building
 the plan. A payload may use earlier declarations. An invalid expression or
 type fails construction with its source path. Runs share the prepared values.
 Rule-local `vars` still resolve on demand against the current facts.
 
-`Limits.max_payload_bytes` defaults to 4 MiB for the combined compact JSON
+`limits.compile.max_payload_bytes` defaults to 4 MiB for the combined compact JSON
 values, excluding declaration names. It also bounds each temporary array
-during preparation. Computed values respect `max_expression_depth` across
+during preparation. Computed values respect `limits.compile.max_expression_depth` across
 declarations. These compile limits participate in cache lookup.
 
 ### Independent decisions
@@ -103,7 +134,7 @@ concurrency and explicit source joins. See the
 
 ### Validate, inspect and explain
 
-- `Engine::validate(source)` runs the same checks and static payload preparation
+- `compiler.validate(source)` runs the same checks and static payload preparation
   as construction. Use it when the caller only needs a diagnostic. Compile
   directly when the next step is execution.
 - `engine.inspect()` lists payload and variable dependencies, fact types,
@@ -114,6 +145,10 @@ concurrency and explicit source joins. See the
   filtering. The last reached pattern shows where matching stopped.
   `report.reached()` counts the pattern stages reached. With two patterns
   and an empty first match, `stats.patterns` is 2 and `reached()` is 1.
+
+For totals alone, read `decision.stats`. After `explain`, use
+`report.decision.stats` from that same run. An observer can also read these
+counts in `on_complete` without retaining individual events.
 
 See [the explanation example](examples/explain.rs). Both views borrow the
 engine and support JSON serialization. Only `explain` collects the extra
@@ -140,39 +175,22 @@ each name and arity at build time. Each engine retains only the callbacks
 its runtime expressions use. The [function example](examples/functions.rs)
 normalizes a product code in a payload and in a condition.
 
-Each compilation and each run gets its own budget of `Limits.max_calls`
-(100,000) and `Limits.max_call_bytes` (4 MiB of cumulative JSON results).
-A single argument list is limited to 8 MiB of compact JSON, including the
-brackets and commas. An oversized call fails before the callback starts.
+Set `max_calls` (100,000), `max_call_bytes` (4 MiB cumulative return bytes)
+and `max_args_bytes` (8 MiB per argument array) independently on `limits.compile`
+and `limits.run`. An oversized argument list fails before the callback starts.
+Static result depth follows `compile.max_expression_depth`. Runtime result
+depth follows `run.max_value_depth`.
 The host must bound the work inside a callback and guarantee purity.
 The default constructors, shared cache and `flows::decision::register` use
 built-ins only. A host can supply its own compiler to
 `flows::decision::Factory::new(compiler)` and register it in a local registry.
 
-### Baseline
+### Observation
 
-- Rust 1.97.0
-- Edition 2024
-- JSON Rule IR first
-- OpenSpec-style change tracking under `openspec/`
-- Rule IR schema parsing is owned by an internal version type
-- Internal expression engine for `where` parsing and JSON-backed evaluation
-- Stateless multi-Fact matcher with ordered Alpha/Join predicates
-- Hit policy ordering: `all` / `first` / `priority` / `unique`
-- Action executor for `assign`, `event`, and command-producing `invoke`
-- Strict Rule IR validation for schema `1.0` and stateless execution
-- Pattern mode: `one` / `exists` / `not`
-- Compile-time expression reference and action-template validation
-- Numeric arithmetic, array membership, and built-in pure functions
-- Caller-owned bounded Plan cache with canonical JSON keys
-- Execution-local fact type index for matcher candidate lookup
-- Ordered Alpha/Join predicates with execution-local Alpha reuse
-- Conservative Beta equality lookup for string, boolean, numeric, and composite keys
-- Criterion matcher baselines for Alpha, scalar/composite Beta lookup, fallback, and mode
-- Finite per-expression, fact, candidate-visit, binding, and hit limits
-- Separate `halo-flows` package (`flows` library) with compiled relation routing and a `decision` adapter
-
-For tracing and metrics, pass a caller-owned synchronous observer:
+For live metrics, pass a caller-owned `rules::Observer`. Use
+`rules::observer::Collector` to retain events or `rules::observer::Tracing`
+to forward them with the `tracing` feature enabled. Both adapters implement
+the same observer trait.
 
 ```rust
 struct Metrics;
@@ -189,45 +207,24 @@ Assignment targets require existing intermediate objects. The final field may
 be new, but a path such as `order.risk.level` fails when `risk` is missing or
 is not an object.
 
-## Examples
-
-Runnable examples live in [`examples/`](examples/README.md):
-
-```bash
-RUSTUP_TOOLCHAIN=stable cargo run --example complete_workflow
-RUSTUP_TOOLCHAIN=stable cargo run --example basic
-RUSTUP_TOOLCHAIN=stable cargo run --example batch
-RUSTUP_TOOLCHAIN=stable cargo run --example expression
-RUSTUP_TOOLCHAIN=stable cargo run --example explain
-RUSTUP_TOOLCHAIN=stable cargo run --example functions
-RUSTUP_TOOLCHAIN=stable cargo run --example scopes
-RUSTUP_TOOLCHAIN=stable cargo run --example presence
-RUSTUP_TOOLCHAIN=stable cargo run --example observer
-RUSTUP_TOOLCHAIN=stable cargo run --example errors
-RUSTUP_TOOLCHAIN=stable cargo run --example joins
-RUSTUP_TOOLCHAIN=stable cargo run --example mode
-RUSTUP_TOOLCHAIN=stable cargo run --example policy
-RUSTUP_TOOLCHAIN=stable cargo run --example actions
-RUSTUP_TOOLCHAIN=stable cargo run --example cache
-RUSTUP_TOOLCHAIN=stable cargo run --example limits
-RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example decision
-RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example join
-```
+### Cache and limits
 
 Applications that repeatedly load definitions can explicitly share a cache:
 
 ```rust
-use rules::Cache;
+use rules::{Cache, Compiler};
 
 let cache = Cache::new(128)?;
-let engine = Engine::from_json_cached(rule_json, &cache)?;
+let compiler = Compiler::new();
+let engine = compiler.compile_cached(rule_json, &cache)?;
 let decision = engine.execute(Fact::new("order", "order-1", json!({ "amount": 10000 })))?;
 ```
 
 The cache holds immutable plans. Each execution has its own facts and decision.
-`Engine::from_json` compiles directly. Both paths sort definition object keys
-recursively and keep array order, including when a dependency enables
-`serde_json/preserve_order`.
+`Engine::build` and `compiler.compile` always compile directly. Once a host
+function is registered, `compile_cached` also compiles directly and leaves the
+cache untouched, even if the definition uses only built-ins. Reuse the
+returned engine for repeated executions.
 
 `Cache::new` also caps the estimated size at 64 MiB. Use
 `Cache::with_bytes(128, 16 * 1024 * 1024)?` to change that cap.
@@ -236,45 +233,49 @@ It excludes the compiled AST and allocation overhead. The cache evicts the
 least recently used plans until both limits fit. A plan larger than
 `cache.max_bytes()` runs without displacing existing entries. The cache keeps
 plans in access order. Each hit and each eviction take expected constant time
-for a fixed key size.
+for a fixed key size. Call `cache.clear()` for full invalidation after a
+successful version switch. Existing engines keep their immutable plans and
+remain executable. Selective invalidation is done by replacing the caller-owned
+cache instance.
 
 Compilation and execution use finite defaults. Applications can override them
 without adding operational fields to Rule IR:
 
 ```rust
-use rules::Limits;
+use rules::{Compiler, Limits};
 
-let limits = Limits {
-    max_facts: 100_000,
-    max_visits: 2_000_000,
-    max_bindings: 10_000,
-    max_hits: 20_000,
-    ..Limits::default()
-};
+let mut limits = Limits::default();
+limits.compile.max_rules = 500;
+limits.run.max_facts = 100_000;
+limits.run.max_visits = 2_000_000;
 
-let engine = Engine::from_json_with_limits(rule_json, limits)?;
+let engine = Compiler::with_limits(limits).compile(rule_json)?;
+assert_eq!(engine.limits(), limits.run);
 ```
 
-When upgrading from 0.3, remove `max_evaluations`, `max_frontiers` and
-`max_dependencies` from `Limits` literals. These fields applied only to the
-experimental incremental matcher. The public engine uses a scan, with no
-per-fact revision history.
+`limits.compile` bounds the definition, expressions and prepared payloads.
+The complete group participates in cache identity. `limits.run` bounds each
+input, evaluation, match and decision. Changing only this group allows plan
+reuse. See the [limits example](examples/limits.rs).
 
-Byte limits count compact JSON. Each input to `Engine::batch` has independent
-execution limits.
+Input and output budgets count compact JSON. Rule text also has a raw UTF-8 byte limit. Each input to `Engine::batch` has independent
+execution limits. Use `Engine::check_batch` for lazy admission results without
+matching rules or running actions.
 
 | Limit | Default | Scope |
 | --- | ---: | --- |
-| `max_fact_bytes` | 4 MiB | One fact's `data` |
-| `max_input_bytes` | 32 MiB | Entire fact array, including `type`, `id`, `data` and punctuation, before matching |
-| `max_value_bytes` | 8 MiB | One runtime expression result, including a temporary value |
-| `max_value_depth` | 64 | Nested arrays and objects in a runtime value |
-| `max_args_bytes` | 8 MiB | One argument array during compilation or execution |
-| `max_decision_bytes` | 32 MiB | Complete decision, including final facts and stats |
+| `run.max_fact_bytes` | 4 MiB | One fact's `data` |
+| `run.max_input_bytes` | 32 MiB | Entire fact array, including `type`, `id`, `data` and punctuation, before matching |
+| `run.max_value_bytes` | 8 MiB | One runtime expression result, including a temporary value |
+| `run.max_value_depth` | 64 | Nested arrays and objects in a runtime value |
+| `compile.max_args_bytes`, `run.max_args_bytes` | 8 MiB | One argument array during compilation or execution |
+| `run.max_decision_bytes` | 32 MiB | Complete decision, including final facts and stats |
+
+### Results and actions
 
 Each event includes `rule_id` (JSON `ruleId`), `name` and `payload`. The rule
 ID distinguishes same-name events and counts toward the output limit before
-template evaluation. This is a required field in the 0.4 event format.
+template evaluation.
 
 Templates check remaining output space as they append text and build containers.
 If a fragment exceeds the budget, later expressions are skipped. The engine
@@ -321,4 +322,15 @@ Facts use the canonical JSON envelope when serialized:
 ```
 
 The current runtime accepts schema version `1.0` in `stateless` mode. Unknown
-fields and unsupported semantic options are rejected during `Engine::from_json`.
+fields and unsupported semantic options are rejected during `Engine::build`.
+
+## Examples
+
+See the [examples guide](examples/README.md) for individual features and business scenarios.
+
+```bash
+cargo run -p halo-rules --example complete_workflow
+cargo run -p halo-rules --example order_business
+cargo run -p halo-flows --example decision
+cargo run -p halo-flows --example join
+```

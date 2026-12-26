@@ -2,7 +2,7 @@ use std::future::poll_fn;
 use std::sync::Arc;
 use std::task::Poll;
 
-use flows::{Emit, Error, Limits, Message, Outcome, Plan, Registry, Route, Runner, run::Options};
+use flows::{Emit, Error, Limits, Message, Outcome, Registry, Route, Runner, run::Options};
 use serde_json::json;
 
 mod batch;
@@ -51,7 +51,7 @@ fn fan(mut registry: Registry, limits: Limits) -> Result<Runner, Error> {
             {"from":"c","to":"end","route":"next"}
         ]
     });
-    Plan::from_json_with_limits(graph.to_string(), &registry, limits).map(Runner::new)
+    Runner::build_with(graph.to_string(), &registry, limits)
 }
 
 #[derive(Default)]
@@ -89,7 +89,7 @@ impl Probe {
             Box::pin(async move {
                 probe.visit(ctx.step()).await;
                 send(Message::new(json!([
-                    ctx.node_id(),
+                    ctx.id(),
                     ctx.step(),
                     message.payload()
                 ])))

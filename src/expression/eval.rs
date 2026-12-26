@@ -6,37 +6,22 @@ use super::function::Function;
 use super::items::Items;
 use super::number::{evaluate_arithmetic, negate_number};
 use super::path::Presence;
-use super::scope::{Scope, Slot};
+use super::scope::Scope;
 use super::value::{as_bool, eval_error};
-use crate::error::Error;
+use crate::Error;
 
-// A var can reference a long chain of earlier declarations. Keep pending
-// operations on the heap and visit only the branch selected by && or ||.
-enum Frame<'a> {
-    Read(&'a Slot<'a>, &'a Expr),
-    Unary(UnaryOp),
-    Left(BinaryOp, &'a Expr),
-    Right(BinaryOp, Value),
-    Boolean,
-    Items(Items<'a>, &'a [Expr]),
-}
+mod stack;
+use stack::{Frame, Stack};
 
 pub(crate) fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
-    let mut stack = Vec::new();
-    run(expr, scope, &mut stack).map_err(|error| {
-        for frame in stack.iter().rev() {
-            if let Frame::Read(slot, _) = frame {
-                return error.with_path(slot.var.path.clone());
-            }
-        }
-        error
-    })
+    let mut stack = Stack::default();
+    run(expr, scope, &mut stack).map_err(|error| stack.locate(error))
 }
 
 fn run<'a>(
     mut expr: &'a Expr,
     scope: &'a Scope<'a>,
-    stack: &mut Vec<Frame<'a>>,
+    stack: &mut Stack<'a>,
 ) -> Result<Value, Error> {
     'eval: loop {
         let mut value = match expr {

@@ -1,6 +1,6 @@
 use std::thread;
 
-use rules::{Cache, Engine, Fact, Limits, error::Code};
+use rules::{Cache, Compiler, Fact, Limits, error::Code};
 use serde_json::json;
 
 const RULES: &str = r#"
@@ -47,8 +47,12 @@ const REORDERED_RULES: &str = r#"
 fn cached_construction_reuses_canonical_json_entry() {
     let cache = Cache::new(4).expect("cache should be valid");
 
-    Engine::from_json_cached(RULES, &cache).expect("first engine should compile");
-    Engine::from_json_cached(REORDERED_RULES, &cache).expect("second engine should use cache");
+    Compiler::new()
+        .compile_cached(RULES, &cache)
+        .expect("first engine should compile");
+    Compiler::new()
+        .compile_cached(REORDERED_RULES, &cache)
+        .expect("second engine should use cache");
 
     assert_eq!(cache.capacity(), 4);
     assert_eq!(cache.len(), 1);
@@ -56,26 +60,33 @@ fn cached_construction_reuses_canonical_json_entry() {
 }
 
 #[test]
+fn cached_construction_accepts_a_structured_value() {
+    let cache = Cache::new(4).expect("cache should be valid");
+    let value: serde_json::Value = serde_json::from_str(RULES).expect("valid rule json");
+
+    Compiler::new()
+        .compile_cached(value, &cache)
+        .expect("structured engine should compile");
+    Compiler::new()
+        .compile_cached(RULES, &cache)
+        .expect("text engine should use the same cache entry");
+
+    assert_eq!(cache.len(), 1);
+}
+
+#[test]
 fn scope_limits_participate_in_cache_identity() {
     let cache = Cache::new(4).expect("cache should be valid");
-    Engine::from_json_cached_with_limits(
-        RULES,
-        &cache,
-        Limits {
-            max_payloads: 1,
-            ..Limits::default()
-        },
-    )
-    .expect("first engine should compile");
-    Engine::from_json_cached_with_limits(
-        RULES,
-        &cache,
-        Limits {
-            max_payloads: 2,
-            ..Limits::default()
-        },
-    )
-    .expect("second engine should compile under a different limit");
+    let mut limits = Limits::default();
+    limits.compile.max_payloads = 1;
+    Compiler::with_limits(limits)
+        .compile_cached(RULES, &cache)
+        .expect("first engine should compile");
+    let mut limits = Limits::default();
+    limits.compile.max_payloads = 2;
+    Compiler::with_limits(limits)
+        .compile_cached(RULES, &cache)
+        .expect("second engine should compile under a different limit");
 
     assert_eq!(cache.len(), 2);
 }
@@ -83,8 +94,12 @@ fn scope_limits_participate_in_cache_identity() {
 #[test]
 fn cached_engines_keep_execution_state_isolated() {
     let cache = Cache::new(1).expect("cache should be valid");
-    let first = Engine::from_json_cached(RULES, &cache).expect("engine should compile");
-    let second = Engine::from_json_cached(RULES, &cache).expect("engine should use cache");
+    let first = Compiler::new()
+        .compile_cached(RULES, &cache)
+        .expect("engine should compile");
+    let second = Compiler::new()
+        .compile_cached(RULES, &cache)
+        .expect("engine should use cache");
 
     let matching = first
         .execute(Fact::new("value", "value-1", json!({ "amount": 1 })))
@@ -100,14 +115,31 @@ fn cached_engines_keep_execution_state_isolated() {
 }
 
 #[test]
+fn clearing_cache_keeps_existing_engine_executable() -> Result<(), rules::Error> {
+    let cache = Cache::new(2)?;
+    let engine = Compiler::new().compile_cached(RULES, &cache)?;
+    assert_eq!(cache.len(), 1);
+    assert!(cache.bytes() > 0);
+
+    cache.clear();
+
+    assert!(cache.is_empty());
+    assert_eq!(cache.bytes(), 0);
+    let decision = engine.execute(Fact::new("value", "value-1", json!({ "amount": 1 })))?;
+    assert_eq!(decision.matched.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn failed_compilation_is_not_cached() {
     let cache = Cache::new(2).expect("cache should be valid");
     let invalid = RULES.replace("value.amount > 0", "unknown.amount > 0");
 
     for _ in 0..2 {
-        let error = Engine::from_json_cached(&invalid, &cache)
+        let error = Compiler::new()
+            .compile_cached(&invalid, &cache)
             .expect_err("invalid rule should fail every time");
-        assert_eq!(error.code(), &Code::UnknownPatternReference);
+        assert_eq!(error.code(), Code::UnknownPatternReference);
     }
 
     assert_eq!(cache.len(), 0);
@@ -118,9 +150,10 @@ fn invalid_json_is_not_cached() {
     let cache = Cache::new(2).expect("cache should be valid");
 
     for _ in 0..2 {
-        let error =
-            Engine::from_json_cached("{", &cache).expect_err("invalid JSON should fail every time");
-        assert_eq!(error.code(), &Code::InvalidJson);
+        let error = Compiler::new()
+            .compile_cached("{", &cache)
+            .expect_err("invalid JSON should fail every time");
+        assert_eq!(error.code(), Code::InvalidJson);
     }
 
     assert_eq!(cache.len(), 0);
@@ -133,7 +166,9 @@ fn concurrent_loads_share_one_cache_entry() {
         .map(|_| {
             let cache = cache.clone();
             thread::spawn(move || {
-                Engine::from_json_cached(RULES, &cache).expect("engine should load")
+                Compiler::new()
+                    .compile_cached(RULES, &cache)
+                    .expect("engine should load")
             })
         })
         .collect::<Vec<_>>();
@@ -149,7 +184,7 @@ fn concurrent_loads_share_one_cache_entry() {
 fn zero_capacity_is_rejected() {
     let error = Cache::new(0).expect_err("zero capacity should fail");
 
-    assert_eq!(error.code(), &Code::InvalidCacheCapacity);
+    assert_eq!(error.code(), Code::InvalidCacheCapacity);
 }
 
 #[test]
@@ -161,17 +196,17 @@ fn estimated_bytes_include_prepared_values_and_skip_large_entries() -> Result<()
     assert!(Cache::with_bytes(1, 0).is_err());
     let cache = Cache::with_bytes(4, size)?;
     for _ in 0..2 {
-        Engine::from_json_cached(format!("  {source}  "), &cache)?;
+        Compiler::new().compile_cached(format!("  {source}  "), &cache)?;
         assert_eq!(cache.bytes(), size);
     }
     let large = source.replace("value", "larger");
-    let engine = Engine::from_json_cached(&large, &cache)?;
+    let engine = Compiler::new().compile_cached(&large, &cache)?;
     assert_eq!(engine.execute(vec![])?.id, "larger");
     assert_eq!(cache.bytes(), size);
     assert_eq!(cache.len(), 1);
 
     let small = Cache::with_bytes(3, size - 1)?;
-    Engine::from_json_cached(&source, &small)?;
+    Compiler::new().compile_cached(&source, &small)?;
     assert_eq!(small.bytes(), 0);
     assert!(small.is_empty());
     Ok(())
@@ -187,7 +222,9 @@ fn concurrent_writes_charge_each_key_once() -> Result<(), rules::Error> {
             let cache = cache.clone();
             scope.spawn(move || {
                 for _ in 0..20 {
-                    Engine::from_json_cached(&value, &cache).expect("valid definition");
+                    Compiler::new()
+                        .compile_cached(&value, &cache)
+                        .expect("valid definition");
                     assert!(cache.bytes() <= cache.max_bytes());
                 }
             });
@@ -195,5 +232,34 @@ fn concurrent_writes_charge_each_key_once() -> Result<(), rules::Error> {
     });
     assert_eq!(cache.len(), 3);
     assert_eq!(cache.bytes(), cache.max_bytes());
+    Ok(())
+}
+
+#[test]
+fn argument_limits_are_separate_on_cache_hits() -> Result<(), rules::Error> {
+    let cache = Cache::new(2)?;
+    let input = json!({"schemaVersion":"1.0","id":"args",
+        "payloads":[{"name":"size","expression":"list.length([1,2])"}],
+        "rules":[{"id":"r","when":[{"type":"value","as":"v","where":"list.length(v.items) == size"}],"then":[]}]
+    });
+    let mut limits = Limits::default();
+    limits.compile.max_args_bytes = 7;
+    limits.run.max_args_bytes = 7;
+    let build = |limits| Compiler::with_limits(limits).compile_cached(input.clone(), &cache);
+    let item = || Fact::new("value", "a", json!({"items":[1,2]}));
+    assert_eq!(build(limits)?.execute(item())?.matched.len(), 1);
+
+    limits.run.max_args_bytes = 6;
+    let warm = build(limits)?;
+    let error = warm.execute(item()).expect_err("runtime argument limit");
+    assert_eq!(error.location().expect("limit").path(), "argument bytes");
+    assert_eq!(error.path(), Some("rules[0].when[0]"));
+    assert_eq!(cache.len(), 1);
+
+    limits.compile.max_args_bytes = 6;
+    limits.run.max_args_bytes = 7;
+    let error = build(limits).expect_err("static argument limit");
+    assert_eq!(error.path(), Some("payloads[0].expression"));
+    assert_eq!(cache.len(), 1);
     Ok(())
 }

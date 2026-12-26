@@ -1,4 +1,4 @@
-use rules::{Engine, Fact, Limits, error::Code};
+use rules::{Compiler, Engine, Fact, Limits, error::Code};
 use serde_json::json;
 
 #[test]
@@ -24,7 +24,7 @@ fn equality_join_preserves_binding_and_candidate_order() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({})),
@@ -95,12 +95,11 @@ fn numeric_join_uses_lookup_and_preserves_representation_and_order() {
       ]
     }
     "#;
-    let limits = Limits {
-        max_visits: 14,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.run.max_visits = 14;
 
-    let decision = Engine::from_json_with_limits(input, limits)
+    let decision = Compiler::with_limits(limits)
+        .compile(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({ "key": 1.0 })),
@@ -177,7 +176,7 @@ fn numeric_lookup_preserves_large_integer_precision_boundaries() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new(
@@ -248,7 +247,7 @@ fn false_join_short_circuits_invalid_later_alpha_predicate() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({})),
@@ -292,7 +291,7 @@ fn heterogeneous_join_keys_fall_back_and_preserve_type_errors() {
     }
     "#;
 
-    let error = Engine::from_json(input)
+    let error = Engine::build(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({})),
@@ -301,7 +300,7 @@ fn heterogeneous_join_keys_fall_back_and_preserve_type_errors() {
         ])
         .expect_err("heterogeneous keys must use strict expression evaluation");
 
-    assert_eq!(error.code(), &Code::ExpressionEvaluation);
+    assert_eq!(error.code(), Code::ExpressionEvaluation);
     assert_eq!(error.rule_id(), Some("strict_join"));
 }
 
@@ -327,7 +326,7 @@ fn indexed_numeric_join_state_is_rebuilt_for_each_execution() {
       ]
     }
     "#;
-    let engine = Engine::from_json(input).expect("rule should compile");
+    let engine = Engine::build(input).expect("rule should compile");
 
     let first = engine
         .execute(vec![

@@ -6,8 +6,8 @@ use rules::Engine;
 use super::fixture::{EXISTS, NOT, SIZES, configure, signal_facts};
 
 pub(super) fn quantified(c: &mut Criterion) {
-    let exists = Engine::from_json(EXISTS).expect("benchmark rule should compile");
-    let not = Engine::from_json(NOT).expect("benchmark rule should compile");
+    let exists = Engine::build(EXISTS).expect("benchmark rule should compile");
+    let not = Engine::build(NOT).expect("benchmark rule should compile");
     let mut group = c.benchmark_group("matcher/quantified_alpha");
     configure(&mut group);
 

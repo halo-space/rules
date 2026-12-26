@@ -4,7 +4,7 @@ use serde_json::{Number, Value};
 use super::ast::Builtin;
 use super::equality::equal_values;
 use super::value::{eval_error, type_name};
-use crate::error::Error;
+use crate::Error;
 
 pub(super) fn call(function: Builtin, args: &[Value]) -> Result<Value, Error> {
     let name = function.name();

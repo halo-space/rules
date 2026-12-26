@@ -1,14 +1,15 @@
 use std::collections::HashSet;
 
-use crate::Limits;
-use crate::error::{Code, Error};
+use crate::Error;
+use crate::error::Code;
 use crate::expression::{Segment, parse_path};
+use crate::limits::Compile;
 use crate::model::compiled::{Step, Target};
 
 pub(super) fn parse(
     source: &str,
     bindings: &HashSet<&str>,
-    limits: &Limits,
+    limits: &Compile,
 ) -> Result<Target, Error> {
     let invalid = || {
         Error::new(
@@ -17,7 +18,7 @@ pub(super) fn parse(
         )
     };
     let path = parse_path(source, limits).map_err(|error| {
-        if error.code() == &Code::ResourceLimitExceeded {
+        if error.code() == Code::ResourceLimitExceeded {
             error
         } else {
             invalid()

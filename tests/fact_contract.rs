@@ -16,13 +16,13 @@ fn fact_requires_identity_type_and_object_data() {
       ]
     }
     "#;
-    let engine = Engine::from_json(input).expect("rule should compile");
+    let engine = Engine::build(input).expect("rule should compile");
 
     let error = engine
         .execute(Fact::new("order", "order-1", json!(42)))
         .expect_err("scalar fact data must fail");
 
-    assert_eq!(error.code(), &Code::InvalidFact);
+    assert_eq!(error.code(), Code::InvalidFact);
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn duplicate_fact_identity_is_rejected() {
       ]
     }
     "#;
-    let engine = Engine::from_json(input).expect("rule should compile");
+    let engine = Engine::build(input).expect("rule should compile");
 
     let error = engine
         .execute(vec![
@@ -49,7 +49,7 @@ fn duplicate_fact_identity_is_rejected() {
         ])
         .expect_err("duplicate fact identity must fail");
 
-    assert_eq!(error.code(), &Code::DuplicateFactId);
+    assert_eq!(error.code(), Code::DuplicateFactId);
 }
 
 #[test]

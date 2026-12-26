@@ -1,12 +1,13 @@
 use flows::{
-    BoxFuture, Component, Context, Emit, Factory, Message, Outcome, Plan, Registry, Route,
-    Runner, decision, error::Code as FlowCode, flow::Context as NodeContext,
+    Component, Emit, Factory, Message, Outcome, Registry, Route, Runner, Vars, decision,
+    error::Code as FlowCode,
+    flow::{BoxFuture, Node},
     run::{Cancellation, Options},
 };
 use rules::{
     Cache, Command, Compiler, Decision, Engine, Event, Fact, FactRef, Limits, Matched, Mode,
-    Policy, Stats, Update, error::Code, error::Location, error::Phase, fact::Input,
-    explain::Reason, inspect::Plan as InspectPlan, observer::Event as ObserverEvent,
+    Policy, Stats, Update, error::Code, error::Location, error::Phase, explain::Reason,
+    fact::Input, inspect::Plan as InspectPlan, observer::Event as ObserverEvent,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -39,16 +40,16 @@ type RulesSurface<'a> = (
 
 type FlowSurface<'a> = (
     BoxFuture<'a>,
-    Context,
+    Vars,
     Emit,
     Message,
     Outcome,
-    Plan,
+    flows::run::Input,
     Registry,
     Route,
     Runner,
     FlowCode,
-    NodeContext<'a>,
+    Node<'a>,
     Cancellation,
     Options,
 );
@@ -62,10 +63,138 @@ fn documented_rules_surface_compiles() {
 }
 
 #[test]
+fn compiler_owns_definition_checks_and_limits() -> Result<(), rules::Error> {
+    let input = json!({"schemaVersion":"1.0","id":"orders","rules":[]});
+    let cache = Cache::new(1)?;
+    let compiler = Compiler::new();
+    compiler.validate(input.clone())?;
+    let direct = Engine::build(input.clone())?;
+    let cached = compiler.compile_cached(input.to_string(), &cache)?;
+    assert_eq!(direct.limits(), cached.limits());
+
+    let mut limits = Limits::default();
+    limits.run.max_facts = 1;
+    let strict = Compiler::with_limits(limits);
+    let warm = strict.compile_cached(input.clone(), &cache)?;
+    assert_eq!(cache.len(), 1);
+    let run: rules::limits::Run = warm.limits();
+    assert_eq!(run, limits.run);
+    let facts = vec![
+        Fact::new("item", "1", json!({})),
+        Fact::new("item", "2", json!({})),
+    ];
+    let error = warm.check(facts.clone()).unwrap_err();
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
+    assert_eq!(
+        error,
+        strict.compile(input)?.check(facts.clone()).unwrap_err()
+    );
+    assert_eq!(direct.execute(facts.clone())?, cached.execute(facts)?);
+    Ok(())
+}
+
+#[test]
 fn documented_flow_surface_compiles() {
     let _: Option<FlowSurface<'static>> = None;
     let _: Option<Arc<dyn Component>> = None;
     let _: Option<Arc<dyn Factory>> = None;
     let _: fn(&Value) = |_| {};
     let _ = decision::KIND;
+}
+
+#[test]
+fn flow_graph_and_run_limits_are_independent() -> Result<(), flows::Error> {
+    let mut registry = Registry::new();
+    registry.bind("done", [], |_, msg| {
+        Box::pin(async move { Ok(Outcome::Complete(msg)) })
+    })?;
+    let graph = json!({"id":"sample","entry":"a","nodes":[{"id":"a","kind":"done"}]});
+    let mut limits = flows::Limits::default();
+    limits.compile.max_nodes = 1;
+    limits.run.max_pending = 0;
+    let runner = Runner::build_with(graph.clone(), &registry, limits)?;
+    let run: flows::limits::Run = runner.limits();
+    assert_eq!(run, limits.run);
+    let err = runner.check(&Message::new(1)).expect_err("pending limit");
+    assert_eq!(err.code(), FlowCode::ResourceLimitExceeded);
+    assert!(err.message().contains("pending"));
+
+    limits.compile.max_nodes = 0;
+    limits.run = flows::limits::Run::default();
+    let err = Runner::build_with(graph, &registry, limits).expect_err("node limit");
+    assert_eq!(err.code(), FlowCode::ResourceLimitExceeded);
+    assert!(err.message().contains("nodes"));
+    Ok(())
+}
+
+#[test]
+fn flow_constructor_and_variable_inputs_work_outside_the_workspace()
+-> Result<(), Box<dyn std::error::Error>> {
+    struct Echo;
+
+    impl Echo {
+        fn new(config: &Value) -> Result<Self, flows::Error> {
+            if !config.is_null() {
+                return Err(flows::Error::new(
+                    FlowCode::InvalidConfiguration,
+                    "unexpected config",
+                ));
+            }
+            Ok(Self)
+        }
+    }
+
+    impl Component for Echo {
+        fn routes(&self) -> &[Route] {
+            &[]
+        }
+
+        fn execute<'a>(&'a self, ctx: &'a Node<'a>, msg: Message) -> BoxFuture<'a> {
+            Box::pin(async move {
+                ctx.check()?;
+                assert_eq!((ctx.id(), ctx.step()), ("end", 1));
+                assert_eq!(ctx.vars().get("tenant"), Some(msg.payload()));
+                assert_eq!(ctx.vars().values().len(), 1);
+                Ok(Outcome::Complete(msg))
+            })
+        }
+    }
+
+    let mut registry = Registry::new();
+    registry.register("echo", Echo::new)?;
+    let graph = r#"{"id":"hello","entry":"end","nodes":[{"id":"end","kind":"echo"}]}"#;
+    let runner = Runner::build(graph, &registry)?;
+    drop(registry);
+    assert_eq!(runner.id(), "hello");
+    let vars = Vars::from(std::collections::BTreeMap::from([(
+        "tenant".into(),
+        json!("A"),
+    )]));
+    let input = (vars, Message::new("A"));
+    let output = pollster::block_on(runner.run(input.clone()))?;
+    let explained = pollster::block_on(runner.explain(input, Options::new()))?;
+    assert_eq!(output.stats().steps, explained.steps.len());
+    assert_eq!(output, explained.output);
+    Ok(())
+}
+
+#[test]
+fn observer_adapters_and_callbacks_have_distinct_roles() -> Result<(), rules::Error> {
+    struct Log;
+    impl flows::Observer for Log {
+        fn on_start(&self, _: flows::observer::Call<'_>) {}
+    }
+    let _options = Options::new().with_observer(Arc::new(Log));
+
+    let engine = Engine::build(json!({"schemaVersion":"1.0","id":"sample","rules":[]}))?;
+    let mut log = rules::observer::Collector::new();
+    let _: &dyn rules::Observer = &log;
+    let decision = engine.execute_with_observer(Vec::<Fact>::new(), &mut log)?;
+    assert_eq!(
+        log.events().last(),
+        Some(&ObserverEvent::Complete {
+            stats: decision.stats
+        })
+    );
+    Ok(())
 }

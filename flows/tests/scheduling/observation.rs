@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use flows::{Context, Observer, error::Code, observer::Call, run::Cancellation};
+use flows::{Observer, error::Code, observer::Call, run::Cancellation};
 use futures_util::StreamExt;
 use pollster::block_on;
 
@@ -49,13 +49,9 @@ fn completions_follow_the_components_and_routes_follow_fifo()
 -> Result<(), Box<dyn std::error::Error>> {
     let probe = Arc::new(Probe::default());
     let runner = fan(probe.registry()?, Limits::default())?;
-    let plain = block_on(runner.run_with_options(Context::new(), Message::new(1), options(2)))?;
+    let plain = block_on(runner.run_with(Message::new(1), options(2)))?;
     let log = Arc::new(Log::default());
-    let report = block_on(runner.explain(
-        Context::new(),
-        Message::new(1),
-        options(2).with_observer(log.clone()),
-    ))?;
+    let report = block_on(runner.explain(Message::new(1), options(2).with_observer(log.clone())))?;
     assert_eq!(report.output, plain);
     let steps = report
         .steps
@@ -98,7 +94,7 @@ fn failed_peers_return_one_error_and_no_later_steps() -> Result<(), Error> {
     let mut registry = Registry::new();
     registry.bind("work", ["next"], |ctx, _| {
         Box::pin(async move {
-            if ctx.node_id() == "a" {
+            if ctx.id() == "a" {
                 pause().await;
             }
             Err(Error::new(Code::ComponentExecution, "failed"))
@@ -107,14 +103,9 @@ fn failed_peers_return_one_error_and_no_later_steps() -> Result<(), Error> {
     registry.bind("end", [], |_, _| panic!("no downstream work"))?;
     let runner = fan(registry, Limits::default())?;
     let log = Arc::new(Log::default());
-    let failure = block_on(runner.explain(
-        Context::new(),
-        Message::new(1),
-        options(2).with_observer(log.clone()),
-    ))
-    .expect_err("both failed");
-    let error = block_on(runner.run_with_options(Context::new(), Message::new(1), options(2)))
-        .expect_err("plain failure");
+    let failure = block_on(runner.explain(Message::new(1), options(2).with_observer(log.clone())))
+        .expect_err("both failed");
+    let error = block_on(runner.run_with(Message::new(1), options(2))).expect_err("plain failure");
     assert_eq!(failure.error, error);
     assert_eq!(
         failure.steps.iter().map(|s| s.step).collect::<Vec<_>>(),
@@ -132,13 +123,9 @@ fn failed_peers_return_one_error_and_no_later_steps() -> Result<(), Error> {
 #[test]
 fn rejection_and_cancellation_do_not_create_phantom_steps() -> Result<(), Error> {
     let probe = Arc::new(Probe::default());
-    let runner = fan(
-        probe.registry()?,
-        Limits {
-            max_steps: 2,
-            ..Limits::default()
-        },
-    )?;
+    let mut limits = Limits::default();
+    limits.run.max_steps = 2;
+    let runner = fan(probe.registry()?, limits)?;
     let token = Cancellation::new();
     token.cancel();
     for (opts, count, code) in [
@@ -147,12 +134,8 @@ fn rejection_and_cancellation_do_not_create_phantom_steps() -> Result<(), Error>
         (options(2).with_cancellation(token), 0, Code::Cancelled),
     ] {
         let log = Arc::new(Log::default());
-        let failure = block_on(runner.explain(
-            Context::new(),
-            Message::new(1),
-            opts.with_observer(log.clone()),
-        ))
-        .expect_err("rejected");
+        let failure = block_on(runner.explain(Message::new(1), opts.with_observer(log.clone())))
+            .expect_err("rejected");
         assert_eq!(failure.error.code(), code);
         assert_eq!(failure.steps.len(), count);
         assert_eq!(log.starts.lock().expect("starts").len(), count);
@@ -177,12 +160,12 @@ fn batch_callbacks_identify_inputs_and_unhandled_routes() -> Result<(), Error> {
             send(msg)
         })
     })?;
-    let runner = Runner::new(Plan::from_value(
+    let runner = Runner::build(
         json!({
             "id":"batch","entry":"a","nodes":[{"id":"a","kind":"single"}],"edges":[]
         }),
         &registry,
-    )?);
+    )?;
     let log = Arc::new(Log::default());
     let batch = runner.batch(
         [Message::new(1), Message::new(2)],
@@ -200,5 +183,70 @@ fn batch_callbacks_identify_inputs_and_unhandled_routes() -> Result<(), Error> {
         *log.failures.lock().expect("failures"),
         [(Some(0), error.clone())]
     );
+    Ok(())
+}
+
+#[test]
+fn staging_failure_keeps_started_siblings_once() -> Result<(), Error> {
+    let probe = Arc::new(Probe::default());
+    let log = Arc::new(Log::default());
+    let message = Message::new(1);
+    let mut limits = Limits::default();
+    limits.run.max_buffer_bytes = 3 * serde_json::to_vec(&message).expect("message").len();
+    let runner = fan(probe.registry()?, limits)?;
+    let failure = block_on(runner.explain(message, options(3).with_observer(log.clone())))
+        .expect_err("staged outputs exceed the group budget");
+    assert!(failure.error.message().contains("staged bytes"));
+    assert_eq!(
+        failure
+            .steps
+            .iter()
+            .map(|s| (s.step, s.node.as_ref()))
+            .collect::<Vec<_>>(),
+        [(1, "start"), (2, "a"), (3, "b"), (4, "c")]
+    );
+    assert_eq!(log.starts.lock().expect("starts").len(), 4);
+    assert_eq!(log.finishes.lock().expect("finishes").len(), 4);
+    assert_eq!(
+        *log.failures.lock().expect("errors"),
+        [(None, failure.error)]
+    );
+    Ok(())
+}
+
+#[test]
+fn explanations_share_node_names_but_keep_independent_steps()
+-> Result<(), Box<dyn std::error::Error>> {
+    let runner = fan(Arc::new(Probe::default()).registry()?, Limits::default())?;
+    let first = block_on(runner.explain(Message::new(1), options(1)))?;
+    let second = block_on(runner.explain(Message::new(2), options(2)))?;
+    assert_eq!(first.steps.len(), first.output.stats().steps);
+    assert_eq!(first.steps, second.steps);
+    assert!(Arc::ptr_eq(&first.steps[0].node, &second.steps[0].node));
+    assert_ne!(first.steps.as_ptr(), second.steps.as_ptr());
+    Ok(())
+}
+
+#[test]
+fn invalid_width_reports_once_before_opening_the_batch() -> Result<(), Error> {
+    struct Unopened;
+
+    impl IntoIterator for Unopened {
+        type Item = Message;
+        type IntoIter = std::iter::Empty<Message>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            panic!("invalid width must be rejected before opening the source")
+        }
+    }
+
+    let runner = fan(Arc::new(Probe::default()).registry()?, Limits::default())?;
+    let log = Arc::new(Log::default());
+    let Err(error) = runner.batch(Unopened, options(17).with_observer(log.clone())) else {
+        panic!("width exceeds the plan ceiling");
+    };
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
+    assert_eq!(*log.failures.lock().expect("errors"), [(None, error)]);
+    assert_eq!(log.starts.lock().expect("starts").len(), 0);
     Ok(())
 }

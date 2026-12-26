@@ -1,9 +1,9 @@
-use flows::{Error, Plan, Registry, Runner, decision};
+use flows::{Error, Registry, Runner, decision};
 use serde_json::{Value, json};
 
 use super::{Complete, facts};
 
-fn routes(strict: bool, unhandled: &Value, edges: &Value) -> Result<Plan, Error> {
+fn routes(strict: bool, unhandled: &Value, edges: &Value) -> Result<Runner, Error> {
     let mut registry = Registry::new();
     decision::register(&mut registry)?;
     registry.register("sink", Complete)?;
@@ -16,7 +16,7 @@ fn routes(strict: bool, unhandled: &Value, edges: &Value) -> Result<Plan, Error>
             {"id":"a","kind":"sink"},{"id":"b","kind":"sink"}
         ],"edges":edges
     });
-    Plan::from_json(graph.to_string(), &registry)
+    Runner::build(graph.to_string(), &registry)
 }
 
 #[test]
@@ -27,7 +27,7 @@ fn strict_exits_distinguish_missing_routes_from_unhandled_and_complete() {
     assert_eq!(error.node(), Some("check"));
     assert!(error.message().contains("unmatched"));
     for (strict, exits) in [(true, json!(["unmatched"])), (false, json!([]))] {
-        let runner = Runner::new(routes(strict, &exits, &edges).expect("valid exits"));
+        let runner = routes(strict, &exits, &edges).expect("valid exits");
         let output = pollster::block_on(runner.run(facts(0))).expect("unhandled");
         assert!(
             matches!(output.completions(),[flows::Completion::Unhandled{route,..}] if route.as_str()=="unmatched")
@@ -66,7 +66,7 @@ fn route_index_preserves_interleaved_target_order() {
         {"from":"check","route":"unmatched","to":"a"},
         {"from":"check","route":"matched","to":"a"}
     ]);
-    let runner = Runner::new(routes(true, &json!([]), &edges).expect("valid strict graph"));
+    let runner = routes(true, &json!([]), &edges).expect("valid strict graph");
     for (amount, expected) in [(1, vec!["b", "a"]), (0, vec!["a"]), (1, vec!["b", "a"])] {
         let output = pollster::block_on(runner.run(facts(amount))).expect("valid run");
         let actual: Vec<_> = output

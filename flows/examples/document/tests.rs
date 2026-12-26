@@ -1,4 +1,4 @@
-use flows::{Completion, Error, Message, Runner, Stats, error::Code};
+use flows::{Completion, Error, Message, Stats, error::Code};
 use serde_json::json;
 
 use super::plan;
@@ -7,7 +7,7 @@ use super::plan;
 fn each_prefix_completes_at_its_last_node() -> Result<(), Error> {
     let stages = ["parse", "chunk", "embed", "store"];
     for steps in 1..=stages.len() {
-        let runner = Runner::new(plan::build(steps)?);
+        let runner = plan::build(steps)?;
         for id in ["invoice-7", "manual-42"] {
             let metadata = [
                 ("document".to_owned(), json!(id)),
@@ -48,7 +48,7 @@ fn invalid_lengths_and_inputs_fail_early() -> Result<(), Error> {
         let error = plan::build(steps).expect_err("unsupported prefix");
         assert_eq!(error.code(), Code::InvalidConfiguration);
     }
-    let runner = Runner::new(plan::build(4)?);
+    let runner = plan::build(4)?;
     for input in [
         Message::new(json!({"stages":[]})),
         Message::with_metadata(

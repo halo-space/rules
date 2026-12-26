@@ -1,5 +1,5 @@
 //! A host supplies two independent document readers and one sink.
-use flows::{Context, Emit, Error, Message, Outcome, Plan, Registry, Route, Runner, run::Options};
+use flows::{Emit, Error, Message, Outcome, Registry, Route, Runner, run::Options};
 use futures_util::TryStreamExt;
 use serde_json::json;
 
@@ -51,7 +51,7 @@ fn reader() -> Result<Runner, Error> {
             Ok(Outcome::Complete(Message::with_metadata(record, metadata)))
         })
     })?;
-    Plan::from_json(GRAPH, &registry).map(Runner::new)
+    Runner::build(GRAPH, &registry)
 }
 
 fn document(id: u32) -> Message {
@@ -70,8 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::new().with_concurrency(2.try_into()?);
 
     // One document, two concurrent readers.
-    let single =
-        pollster::block_on(runner.run_with_options(Context::new(), document(1), options.clone()))?;
+    let single = pollster::block_on(runner.run_with(document(1), options.clone()))?;
     assert_eq!(single.completions().len(), 1);
     assert_eq!(
         single.completions()[0].message().payload(),

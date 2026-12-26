@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use rules::{Cache, Decision, Engine, Fact, Limits};
+use rules::{Cache, Compiler, Decision, Fact, Limits};
 use serde_json::json;
 
 const RULES: &str = include_str!("rules.json");
@@ -8,17 +8,16 @@ const FACTS: &str = include_str!("facts.json");
 
 fn main() -> Result<(), Box<dyn Error>> {
     let facts: Vec<Fact> = serde_json::from_str(FACTS)?;
-    let limits = Limits {
-        max_facts: 1_000,
-        max_visits: 100_000,
-        max_bindings: 10_000,
-        max_hits: 10_000,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.run.max_facts = 1_000;
+    limits.run.max_visits = 100_000;
+    limits.run.max_bindings = 10_000;
+    limits.run.max_hits = 10_000;
 
+    let compiler = Compiler::with_limits(limits);
     let cache = Cache::new(32)?;
-    let engine = Engine::from_json_cached_with_limits(RULES, &cache, limits)?;
-    let reused = Engine::from_json_cached_with_limits(RULES, &cache, limits)?;
+    let engine = compiler.compile_cached(RULES, &cache)?;
+    let reused = compiler.compile_cached(RULES, &cache)?;
     assert_eq!(cache.len(), 1);
 
     let decision = engine.execute(facts)?;

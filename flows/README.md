@@ -1,22 +1,17 @@
 # flows
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
-once, then runs owned messages through async components by relation label. The
-source checkout uses `halo-rules` 0.7. Both text compilers use `rules::json::parse`
+once, then runs owned messages through async components by relation label. It
+depends on `halo-rules` 0.8.0. Both text compilers use `rules::json::decode`
 to reject duplicate keys, including keys written with JSON escapes.
+
+See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import the library as `flows`. Pick one
-dependency block for your application's `Cargo.toml`.
-
-### From crates.io
-
-```toml
-[dependencies]
-flows = { package = "halo-flows", version = "=0.5.0" }
-pollster = "0.4"
-```
+The package is `halo-flows`. Import it as `flows`. Version 0.6.0 builds a
+runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
+for the published dependency.
 
 ### From source
 
@@ -33,7 +28,7 @@ pollster = "0.4"
 Save this as `src/main.rs` and run `cargo run`.
 
 ```rust
-use flows::{Message, Outcome, Plan, Registry, Runner};
+use flows::{Message, Outcome, Registry, Runner};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut registry = Registry::new();
@@ -43,11 +38,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(Outcome::Complete(message))
         })
     })?;
-    let plan = Plan::from_json(
+    let runner = Runner::build(
         r#"{"id":"demo","entry":"end","nodes":[{"id":"end","kind":"echo"}]}"#,
         &registry,
     )?;
-    let runner = Runner::new(plan);
     let output = pollster::block_on(runner.run(Message::new("hello")))?;
     assert_eq!(output.completions()[0].message().payload(), "hello");
     Ok(())
@@ -56,58 +50,116 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Registry::bind` shares a callback across nodes and runs. Declare outgoing
 labels such as `["next"]`, or pass `[]` for a terminal node. The callback can
-borrow `flow::Context` across await points and capture host resources.
-Omit `config` for functions. Only `null` and `{}` are also accepted.
-Use `Registry::register` with a `Factory` to validate configuration and
-initialize a component for each node, as in the [pipeline example](examples/pipeline.rs).
+borrow `flow::Node` across await points and capture host resources.
+Omit `config` for shared handlers. Only `null` and `{}` are also accepted.
+For a configured component, call `registry.register("stage", Stage::new)?`
+with a constructor `fn(&serde_json::Value) -> Result<Stage, flows::Error>`.
+The [pipeline example](examples/pipeline.rs) implements `Component` on `Stage`.
+A capturing closure works too. Implement `Factory` to control shared ownership
+or return different component types for different configurations.
+
+### From crates.io
+
+```toml
+[dependencies]
+flows = { package = "halo-flows", version = "=0.6.0" }
+pollster = "0.4"
+```
+
+### Run from crates.io
+
+Save this as `src/main.rs` and run `cargo run` with the dependency above.
+
+```rust
+use flows::{Message, Outcome, Registry, Runner};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut registry = Registry::new();
+    registry.bind("echo", [], |ctx, message| {
+        Box::pin(async move {
+            ctx.check()?;
+            Ok(Outcome::Complete(message))
+        })
+    })?;
+    let runner = Runner::build(
+        r#"{"id":"demo","entry":"end","nodes":[{"id":"end","kind":"echo"}]}"#,
+        &registry,
+    )?;
+    let output = pollster::block_on(runner.run(Message::new("hello")))?;
+    assert_eq!(output.completions()[0].message().payload(), "hello");
+    Ok(())
+}
+```
 
 ## Structured definitions
 
-The quick start works with the published packages. The following sections
-describe the 0.4 source checkout.
-
-Use `Plan::from_value(graph, &registry)?` for an owned `serde_json::Value`
+Use `Runner::build(graph, &registry)?` for an owned `serde_json::Value`
 as in [the document example](examples/document/plan.rs).
-`Plan::from_value_with_limits(graph, &registry, limits)?` checks compact JSON
-bytes against `max_definition_bytes` before building any component. Both
+`Runner::build_with(graph, &registry, limits)?` checks compact JSON
+bytes against `limits.compile.max_definition_bytes` before building any component. Both
 forms use the same graph and component validation as the text constructors.
 Only the text constructors can reject duplicate source keys and count
 original whitespace. Both forms preserve array order and sort object keys.
+
+## Limits
+
+```rust
+let mut limits = flows::Limits::default();
+limits.compile.max_nodes = 64;
+limits.run.max_steps = 500;
+limits.run.max_concurrency = 4;
+
+let runner = flows::Runner::build_with(graph, &registry, limits)?;
+assert_eq!(runner.limits(), limits.run);
+```
+
+`compile` bounds definition bytes, nodes and edges before component creation.
+`run` bounds message bytes, buffering, pending branches, concurrency, steps
+and completions. Request options select a width within the configured ceiling.
+A decision node uses its own `rules::Compiler` for rule limits.
 
 ## Execution
 
 The runner assigns logical steps and dispatches results in FIFO order.
 
-- component configuration is validated while building `Plan`;
+- `Runner::build` validates each component configuration once per node;
+- `runner.id()` reads the graph id. Clones share the graph and components even after the registry is dropped;
 - components return `Outcome` and never call downstream nodes;
 - `Runner` runs one component at a time by default;
 - fan-out follows edge definition order;
-- every run owns its `Context`, queue, counters, and completions;
+- every run owns its `Vars`, queue, counters, and completions;
 - definition bytes, message bytes, graph growth, and execution growth are
   bounded by `Limits`;
 - duplicate keys in JSON text and duplicate `(from, route, to)` edges fail before any
   factory runs. A route may reach several targets, and different routes may
   share a target.
 
+### Inputs
+
+Pass a `Message` to use empty variables or `(Vars, Message)` to supply
+business variables. `runner.run(input).await?` uses default controls.
+`runner.run_with(input, options).await?` and `runner.explain(input, options).await?`
+accept the same input. `Options` only controls execution.
+
 ## Concurrency and batches
 
 Use `run::Options::new().with_concurrency(2.try_into()?)` to allow two
-outstanding calls. The default is one. Widths above `Limits.max_concurrency`
+outstanding calls. The default is one. Widths above `limits.run.max_concurrency`
 (default 16) fail before any component runs.
 
-- `runner.run_with_options(context, message, options).await?` polls a group
+- `runner.run_with(input, options).await?` polls a group
   of ready branches together, up to the width and remaining step budget.
   The group settles before dispatch begins. A slow sibling can delay the
   next group. Synchronous handlers still occupy the calling thread.
-- `runner.batch(messages, options)?` returns an ordered stream of independent
-  run results. Width applies across messages, with serial branches inside
-  each run. Each input starts with an empty business context and its own
-  queue, joins and limits. The deadline and cancellation token are shared.
-  Up to one window of inputs may already have started when an item fails.
-- `runner.batch_with(inputs, options)?` accepts `(Context, Message)` pairs.
-  Each item sees only its own business variables. This follows the argument
-  order of `run_with` and uses the same ordered window as `batch`. Neither
-  method copies business variables into message metadata.
+- `runner.batch(inputs, options)?` returns an ordered stream of independent
+  results. Width applies across items, with serial branches inside each item.
+  A batch can contain messages or `(Vars, Message)` pairs. For a mixed batch,
+  convert each item to `run::Input`. For an empty source, specify an item type
+  such as `std::iter::empty::<Message>()`. Variables stay local to each item
+  and never enter message metadata. Items share the deadline and cancellation
+  token. Up to one window may have started when an item fails.
+- `runner.check_batch(inputs)` accepts the same inputs. Each requested item
+  uses `runner.check(&message)` without calling a component.
 
 Add `futures-util = "0.3"` to consume the stream. For example, with a
 compiled runner and a collection of messages, use the following in an
@@ -121,7 +173,7 @@ let options = Options::new().with_concurrency(2.try_into()?);
 let results = runner.batch(messages, options)?.collect::<Vec<_>>().await;
 for result in results {
     match result {
-        Ok(output) => println!("{} steps", output.steps()),
+        Ok(output) => println!("{} steps", output.stats().steps),
         Err(error) => eprintln!("{error}"),
     }
 }
@@ -141,7 +193,8 @@ strict ordering.
 
 ## Observation and explanations
 
-In the 0.2 checkout, implement `flows::Observer` and pass a shared instance to
+Read `output.stats()` for step, emission and completion totals. For live
+notifications, implement `flows::Observer` and pass a shared instance to
 `run::Options::new().with_observer(Arc::new(log))`. Callbacks execute inline.
 Keep them short. The observer receives no messages or context values.
 
@@ -156,12 +209,14 @@ Keep them short. The observer receives no messages or context values.
 - `Call.step` starts at one. `Call.item` identifies a zero-based batch input.
   Individual runs and rejected batch configurations use `None`.
 
-Use `runner.explain(context, message, options).await` to retain started calls
+Use `runner.explain(vars, message, options).await` to retain started calls
 in logical order, including any admitted peers of a failed branch. The
 success type `explain::Report` contains `output` and `steps`. The error type
 `explain::Failure` contains the original `error` and `steps` only. A rejected
-call has no step in this list. At most `Limits.max_steps` entries are kept,
-with one shared name per reached node. Ordinary runs collect no history.
+call has no step in this list. At most `limits.run.max_steps` entries are kept,
+with node names shared across reports from the same plan. Pass an observer
+in `options` to get callbacks during this run. Use `report.output` directly
+to avoid invoking components twice. Ordinary runs collect no history.
 See [the observation example](examples/observe.rs) for the original rule
 error under a failed decision node.
 
@@ -188,7 +243,7 @@ A skipped join with no arrivals stays inactive. See
 
 ## Routing
 
-`Plan` indexes the targets of each declared route in edge order. Dispatch
+The compiled plan indexes the targets of each declared route in edge order. Dispatch
 looks up a single label and visits only its targets. An undeclared emission
 fails in every mode.
 
@@ -235,11 +290,16 @@ component with no declared routes needs no list.
 
 ## Run limits and errors
 
-`Limits.max_message_bytes` measures the serialized `Message`, including its
+`limits.run.max_message_bytes` measures the serialized `Message`, including its
 payload and metadata, before entry and before a component result is queued or
 recorded as a completion.
 
-`Limits.max_buffer_bytes` defaults to 32 MiB per run. It counts compact JSON
+`runner.check(&message)` checks one pending slot, the serialized message size
+and the initial buffer reservation, in that order. A message can fit its own
+limit and still exceed the buffer. Later fan-out and completions are checked
+during execution.
+
+`limits.run.max_buffer_bytes` defaults to 32 MiB per run. It counts compact JSON
 bytes for queued and admitted inputs, waiting join parts and completions,
 including unhandled routes. The runner reserves every fan-out copy before
 cloning and releases each input at its turn in dispatch order. A waiting
@@ -256,11 +316,12 @@ run. For `decision` compilation and execution failures, `std::error::Error::sour
 exposes the underlying `rules::Error` with its rule ID and location. Compilation
 errors have a node and no step.
 
-Components receive `flow::Context`. Caller-owned business variables remain in
-the root `Context`, while run controls are provided through `run::Options` and
-`run::Cancellation`.
+Import `flows::flow::{Node, BoxFuture}` when implementing `Component`.
+Read the invocation identity with `ctx.id()` and `ctx.step()`. For business
+variables, use `ctx.vars().get("tenant")` or `ctx.vars().values()`.
+The host supplies controls through `run::Options` and `run::Cancellation`.
 
-`Message`, `Context`, `Route`, `Completion`, and `Output` provide Serde
+`Message`, `Vars`, `Route`, `Completion`, and `Output` provide Serde
 representations for host-owned transport. Route deserialization keeps the same
 non-empty, trimmed-label validation as `Route::new`. The framework preserves
 caller metadata and does not persist or deliver messages.
@@ -270,11 +331,11 @@ their own correlation policy. The runtime treats metadata as opaque and keeps
 it on every emitted message. Retry decisions, idempotency records, and
 workflow checkpoints remain host responsibilities.
 
-`Output.stats` contains deterministic Flow counters. `steps` counts component
+`output.stats()` contains deterministic Flow counters. `steps` counts component
 executions, `emits` counts route emissions, and `completions` counts terminal
 branches.
 
-`Runner::run_with_options` accepts an optional `run::Options` deadline and
+`Runner::run_with` accepts an optional `run::Options` deadline and
 cooperative `run::Cancellation`. The runner checks controls before invoking a
 component and before dispatching its result. It lets running work finish.
 
@@ -314,9 +375,9 @@ the source versions of both crates and a rule observer per invocation.
 
 ```rust
 let factory = decision::Factory::new(compiler).with_observer(|ctx| Audit {
-    tenant: ctx.get("tenant").and_then(serde_json::Value::as_str)
+    tenant: ctx.vars().get("tenant").and_then(serde_json::Value::as_str)
         .unwrap_or("guest").to_owned(),
-    node: ctx.node_id().to_owned(),
+    node: ctx.id().to_owned(),
 });
 registry.register(decision::KIND, factory)?;
 ```
@@ -324,7 +385,7 @@ registry.register(decision::KIND, factory)?;
 The factory compiles inline rules once per node. It keeps the compiler's
 functions and limits isolated from other registries and bypasses the shared
 rule cache. The observer receives synchronous rule callbacks. Its constructor
-can read the current tenant, node and step from `flow::Context`.
+can read the current tenant, node and step from `flow::Node`.
 
 ```bash
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example decision

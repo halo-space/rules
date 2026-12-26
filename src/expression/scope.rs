@@ -7,15 +7,15 @@ use serde_json::Value;
 use super::Budget;
 use super::ast::Path;
 use super::path::{Node, Presence};
+use crate::Error;
 use crate::Fact;
-use crate::error::Error;
-use crate::model::compiled;
+use crate::model::{Bindings, compiled};
 
 #[derive(Debug)]
 pub(crate) struct Scope<'a> {
     pub(super) budget: &'a Budget,
     values: Cow<'a, HashMap<String, Value>>,
-    facts: HashMap<&'a str, &'a Fact>,
+    facts: Bindings<'a, &'a Fact>,
     vars: HashMap<&'a str, Slot<'a>>,
 }
 
@@ -30,7 +30,7 @@ impl<'a> Scope<'a> {
         Self {
             budget,
             values: Cow::Owned(HashMap::new()),
-            facts: HashMap::new(),
+            facts: Bindings::Empty,
             vars: HashMap::new(),
         }
     }

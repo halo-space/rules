@@ -13,7 +13,7 @@ arrays.
 #### Scenario: misspelled when
 
 - GIVEN a rule containing `whne` instead of `when`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN compilation fails with `InvalidSchema`
 
 ### Requirement: expression references are validated
@@ -24,7 +24,7 @@ location.
 #### Scenario: reference to later pattern
 
 - GIVEN the first pattern references a binding introduced by the second pattern
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN compilation fails with `UnknownPatternReference`
 
 ### Requirement: quantified patterns have explicit semantics
@@ -51,7 +51,7 @@ while building the Plan.
 #### Scenario: malformed event template
 
 - GIVEN an event payload with an unterminated expression
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN compilation fails before execution
 
 ### Requirement: facts use a strict envelope
@@ -126,13 +126,13 @@ earlier value can be overwritten.
 #### Scenario: duplicate rule-set id
 
 - GIVEN Rule JSON containing two top-level `id` members
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction fails with `InvalidSchema`
 
 #### Scenario: duplicate nested Action field
 
 - GIVEN an Action object containing the same field twice
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction fails with `InvalidSchema`
 
 ### Requirement: Pattern bindings follow expression identifier syntax
@@ -143,13 +143,13 @@ identifiers and are not reserved keywords.
 #### Scenario: punctuation in a binding
 
 - GIVEN a Pattern with binding `order-item`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction fails with `InvalidSchema`
 
 #### Scenario: reserved binding
 
 - GIVEN a Pattern with binding `true`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction fails with `InvalidSchema`
 
 ### Requirement: unmatched template closing delimiters are rejected
@@ -171,26 +171,26 @@ an explicit JSON null even when the property itself is optional.
 #### Scenario: null rule-set mode
 
 - GIVEN a RuleSet containing `"mode": null`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction fails with `InvalidSchema`
 
 #### Scenario: null rule enabled flag
 
 - GIVEN a Rule containing `"enabled": null`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction fails with `InvalidSchema`
 
 #### Scenario: null pattern condition
 
 - GIVEN a Pattern containing `"where": null`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction fails with `InvalidSchema`
 - AND the error identifies the active rule
 
 #### Scenario: null action object
 
 - GIVEN an event with `"payload": null` or invoke with `"args": null`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction fails with `InvalidSchema`
 - AND the error identifies the active rule
 
@@ -203,7 +203,7 @@ absence state.
 
 - GIVEN a valid RuleSet omitting mode, hit policy, rule enabled, and Pattern
   mode
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction succeeds with the existing defaults
 
 ### Requirement: explicitly nullable groups remain nullable
@@ -214,7 +214,7 @@ accept null.
 #### Scenario: null reserved groups
 
 - GIVEN a Rule with null `agendaGroup` and null `activationGroup`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN construction succeeds
 - AND no unsupported group behavior is enabled
 
@@ -298,17 +298,32 @@ uses exact crates.io versions of both published packages and no path patches.
 
 ### Requirement: Structured definitions can be validated without an Engine
 
-The rules crate SHALL provide validation-only methods for owned JSON values on
-`Compiler` and `Engine`. They SHALL use the same compilation limits and first
-error as the corresponding `compile_value` and `from_value` methods.
+Compiler::validate SHALL check text or owned JSON definitions including static payloads and disabled rules with the same limits, functions and first error as Compiler::compile. Validation SHALL NOT consult or update a cache.
 
 #### Scenario: A host validates an owned definition
 
-- **WHEN** a caller invokes `Compiler::validate_value` or
-  `Engine::validate_value`
-- **THEN** the definition is checked and no execution engine is required
+- **WHEN** a caller validates a correct definition
+- **THEN** no engine is required or returned
 
 #### Scenario: A structured definition exceeds a limit
 
 - **WHEN** a value exceeds the configured rule byte or compilation limit
 - **THEN** validation returns the same resource error as owned-value compilation
+
+### Requirement: Reproducible hostile input coverage
+
+The project SHALL exercise malformed JSON, escaped duplicate keys, mixed
+container depths, large numbers and resource limits with deterministic offline
+inputs. The suite SHALL check successful neighbors, error codes and known
+source locations and SHALL fail on unexpected panics.
+
+#### Scenario: Invalid input across compiler paths
+
+- **WHEN** the same invalid definition is validated, compiled and submitted with a cache
+- **THEN** the first diagnostic agrees and no failed plan enters the cache
+
+#### Scenario: Decimal outside the evaluator range
+
+- **WHEN** an expression contains a decimal literal without a finite floating point representation
+- **THEN** compilation fails with ExpressionParse at the expression path even when arbitrary precision JSON is enabled
+- **AND** raw JSON values retain the host's number representation

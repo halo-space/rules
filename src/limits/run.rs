@@ -1,0 +1,56 @@
+/// Limits for one execution, including each independent batch item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    /// Host function calls in this phase.
+    pub max_calls: usize,
+    /// Cumulative compact JSON bytes returned by host functions in this phase.
+    pub max_call_bytes: usize,
+    /// Compact JSON bytes in one argument array, including punctuation.
+    pub max_args_bytes: usize,
+    /// Maximum compact JSON bytes in one runtime expression value.
+    pub max_value_bytes: usize,
+    /// Maximum container depth of a runtime value, including host results.
+    pub max_value_depth: usize,
+    /// Maximum compact JSON bytes in the entire input array, including IDs and types.
+    pub max_input_bytes: usize,
+    /// Maximum Facts accepted by one execution.
+    pub max_facts: usize,
+    /// Maximum matcher candidate visits across one execution.
+    pub max_visits: usize,
+    /// Maximum partial bindings materialized after one Pattern.
+    pub max_bindings: usize,
+    /// Maximum aggregate hits materialized before hit policy runs.
+    pub max_hits: usize,
+    /// Maximum bytes in one input Fact data value.
+    pub max_fact_bytes: usize,
+    /// Maximum events produced by one execution.
+    pub max_events: usize,
+    /// Maximum commands produced by one execution.
+    pub max_commands: usize,
+    /// Maximum updates recorded by one execution.
+    pub max_updates: usize,
+    /// Maximum serialized bytes in the returned Decision.
+    pub max_decision_bytes: usize,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        Self {
+            max_calls: super::MAX_CALLS,
+            max_call_bytes: super::MAX_CALL_BYTES,
+            max_args_bytes: super::MAX_ARGS_BYTES,
+            max_value_bytes: 8 * 1024 * 1024,
+            max_value_depth: 64,
+            max_input_bytes: 32 * 1024 * 1024,
+            max_facts: 1_000_000,
+            max_visits: 10_000_000,
+            max_bindings: 100_000,
+            max_hits: 100_000,
+            max_fact_bytes: 4 * 1024 * 1024,
+            max_events: 100_000,
+            max_commands: 100_000,
+            max_updates: 100_000,
+            max_decision_bytes: 32 * 1024 * 1024,
+        }
+    }
+}

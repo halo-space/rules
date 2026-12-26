@@ -1,6 +1,7 @@
 use serde_json::Value;
 
-use crate::error::{Code, Error, Phase};
+use crate::Error;
+use crate::error::{Code, Phase};
 use crate::expression::{self, Scope};
 use crate::model::Payloads;
 use crate::model::deps::{Binding, Deps};
@@ -9,7 +10,7 @@ use crate::model::raw::Payload;
 use super::{Compiler, names};
 
 pub(super) fn prepare(declarations: Vec<Payload>, compiler: &Compiler) -> Result<Payloads, Error> {
-    let (phase, mut retained) = expression::Budget::prepare(&compiler.limits);
+    let (phase, mut retained) = expression::Budget::prepare(&compiler.limits.compile);
     let mut scope = Scope::new(&phase);
     let mut bindings = Vec::with_capacity(declarations.len());
     for (index, declaration) in declarations.into_iter().enumerate() {

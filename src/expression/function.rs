@@ -15,6 +15,10 @@ type Callback = dyn Fn(&[Value]) -> Result<Value, String> + Send + Sync;
 pub(crate) struct Functions(HashMap<String, Arc<Custom>>);
 
 impl Functions {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(crate) fn register(
         &mut self,
         name: &str,

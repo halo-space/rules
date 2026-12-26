@@ -1,4 +1,4 @@
-use rules::{Engine, Fact};
+use rules::{Compiler, Engine, Fact};
 use serde_json::json;
 
 #[test]
@@ -24,7 +24,7 @@ fn alpha_filter_preserves_candidate_and_binding_order() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("account", "account-1", json!({})),
@@ -80,7 +80,7 @@ fn mixed_condition_retains_join_context() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("account", "account-1", json!({})),
@@ -139,16 +139,29 @@ fn alpha_exists_reuses_result_and_preserves_short_circuit() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
-        .expect("rule should compile")
-        .execute(vec![
-            Fact::new("account", "account-1", json!({})),
-            Fact::new("account", "account-2", json!({})),
-            Fact::new("signal", "signal-enabled", json!({ "enabled": true })),
-            Fact::new("signal", "signal-invalid", json!({ "enabled": 1 })),
-        ])
-        .expect("exists should stop after the first matching candidate");
-
+    let mut limits = rules::Limits::default();
+    limits.run.max_visits = 3;
+    limits.run.max_bindings = 2;
+    let engine = Compiler::with_limits(limits)
+        .compile(input)
+        .expect("valid limits");
+    let mut facts = vec![
+        Fact::new("account", "account-1", json!({})),
+        Fact::new("account", "account-2", json!({})),
+        Fact::new("signal", "signal-enabled", json!({ "enabled": true })),
+        Fact::new("signal", "signal-invalid", json!({ "enabled": 1 })),
+    ];
+    facts.insert(2, Fact::new("signal", "off", json!({"enabled":false})));
+    let error = engine
+        .execute(facts.clone())
+        .expect_err("four visits exceed the limit");
+    assert_eq!(error.code(), rules::error::Code::ResourceLimitExceeded);
+    assert_eq!(error.rule_id(), Some("enabled_signal_exists"));
+    facts.remove(2);
+    let decision = engine
+        .execute(facts)
+        .expect("two accounts share one witness visit");
+    assert_eq!(decision.stats.visits, 3);
     assert_eq!(decision.matched.len(), 2);
     assert_eq!(decision.matched[0].bindings["account"].id, "account-1");
     assert_eq!(decision.matched[1].bindings["account"].id, "account-2");
@@ -179,7 +192,7 @@ fn alpha_not_preserves_each_incoming_binding_when_no_candidate_matches() {
     }
     "#;
 
-    let engine = Engine::from_json(input).expect("rule should compile");
+    let engine = Engine::build(input).expect("rule should compile");
     let decision = engine
         .execute(vec![
             Fact::new("account", "account-1", json!({})),

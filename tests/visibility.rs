@@ -27,7 +27,7 @@ fn definition(mode: &str) -> Value {
 #[test]
 fn shared_names_and_current_candidates_work_across_scopes() {
     for (mode, owner) in [("exists", "alice"), ("not", "bob")] {
-        let result = Engine::from_value(definition(mode))
+        let result = Engine::build(definition(mode))
             .expect("legal references")
             .execute(vec![
                 Fact::new("order", "1", json!({"amount":1,"owner":owner})),
@@ -55,8 +55,8 @@ fn quantified_names_do_not_escape_into_later_patterns() {
                 .as_array_mut()
                 .expect("patterns")
                 .push(json!({"type":"other","as":"x","where":condition}));
-            let error = Engine::from_value(input).expect_err("out of scope");
-            assert_eq!(error.code(), &Code::UnknownPatternReference);
+            let error = Engine::build(input).expect_err("out of scope");
+            assert_eq!(error.code(), Code::UnknownPatternReference);
             assert_eq!(error.rule_id(), Some("check"));
             assert_eq!(error.path(), Some(path));
         }
@@ -88,8 +88,8 @@ fn first_unavailable_name_keeps_its_source_location() {
     ] {
         let mut input = definition("exists");
         *input["rules"][0].pointer_mut(pointer).expect("expression") = json!(expr);
-        let error = Engine::from_value(input).expect_err("unknown reference");
-        assert_eq!(error.code(), &Code::UnknownExpressionReference);
+        let error = Engine::build(input).expect_err("unknown reference");
+        assert_eq!(error.code(), Code::UnknownExpressionReference);
         assert!(error.message().contains(&format!("`{first}`")));
         assert_eq!(error.rule_id(), Some("check"));
         assert_eq!(error.path(), Some(format!("rules[0].{path}").as_str()));

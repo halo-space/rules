@@ -1,6 +1,7 @@
 # Rust build artifacts
 /target/
 /ci/**/target/
+/ci/__pycache__/
 
 # Cargo lockfile for library crates
 # Remove this line if the crate becomes an application binary.

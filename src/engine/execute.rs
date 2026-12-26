@@ -1,9 +1,7 @@
-use crate::error::{Error, Phase};
+use crate::error::Phase;
 use crate::fact::Input;
-use crate::model::Decision;
-use crate::observer::Observer;
 use crate::{
-    explain,
+    Decision, Error, Observer, explain,
     runtime::{self, Hooks},
 };
 

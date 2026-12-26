@@ -3,10 +3,11 @@ use serde_json::Value;
 use super::Functions;
 use super::ast::{BinaryOp, Expr, Path, Segment, UnaryOp};
 use super::lexer::{Token, TokenKind, lex};
-use crate::error::{Code, Error};
-use crate::limits::{Limits, resource_limit_error};
+use crate::Error;
+use crate::error::Code;
+use crate::limits::{Compile, resource_limit_error};
 
-fn tokens(input: &str, limits: &Limits) -> Result<Vec<Token>, Error> {
+fn tokens(input: &str, limits: &Compile) -> Result<Vec<Token>, Error> {
     if input.len() > limits.max_expression_bytes {
         return Err(resource_limit_error(
             "expression bytes",
@@ -18,14 +19,14 @@ fn tokens(input: &str, limits: &Limits) -> Result<Vec<Token>, Error> {
     lex(input, limits.max_expression_tokens)
 }
 
-pub(crate) fn parse(input: &str, limits: &Limits, functions: &Functions) -> Result<Expr, Error> {
+pub(crate) fn parse(input: &str, limits: &Compile, functions: &Functions) -> Result<Expr, Error> {
     let tokens = tokens(input, limits)?;
     let mut parser = Parser::new(tokens, limits, functions);
     parser.parse()
 }
 
 /// Parse a standalone writable path without accepting arbitrary expressions.
-pub(crate) fn path(input: &str, limits: &Limits) -> Result<Path, Error> {
+pub(crate) fn path(input: &str, limits: &Compile) -> Result<Path, Error> {
     let tokens = tokens(input, limits)?;
     let functions = Functions::default();
     let mut parser = Parser::new(tokens, limits, &functions);
@@ -53,7 +54,7 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn new(tokens: Vec<Token>, limits: &Limits, functions: &'a Functions) -> Self {
+    fn new(tokens: Vec<Token>, limits: &Compile, functions: &'a Functions) -> Self {
         Self {
             functions,
             tokens,

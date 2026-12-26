@@ -39,7 +39,7 @@ const RULES: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let decision = Engine::from_json(RULES)?.execute(vec![
+    let decision = Engine::build(RULES)?.execute(vec![
         Fact::new("user", "user-1", json!({})),
         Fact::new("user", "user-2", json!({})),
         Fact::new(

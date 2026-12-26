@@ -14,7 +14,7 @@ const RULES: &str = r#"{
 }"#;
 
 fn main() -> Result<(), Error> {
-    let engine = Engine::from_json(RULES)?;
+    let engine = Engine::build(RULES)?;
     for (id, amount) in [("order-1", 12_000), ("order-2", 2_000), ("order-3", 80)] {
         let decision = engine.execute(Fact::new("order", id, json!({"amount": amount})))?;
         println!(

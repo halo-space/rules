@@ -1,4 +1,4 @@
-use rules::{Cache, Engine, Fact, Limits, error::Code};
+use rules::{Cache, Compiler, Fact, Limits, error::Code};
 use serde_json::{Value, json};
 
 fn pattern_rules(where_expr: Option<&str>) -> String {
@@ -21,65 +21,60 @@ fn pattern_rules(where_expr: Option<&str>) -> String {
 
 #[test]
 fn expression_source_bytes_are_bounded() {
-    let limits = Limits {
-        max_expression_bytes: 4,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.compile.max_expression_bytes = 4;
 
-    let error = Engine::from_json_with_limits(pattern_rules(Some("value.amount > 0")), limits)
+    let error = Compiler::with_limits(limits)
+        .compile(pattern_rules(Some("value.amount > 0")))
         .expect_err("long expression must fail");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("limited_rule"));
     assert!(error.message().contains("expression bytes"));
 }
 
 #[test]
 fn expression_tokens_are_bounded() {
-    let limits = Limits {
-        max_expression_tokens: 2,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.compile.max_expression_tokens = 2;
 
-    let error = Engine::from_json_with_limits(pattern_rules(Some("value.amount > 0")), limits)
+    let error = Compiler::with_limits(limits)
+        .compile(pattern_rules(Some("value.amount > 0")))
         .expect_err("token-heavy expression must fail");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("expression tokens"));
 }
 
 #[test]
 fn recursive_parser_nesting_is_bounded_before_descent() {
-    let limits = Limits {
-        max_expression_depth: 2,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.compile.max_expression_depth = 2;
 
-    let error = Engine::from_json_with_limits(pattern_rules(Some("(((true)))")), limits)
+    let error = Compiler::with_limits(limits)
+        .compile(pattern_rules(Some("(((true)))")))
         .expect_err("deep grouping must fail");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("parser nesting"));
 }
 
 #[test]
 fn expression_ast_nodes_and_depth_are_bounded() {
-    let node_limits = Limits {
-        max_expression_nodes: 2,
-        ..Limits::default()
-    };
-    let node_error = Engine::from_json_with_limits(pattern_rules(Some("1 + 2")), node_limits)
+    let mut node_limits = Limits::default();
+    node_limits.compile.max_expression_nodes = 2;
+    let node_error = Compiler::with_limits(node_limits)
+        .compile(pattern_rules(Some("1 + 2")))
         .expect_err("large AST must fail");
-    assert_eq!(node_error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(node_error.code(), Code::ResourceLimitExceeded);
     assert!(node_error.message().contains("AST nodes"));
 
-    let depth_limits = Limits {
-        max_expression_depth: 2,
-        ..Limits::default()
-    };
-    let depth_error = Engine::from_json_with_limits(pattern_rules(Some("1 + 2 + 3")), depth_limits)
+    let mut depth_limits = Limits::default();
+    depth_limits.compile.max_expression_depth = 2;
+    let depth_error = Compiler::with_limits(depth_limits)
+        .compile(pattern_rules(Some("1 + 2 + 3")))
         .expect_err("deep AST must fail");
-    assert_eq!(depth_error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(depth_error.code(), Code::ResourceLimitExceeded);
     assert!(depth_error.message().contains("AST depth"));
 }
 
@@ -99,32 +94,30 @@ fn action_template_expressions_use_the_same_limits() {
         }]
     })
     .to_string();
-    let limits = Limits {
-        max_expression_nodes: 2,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.compile.max_expression_nodes = 2;
 
-    let error = Engine::from_json_with_limits(input, limits)
+    let error = Compiler::with_limits(limits)
+        .compile(input)
         .expect_err("template expression must be bounded");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("template_rule"));
 }
 
 #[test]
 fn execution_fact_count_is_bounded_before_memory_construction() {
-    let limits = Limits {
-        max_facts: 1,
-        ..Limits::default()
-    };
-    let engine =
-        Engine::from_json_with_limits(pattern_rules(None), limits).expect("rule should compile");
+    let mut limits = Limits::default();
+    limits.run.max_facts = 1;
+    let engine = Compiler::with_limits(limits)
+        .compile(pattern_rules(None))
+        .expect("rule should compile");
 
     let error = engine
         .execute(facts(2))
         .expect_err("fact count must exceed the execution limit");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), None);
     assert!(error.message().contains("facts"));
     assert!(error.message().contains("attempted 2"));
@@ -132,13 +125,12 @@ fn execution_fact_count_is_bounded_before_memory_construction() {
 
 #[test]
 fn aggregate_rule_limits_are_checked_before_compilation() {
-    let limits = Limits {
-        max_rules: 0,
-        ..Limits::default()
-    };
-    let error = Engine::from_json_with_limits(pattern_rules(None), limits)
+    let mut limits = Limits::default();
+    limits.compile.max_rules = 0;
+    let error = Compiler::with_limits(limits)
+        .compile(pattern_rules(None))
         .expect_err("rule count must exceed the compilation limit");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("rules"));
 }
 
@@ -155,15 +147,12 @@ fn scope_declaration_counts_are_bounded_before_expression_compilation() {
         }]
     })
     .to_string();
-    let error = Engine::from_json_with_limits(
-        payloads,
-        Limits {
-            max_payloads: 0,
-            ..Limits::default()
-        },
-    )
-    .expect_err("payload count must be bounded");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    let mut limits = Limits::default();
+    limits.compile.max_payloads = 0;
+    let error = Compiler::with_limits(limits)
+        .compile(payloads)
+        .expect_err("payload count must be bounded");
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("payloads"));
 
     let vars = json!({
@@ -177,15 +166,12 @@ fn scope_declaration_counts_are_bounded_before_expression_compilation() {
         }]
     })
     .to_string();
-    let error = Engine::from_json_with_limits(
-        vars,
-        Limits {
-            max_vars: 0,
-            ..Limits::default()
-        },
-    )
-    .expect_err("var count must be bounded");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    let mut limits = Limits::default();
+    limits.compile.max_vars = 0;
+    let error = Compiler::with_limits(limits)
+        .compile(vars)
+        .expect_err("var count must be bounded");
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("vars"));
 }
 
@@ -201,19 +187,16 @@ fn output_limits_abort_execution_without_a_decision() {
         }]
     })
     .to_string();
-    let engine = Engine::from_json_with_limits(
-        input,
-        Limits {
-            max_events: 0,
-            ..Limits::default()
-        },
-    )
-    .expect("rule should compile");
+    let mut limits = Limits::default();
+    limits.run.max_events = 0;
+    let engine = Compiler::with_limits(limits)
+        .compile(input)
+        .expect("rule should compile");
 
     let error = engine
         .execute(Fact::new("value", "value-1", json!({})))
         .expect_err("event output must be limited");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert!(error.message().contains("events"));
 }
 
@@ -236,11 +219,11 @@ fn matcher_candidate_visits_are_bounded_across_patterns() {
         }]
     })
     .to_string();
-    let limits = Limits {
-        max_visits: 4,
-        ..Limits::default()
-    };
-    let engine = Engine::from_json_with_limits(input, limits).expect("rule should compile");
+    let mut limits = Limits::default();
+    limits.run.max_visits = 4;
+    let engine = Compiler::with_limits(limits)
+        .compile(input)
+        .expect("rule should compile");
     let facts = vec![
         Fact::new("user", "user-1", json!({ "key": 1 })),
         Fact::new("user", "user-2", json!({ "key": 2 })),
@@ -253,7 +236,7 @@ fn matcher_candidate_visits_are_bounded_across_patterns() {
         .execute(facts)
         .expect_err("fallback matching must exceed the candidate-visit limit");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("visit_rule"));
     assert!(error.message().contains("candidate visits"));
     assert!(error.message().contains("attempted 5"));
@@ -274,17 +257,17 @@ fn cartesian_binding_expansion_is_bounded() {
         }]
     })
     .to_string();
-    let limits = Limits {
-        max_bindings: 4,
-        ..Limits::default()
-    };
-    let engine = Engine::from_json_with_limits(input, limits).expect("rule should compile");
+    let mut limits = Limits::default();
+    limits.run.max_bindings = 4;
+    let engine = Compiler::with_limits(limits)
+        .compile(input)
+        .expect("rule should compile");
 
     let error = engine
         .execute(facts(3))
         .expect_err("Cartesian product must exceed the binding limit");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("cartesian_rule"));
     assert!(error.message().contains("partial bindings"));
 }
@@ -308,17 +291,17 @@ fn conditional_binding_growth_is_bounded_at_the_successful_push() {
         }]
     })
     .to_string();
-    let limits = Limits {
-        max_bindings: 4,
-        ..Limits::default()
-    };
-    let engine = Engine::from_json_with_limits(input, limits).expect("rule should compile");
+    let mut limits = Limits::default();
+    limits.run.max_bindings = 4;
+    let engine = Compiler::with_limits(limits)
+        .compile(input)
+        .expect("rule should compile");
 
     let error = engine
         .execute(facts(3))
         .expect_err("successful joins must be bounded");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("join_rule"));
     assert!(error.message().contains("attempted 5"));
 }
@@ -343,18 +326,18 @@ fn aggregate_hits_are_bounded_before_first_policy() {
         ]
     })
     .to_string();
-    let limits = Limits {
-        max_bindings: 2,
-        max_hits: 3,
-        ..Limits::default()
-    };
-    let engine = Engine::from_json_with_limits(input, limits).expect("rule should compile");
+    let mut limits = Limits::default();
+    limits.run.max_bindings = 2;
+    limits.run.max_hits = 3;
+    let engine = Compiler::with_limits(limits)
+        .compile(input)
+        .expect("rule should compile");
 
     let error = engine
         .execute(facts(2))
         .expect_err("first policy must not hide excess matching");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("second_rule"));
     assert!(error.message().contains("hits"));
 }
@@ -364,15 +347,16 @@ fn cache_does_not_reuse_a_plan_across_compilation_limits() {
     let cache = Cache::new(4).expect("cache should be valid");
     let input = pattern_rules(Some("value.amount > 0"));
 
-    Engine::from_json_cached(&input, &cache).expect("default compilation should succeed");
-    let strict = Limits {
-        max_expression_nodes: 2,
-        ..Limits::default()
-    };
-    let error = Engine::from_json_cached_with_limits(&input, &cache, strict)
+    Compiler::new()
+        .compile_cached(&input, &cache)
+        .expect("default compilation should succeed");
+    let mut strict = Limits::default();
+    strict.compile.max_expression_nodes = 2;
+    let error = Compiler::with_limits(strict)
+        .compile_cached(&input, &cache)
         .expect_err("strict construction must not reuse a permissive Plan");
 
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(cache.len(), 1);
 }
 
@@ -380,18 +364,16 @@ fn cache_does_not_reuse_a_plan_across_compilation_limits() {
 fn cached_plan_is_shared_across_execution_limits() {
     let cache = Cache::new(4).expect("cache should be valid");
     let input = pattern_rules(None);
-    let strict = Limits {
-        max_bindings: 1,
-        ..Limits::default()
-    };
-    let permissive = Limits {
-        max_bindings: 2,
-        ..Limits::default()
-    };
+    let mut strict = Limits::default();
+    strict.run.max_bindings = 1;
+    let mut permissive = Limits::default();
+    permissive.run.max_bindings = 2;
 
-    let strict_engine = Engine::from_json_cached_with_limits(&input, &cache, strict)
+    let strict_engine = Compiler::with_limits(strict)
+        .compile_cached(&input, &cache)
         .expect("strict engine should compile");
-    let permissive_engine = Engine::from_json_cached_with_limits(&input, &cache, permissive)
+    let permissive_engine = Compiler::with_limits(permissive)
+        .compile_cached(&input, &cache)
         .expect("permissive engine should reuse the Plan");
 
     assert_eq!(cache.len(), 1);
@@ -400,7 +382,7 @@ fn cached_plan_is_shared_across_execution_limits() {
             .execute(facts(2))
             .expect_err("strict execution must fail")
             .code(),
-        &Code::ResourceLimitExceeded
+        Code::ResourceLimitExceeded
     );
     assert_eq!(
         permissive_engine
@@ -416,20 +398,18 @@ fn cached_plan_is_shared_across_execution_limits() {
 fn candidate_visit_limits_do_not_split_cache_entries() {
     let cache = Cache::new(4).expect("cache should be valid");
     let input = pattern_rules(None);
-    let strict = Limits {
-        max_visits: 1,
-        max_bindings: 2,
-        ..Limits::default()
-    };
-    let permissive = Limits {
-        max_visits: 2,
-        max_bindings: 2,
-        ..Limits::default()
-    };
+    let mut strict = Limits::default();
+    strict.run.max_visits = 1;
+    strict.run.max_bindings = 2;
+    let mut permissive = Limits::default();
+    permissive.run.max_visits = 2;
+    permissive.run.max_bindings = 2;
 
-    let strict_engine = Engine::from_json_cached_with_limits(&input, &cache, strict)
+    let strict_engine = Compiler::with_limits(strict)
+        .compile_cached(&input, &cache)
         .expect("strict engine should compile");
-    let permissive_engine = Engine::from_json_cached_with_limits(&input, &cache, permissive)
+    let permissive_engine = Compiler::with_limits(permissive)
+        .compile_cached(&input, &cache)
         .expect("permissive engine should reuse the Plan");
 
     assert_eq!(cache.len(), 1);
@@ -449,7 +429,8 @@ fn candidate_visit_limits_do_not_split_cache_entries() {
 
 #[test]
 fn one_shot_evaluation_accepts_explicit_limits() {
-    let decision = Engine::from_json_with_limits(pattern_rules(None), Limits::default())
+    let decision = Compiler::with_limits(Limits::default())
+        .compile(pattern_rules(None))
         .expect("rule compilation should work")
         .execute(Fact::new("value", "value-0", json!({ "group": "same" })))
         .expect("evaluation should work");
@@ -486,15 +467,12 @@ fn decision_limit_counts_final_json_after_assign() {
         json!({"text":"x".repeat(4096),"short":"\"\n\\界"}),
     );
     let execute = |max_decision_bytes| {
-        Engine::from_json_with_limits(
-            &input,
-            Limits {
-                max_decision_bytes,
-                ..Limits::default()
-            },
-        )
-        .expect("valid actions")
-        .execute(fact.clone())
+        let mut limits = Limits::default();
+        limits.run.max_decision_bytes = max_decision_bytes;
+        Compiler::with_limits(limits)
+            .compile(&input)
+            .expect("valid actions")
+            .execute(fact.clone())
     };
     let expected = execute(usize::MAX).expect("unlimited decision");
     let bytes = serde_json::to_vec(&expected)
@@ -503,7 +481,7 @@ fn decision_limit_counts_final_json_after_assign() {
     assert!(bytes < 4096);
     assert_eq!(execute(bytes).expect("inclusive boundary"), expected);
     let error = execute(bytes - 1).expect_err("one byte over");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(
         error.location().unwrap().phase(),
         rules::error::Phase::Limit
@@ -533,20 +511,17 @@ fn staged_outputs_stop_actions_before_completion() {
             "id":"repeat","when":[{"type":"order","as":"o"}],"then":vec![action;16]
         }]})
         .to_string();
-        let engine = Engine::from_json_with_limits(
-            input,
-            Limits {
-                max_decision_bytes: 1024,
-                ..Limits::default()
-            },
-        )
-        .expect("valid repeated actions");
-        let mut observer = rules::Collector::new();
+        let mut limits = Limits::default();
+        limits.run.max_decision_bytes = 1024;
+        let engine = Compiler::with_limits(limits)
+            .compile(input)
+            .expect("valid repeated actions");
+        let mut observer = rules::observer::Collector::new();
         let fact = Fact::new("order", "a", json!({"text":content}));
         let error = engine
             .execute_with_observer(fact, &mut observer)
             .expect_err("two items exceed the budget");
-        assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+        assert_eq!(error.code(), Code::ResourceLimitExceeded);
         assert_eq!(error.rule_id(), Some("repeat"));
         assert_eq!(error.path(), Some(path));
         assert_eq!(error.location().unwrap().path(), "decision bytes");
@@ -572,22 +547,19 @@ fn oversized_match_stops_before_its_actions() {
         "id":"check","when":[{"type":"order","as":"o"}],
         "then":[{"type":"assign","target":"o.result","value":"1 / 0"}]
     }]});
-    let engine = Engine::from_json_with_limits(
-        input.to_string(),
-        Limits {
-            max_decision_bytes: 128,
-            ..Limits::default()
-        },
-    )
-    .expect("valid rule");
-    let mut observer = rules::Collector::new();
+    let mut limits = Limits::default();
+    limits.run.max_decision_bytes = 128;
+    let engine = Compiler::with_limits(limits)
+        .compile(input.to_string())
+        .expect("valid rule");
+    let mut observer = rules::observer::Collector::new();
     let error = engine
         .execute_with_observer(
             Fact::new("order", "x".repeat(128), json!({})),
             &mut observer,
         )
         .expect_err("match alone exceeds budget");
-    assert_eq!(error.code(), &Code::ResourceLimitExceeded);
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.rule_id(), Some("check"));
     assert!(matches!(
         observer.events(),

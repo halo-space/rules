@@ -9,7 +9,7 @@ fn bindings_include_discarded_prefixes_and_retained_quantifiers() {
         Fact::new("order", "o1", json!({})),
         Fact::new("order", "o2", json!({})),
     ];
-    let stats = Engine::from_json(input.to_string())
+    let stats = Engine::build(input.to_string())
         .unwrap()
         .execute(orders.clone())
         .unwrap()
@@ -20,7 +20,7 @@ fn bindings_include_discarded_prefixes_and_retained_quantifiers() {
         .as_array_mut()
         .unwrap()
         .push(json!({"id":"second","when":[{"type":"order","as":"o","mode":"exists"}],"then":[]}));
-    let stats = Engine::from_json(input.to_string())
+    let stats = Engine::build(input.to_string())
         .unwrap()
         .execute(orders)
         .unwrap()

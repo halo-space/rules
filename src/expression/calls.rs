@@ -2,8 +2,8 @@ use std::cell::Cell;
 
 use serde_json::Value;
 
+use crate::Error;
 use crate::size::{Budget, check_depth};
-use crate::{Error, Limits};
 
 /// Shared across every expression scope in one compilation or one run.
 #[derive(Debug)]
@@ -14,11 +14,11 @@ pub(crate) struct Calls {
 }
 
 impl Calls {
-    pub(crate) const fn new(limits: &Limits) -> Self {
+    pub(crate) const fn new(count: usize, bytes: usize, depth: usize) -> Self {
         Self {
-            count: Cell::new(Budget::new("function calls", limits.max_calls)),
-            bytes: Cell::new(Budget::new("function result bytes", limits.max_call_bytes)),
-            depth: limits.max_expression_depth,
+            count: Cell::new(Budget::new("function calls", count)),
+            bytes: Cell::new(Budget::new("function result bytes", bytes)),
+            depth,
         }
     }
 

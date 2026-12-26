@@ -25,7 +25,7 @@ fn action_error_path_uses_original_rule_sequence() {
     }
     "#;
 
-    let error = Engine::from_json(input)
+    let error = Engine::build(input)
         .expect("rule should compile")
         .execute(Fact::new("order", "order-1", json!({ "nested": 1 })))
         .expect_err("invalid nested target must fail");

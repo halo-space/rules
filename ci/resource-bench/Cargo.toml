@@ -1,0 +1,16 @@
+[package]
+name = "resource-bench"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.0"
+publish = false
+
+[dependencies]
+flows = { package = "halo-flows", path = "../../flows" }
+futures-util = { version = "0.3", default-features = false }
+pollster = "0.4"
+rules = { package = "halo-rules", path = "../.." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]

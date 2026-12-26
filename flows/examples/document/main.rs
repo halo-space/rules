@@ -1,4 +1,4 @@
-use flows::{Completion, Message, Runner};
+use flows::{Completion, Message};
 use serde_json::json;
 
 mod plan;
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ]
         .into(),
     );
-    let runner = Runner::new(plan::build(steps)?);
+    let runner = plan::build(steps)?;
     let output = pollster::block_on(runner.run(input))?;
     let [Completion::Complete { message, .. }] = output.completions() else {
         return Err("expected one completed document".into());

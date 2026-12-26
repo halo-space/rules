@@ -7,27 +7,26 @@ without truncating successful rule decision or changing Plan semantics.
 ## Requirements
 ### Requirement: engine construction has finite default limits
 
-The engine SHALL apply finite compilation and execution resource limits when
-constructed through `Engine::from_json` or `Engine::from_json_cached`.
+Engine::build and both compilation paths on Compiler::new() SHALL use the same finite compilation and execution limits.
 
-#### Scenario: existing construction API
+#### Scenario: Default construction
 
-- GIVEN valid Rule JSON within the default resource limits
-- WHEN the caller uses `Engine::from_json(json)`
-- THEN construction succeeds without additional configuration
-- AND later execution uses the default execution limits
+- **WHEN** a valid rule within default limits is compiled directly or using a caller-owned cache
+- **THEN** execution uses default limits without additional configuration
 
 ### Requirement: callers can select explicit limits
 
-The engine SHALL expose one strongly typed `Limits` value for overriding
-compilation and execution boundaries without placing operational configuration
-in Rule JSON.
+The rules crate SHALL accept a single Limits through Compiler::with_limits with independent compile and run groups. Both groups SHALL retain finite defaults and max_* names without flat aliases. The complete compile group SHALL participate in plan cache identity. Engine::limits SHALL return only the run group.
 
 #### Scenario: small execution budget
 
-- GIVEN a valid rule that can create more bindings than a caller permits
-- WHEN the caller constructs the Engine with explicit limits
-- THEN execution applies that caller-provided binding limit
+- **WHEN** a host reduces the run binding limit on a cache hit
+- **THEN** the engine uses that limit without changing plan identity
+
+#### Scenario: strict compilation after a permissive build
+
+- **WHEN** a host changes a compile limit and reuses a cache
+- **THEN** the previous plan cannot bypass the new limit
 
 ### Requirement: expression compilation is bounded
 
@@ -158,53 +157,14 @@ participate in Plan Cache identity.
 - THEN both Engines reuse one Plan
 - AND each execution applies its own candidate-visit limit
 
-### Requirement: candidate snapshots reproduce current limit results
-
-The test candidate SHALL enforce max_facts on insert and SHALL account for
-max_visits, max_bindings, and max_hits in canonical settling order.
-
-#### Scenario: Alpha matches exceed binding limit
-
-- GIVEN one supported Alpha path matches more Facts than max_bindings
-- WHEN the candidate snapshot is settled
-- THEN it fails with ResourceLimitExceeded
-- AND the rule id and attempted boundary match scan semantics
-
-### Requirement: production integration waits for propagation-time bounds
-
-The incremental matcher SHALL remain test-only until actual predicate propagation
-work is bounded when it occurs rather than only during later settling.
-
-#### Scenario: candidate visit limit is small
-
-- GIVEN inserts would evaluate more Alpha paths than the configured work budget
-- WHEN M9.4.4 is reviewed for production integration
-- THEN the backend is not switched
-- AND propagation-time accounting is required by a later OpenSpec
-
 ### Requirement: prefix boundaries use existing limits
 
-The candidate SHALL enforce max_bindings after each successful Pattern prefix
-and SHALL enforce max_hits after each completed Rule before applying hit policy.
+The scanner SHALL enforce max_bindings after each successful Pattern prefix and max_hits after each completed Rule before policy selection.
 
-#### Scenario: intermediate prefix exceeds binding limit
+#### Scenario: Intermediate prefix exceeds binding limit
 
-- GIVEN a first Pattern creates more bindings than max_bindings
-- WHEN the candidate settles that Pattern
-- THEN it returns ResourceLimitExceeded
-- AND it does not continue to later Patterns
-
-### Requirement: candidate and scan limit results remain comparable
-
-For supported fixtures, canonical settling SHALL report the same configured
-candidate-visit and aggregate-hit boundary as ScanOracle.
-
-#### Scenario: Join expansion exceeds candidate budget
-
-- GIVEN a multi-Pattern Join requires more candidate visits than allowed
-- WHEN both models settle
-- THEN both return ResourceLimitExceeded
-- AND neither truncates successful decision
+- **WHEN** the first Pattern creates too many bindings
+- **THEN** execution returns ResourceLimitExceeded before evaluating later Patterns
 
 ### Requirement: quantified candidate accounting short-circuits
 
@@ -215,7 +175,7 @@ or strict error and SHALL NOT charge suppressed later candidates.
 
 - GIVEN an exists Pattern whose first candidate matches
 - AND a later candidate would error
-- WHEN the candidate snapshot is settled with a tight visit budget
+- WHEN the engine runs with a tight visit budget
 - THEN only work through the witness consumes candidate visits
 - AND the later candidate neither consumes budget nor reports its error
 
@@ -280,7 +240,7 @@ The compiler SHALL apply max_payload_bytes to intermediate expression arrays whi
 
 ### Requirement: Custom function limits
 
-The engine SHALL enforce max_calls before custom dispatch and max_call_bytes on cumulative compact JSON return values. Returned containers SHALL respect max_expression_depth. Compilation and each invocation of the engine SHALL have separate budgets, with one shared budget across all scopes within that phase.
+Each group SHALL independently configure max_calls, max_call_bytes and max_args_bytes. The engine SHALL check argument bytes and call count before custom dispatch, and cumulative result bytes after dispatch. Function result depth SHALL be bounded before serialization by compile.max_expression_depth during static preparation and run.max_value_depth during execution. All scopes in one phase SHALL share counters, with fresh counters for each execution.
 
 #### Scenario: Matching exhausts the budget
 
@@ -289,12 +249,12 @@ The engine SHALL enforce max_calls before custom dispatch and max_call_bytes on 
 
 #### Scenario: Payload and run limits
 
-- **WHEN** preparing static payloads consumes the compilation budget exactly
-- **THEN** each later execution begins with a full independent budget
+- **WHEN** a static callback fits the compile budget and run allows no callbacks
+- **THEN** preparation succeeds and execution rejects the first runtime callback
 
 #### Scenario: Excess result
 
-- **WHEN** the next custom result exceeds the byte or depth bound
+- **WHEN** the next custom result exceeds the phase's byte or depth bound
 - **THEN** evaluation stops before the result can be used
 
 ### Requirement: Bounded Flow admission and staging
@@ -371,3 +331,24 @@ remain enforced during execution.
 
 - **WHEN** an input passes preflight but a component emits too many branches
 - **THEN** execution enforces the dynamic limit and preflight remains successful
+
+### Requirement: Rule text satisfies both byte limits
+
+The compiler SHALL check the source length before parsing and charge compact
+JSON against the same rule byte limit before consulting the cache or
+evaluating static payloads. Owned definitions SHALL use the compact limit.
+
+#### Scenario: A short numeric token expands
+
+- **WHEN** the raw document fits but its decoded compact encoding exceeds the budget
+- **THEN** validation, direct compilation and cached compilation all fail at the rule byte limit
+
+### Requirement: Flow admission covers the initial buffer
+
+Runner checks and execution SHALL use the same pending count, message size
+and buffer reservation for a single entry message.
+
+#### Scenario: Buffer smaller than the initial message
+
+- **WHEN** the individual message fits but the buffer cannot hold its compact bytes
+- **THEN** preflight and execution reject the same entry node at step one before calling any component

@@ -3,13 +3,14 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::error::{Code, Error, Phase};
-use crate::limits::{Limits, resource_limit_error};
+use crate::Error;
+use crate::error::{Code, Phase};
+use crate::limits::{Compile, resource_limit_error};
 use crate::model::Raw;
 
 use super::validation;
 
-pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
+pub(super) fn validate(raw: &Raw, limits: &Compile) -> Result<(), Error> {
     if !raw.schema.is_current() {
         return Err(Error::new(
             Code::InvalidSchema,
@@ -87,7 +88,7 @@ pub(super) fn validate(raw: &Raw, limits: &Limits) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_counts(raw: &Raw, limits: &Limits) -> Result<(), Error> {
+fn check_counts(raw: &Raw, limits: &Compile) -> Result<(), Error> {
     if raw.payloads.len() > limits.max_payloads {
         return Err(resource_limit_error(
             "payloads",

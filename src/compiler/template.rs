@@ -1,6 +1,7 @@
 use serde_json::Value;
 
-use crate::error::{Error, Path, Phase};
+use crate::Error;
+use crate::error::{Path, Phase};
 use crate::model::compiled;
 
 use super::Compiler;

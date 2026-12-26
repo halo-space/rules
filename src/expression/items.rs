@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::Scope;
 use super::bounds::Bounds;
 use super::function::Function;
-use crate::error::Error;
+use crate::Error;
 use crate::size::Budget;
 
 /// Both lists include brackets and separators. Argument lists do not add

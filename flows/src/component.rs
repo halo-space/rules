@@ -1,26 +1,11 @@
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
+use crate::flow::{BoxFuture, Node};
+use crate::{Message, Route};
 
-use serde_json::Value;
-
-use crate::flow::Context;
-use crate::{Error, Message, Outcome, Route};
-
-pub type BoxFuture<'a> = Pin<Box<dyn Future<Output = Result<Outcome, Error>> + Send + 'a>>;
+mod factory;
+pub use factory::Factory;
 
 pub trait Component: Send + Sync {
     fn routes(&self) -> &[Route];
 
-    fn execute<'a>(&'a self, context: &'a Context<'a>, message: Message) -> BoxFuture<'a>;
-}
-
-pub trait Factory: Send + Sync {
-    /// Validates configuration and creates one reusable component.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when configuration is invalid or required resources
-    /// cannot be initialized.
-    fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error>;
+    fn execute<'a>(&'a self, context: &'a Node<'a>, message: Message) -> BoxFuture<'a>;
 }

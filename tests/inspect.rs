@@ -9,22 +9,20 @@ fn validation_and_build_report_identical_errors() -> Result<(), Error> {
     let input = json!({"schemaVersion":"1.0","id":"orders","rules":[
         {"id":"off","enabled":false,"when":[{"type":"order","as":"o","where":"x.id == 1"}],"then":[]}
     ]}).to_string();
-    let error = Engine::validate(&input).expect_err("disabled references are checked");
+    let error = Compiler::new()
+        .validate(&input)
+        .expect_err("disabled references are checked");
     assert_eq!(error.path(), Some("rules[0].when[0].where"));
     assert_eq!(error.rule_id(), Some("off"));
-    assert_eq!(
-        error,
-        Engine::from_json(&input).expect_err("same definition")
-    );
-    let compiler = Compiler::with_limits(Limits {
-        max_rule_bytes: 5,
-        ..Limits::default()
-    });
+    assert_eq!(error, Engine::build(&input).expect_err("same definition"));
+    let mut limits = Limits::default();
+    limits.compile.max_rule_bytes = 5;
+    let compiler = Compiler::with_limits(limits);
     assert_eq!(
         compiler.validate(&input).expect_err("oversized"),
         compiler.compile(&input).expect_err("oversized")
     );
-    Engine::validate(r#"{"schemaVersion":"1.0","id":"valid","rules":[]}"#)
+    Compiler::new().validate(r#"{"schemaVersion":"1.0","id":"valid","rules":[]}"#)
 }
 
 #[test]
@@ -91,8 +89,8 @@ fn cached_inspection_preserves_reference_order() -> Result<(), Error> {
         {"id":"r","when":[{"type":"order","as":"o","where":"o.a == o.b && o.a > 0"}],"then":[]}
     ]}"#;
     let cache = Cache::new(1)?;
-    let a = Engine::from_json_cached(input, &cache)?;
-    let b = Engine::from_json_cached(input, &cache)?;
+    let a = Compiler::new().compile_cached(input, &cache)?;
+    let b = Compiler::new().compile_cached(input, &cache)?;
     assert_eq!(a.inspect(), b.inspect());
     assert_eq!(a.inspect().rules[0].patterns[0].deps.reads, ["o.a", "o.b"]);
     Ok(())

@@ -4,7 +4,6 @@
 
 Define the safe expression grammar, AST evaluation semantics, built-in pure
 functions, templates, and Fact-backed runtime scope.
-
 ## Requirements
 ### Requirement: expressions can parse field comparisons
 
@@ -282,7 +281,7 @@ Expressions SHALL resolve only accessed variables, including dependent vars and 
 
 - **WHEN** a false guard precedes a reference to a variable that would divide by zero
 - **THEN** evaluation short-circuits without evaluating that variable
-- **AND** scan, indexed lookup and incremental matching agree
+- **AND** ordered scan and indexed lookup agree
 
 ### Requirement: Local pure functions
 

@@ -2,11 +2,12 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::Error;
 use crate::Fact;
-use crate::error::{Code, Error, Phase};
+use crate::error::{Code, Phase};
 use crate::size::Budget;
 
-pub(crate) fn validate_input(facts: &[Fact], limits: &crate::Limits) -> Result<(), Error> {
+pub(crate) fn validate_input(facts: &[Fact], limits: &crate::limits::Run) -> Result<(), Error> {
     if facts.len() > limits.max_facts {
         return Err(crate::limits::resource_limit_error(
             "facts",
@@ -20,7 +21,8 @@ pub(crate) fn validate_input(facts: &[Fact], limits: &crate::Limits) -> Result<(
         .array(facts.len())
         .map_err(|error| error.at(Phase::Fact, "facts"))?;
     for (index, fact) in facts.iter().enumerate() {
-        validate_fact_bytes(fact, limits.max_fact_bytes)
+        Budget::new("fact bytes", limits.max_fact_bytes)
+            .charge(&fact.data)
             .map_err(|error| error.at(Phase::Fact, format!("facts[{index}].data")))?;
         total
             .charge(fact)
@@ -29,10 +31,10 @@ pub(crate) fn validate_input(facts: &[Fact], limits: &crate::Limits) -> Result<(
     Ok(())
 }
 
-pub(crate) fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
+fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
     let mut identities = HashSet::new();
     for (index, fact) in facts.iter().enumerate() {
-        validate(fact, |field| format!("facts[{index}].{field}"))?;
+        validate(fact, index)?;
         if !identities.insert((fact.fact_type.as_str(), fact.id.as_str())) {
             return Err(Error::new(
                 Code::DuplicateFactId,
@@ -44,19 +46,14 @@ pub(crate) fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(any(test, feature = "internal-bench"))]
-pub(crate) fn validate_fact(fact: &Fact) -> Result<(), Error> {
-    validate(fact, |field| format!("fact.{field}"))
-}
-
-fn validate(fact: &Fact, path: impl Fn(&str) -> String) -> Result<(), Error> {
+fn validate(fact: &Fact, index: usize) -> Result<(), Error> {
     if fact.fact_type.trim().is_empty() {
-        return Err(
-            Error::new(Code::InvalidFact, "fact type is empty").at(Phase::Fact, path("type"))
-        );
+        return Err(Error::new(Code::InvalidFact, "fact type is empty")
+            .at(Phase::Fact, format!("facts[{index}].type")));
     }
     if fact.id.trim().is_empty() {
-        return Err(Error::new(Code::InvalidFact, "fact id is empty").at(Phase::Fact, path("id")));
+        return Err(Error::new(Code::InvalidFact, "fact id is empty")
+            .at(Phase::Fact, format!("facts[{index}].id")));
     }
     if !fact.data.is_object() {
         return Err(Error::new(
@@ -67,13 +64,9 @@ fn validate(fact: &Fact, path: impl Fn(&str) -> String) -> Result<(), Error> {
                 json_type_name(&fact.data)
             ),
         )
-        .at(Phase::Fact, path("data")));
+        .at(Phase::Fact, format!("facts[{index}].data")));
     }
     Ok(())
-}
-
-pub(crate) fn validate_fact_bytes(fact: &Fact, maximum: usize) -> Result<(), Error> {
-    Budget::new("fact bytes", maximum).charge(&fact.data)
 }
 
 fn json_type_name(value: &Value) -> &'static str {

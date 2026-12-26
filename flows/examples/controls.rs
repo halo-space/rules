@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use flows::{
-    Context, Message, Outcome, Plan, Registry, Runner,
+    Message, Outcome, Registry, Runner, Vars,
     error::Code,
     run::{Cancellation, Options},
 };
@@ -14,12 +14,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ctx.check()?;
             let (payload, metadata) = message.into_parts();
             Ok(Outcome::Complete(Message::with_metadata(
-                json!({"tenant": ctx.get("tenant"), "payload": payload}),
+                json!({"tenant": ctx.vars().get("tenant"), "payload": payload}),
                 metadata,
             )))
         })
     })?;
-    let plan = Plan::from_json(
+    let runner = Runner::build(
         r#"{
           "id": "control_demo",
           "entry": "report",
@@ -28,12 +28,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }"#,
         &registry,
     )?;
-    let runner = Runner::new(plan);
 
-    let context =
-        Context::from_variables(BTreeMap::from([("tenant".to_owned(), json!("tenant-a"))]));
+    let context = Vars::from(BTreeMap::from([("tenant".to_owned(), json!("tenant-a"))]));
     let output =
-        pollster::block_on(runner.run_with(context, Message::new(json!({"request": "r-1"}))))?;
+        pollster::block_on(runner.run((context, Message::new(json!({"request": "r-1"})))))?;
     let completion = output
         .completions()
         .first()
@@ -42,8 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cancellation = Cancellation::new();
     cancellation.cancel();
-    let error = pollster::block_on(runner.run_with_options(
-        Context::new(),
+    let error = pollster::block_on(runner.run_with(
         Message::new(json!({})),
         Options::new().with_cancellation(cancellation),
     ))

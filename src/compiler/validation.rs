@@ -1,6 +1,7 @@
 use serde_json::Value;
 
-use crate::error::{Code, Error};
+use crate::Error;
+use crate::error::Code;
 
 pub(super) fn object(value: Option<&Value>, name: &str, rule_id: &str) -> Result<(), Error> {
     if value.is_some_and(|value| !value.is_object()) {

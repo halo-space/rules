@@ -1,15 +1,19 @@
 //! Deterministic DAG orchestration for reusable async components.
+//!
+//! Register handlers with [`Registry::bind`] or configured components with
+//! [`Registry::register`]. Build once with [`Runner::build`] and execute with
+//! [`Runner::run`]. Component implementations use [`flow::Node`] and
+//! [`flow::BoxFuture`]. Hosts supply [`run::Input`] and [`run::Options`].
 
 mod compile;
 mod component;
-mod context;
 pub mod decision;
 mod definition;
 mod emit;
 pub mod error;
 pub mod explain;
 pub mod flow;
-mod limits;
+pub mod limits;
 mod message;
 pub mod observer;
 mod outcome;
@@ -19,18 +23,20 @@ mod registry;
 mod route;
 pub mod run;
 mod stats;
+mod vars;
 
-pub use component::{BoxFuture, Component, Factory};
-pub use context::Context;
+use plan::Plan;
+
+pub use component::{Component, Factory};
 pub use emit::Emit;
-pub use error::Error;
-pub use limits::Limits;
+pub use error::failure::Error;
+pub use limits::config::Limits;
 pub use message::Message;
-pub use observer::Observer;
+pub use observer::hooks::Observer;
 pub use outcome::Outcome;
 pub use output::{Completion, Output};
-pub use plan::Plan;
 pub use registry::Registry;
 pub use route::Route;
-pub use run::Runner;
+pub use run::runner::Runner;
 pub use stats::Stats;
+pub use vars::Vars;

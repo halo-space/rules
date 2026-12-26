@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use rules::{Cache, Engine, Fact};
+use rules::{Cache, Compiler, Fact};
 use serde_json::json;
 
 const RULES: &str = r#"
@@ -24,9 +24,10 @@ const RULES: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let compiler = Compiler::new();
     let cache = Cache::new(16)?;
-    let first = Engine::from_json_cached(RULES, &cache)?;
-    let second = Engine::from_json_cached(RULES, &cache)?;
+    let first = compiler.compile_cached(RULES, &cache)?;
+    let second = compiler.compile_cached(RULES, &cache)?;
 
     let matching = first.execute(Fact::new("value", "value-1", json!({ "amount": 1 })))?;
     let not_matching = second.execute(Fact::new("value", "value-2", json!({ "amount": 0 })))?;

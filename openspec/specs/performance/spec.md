@@ -4,7 +4,6 @@
 
 Define reproducible matcher performance baselines and the benchmark timing and
 fixture boundaries used to compare optimizations.
-
 ## Requirements
 ### Requirement: benchmarks measure reusable Engine execution
 
@@ -112,15 +111,6 @@ Benchmarks SHALL cover construction, one execution of a prepared plan and repeat
 - **WHEN** the benchmarks run before and after preparation changes
 - **THEN** results record the workload and timing boundaries separately
 
-### Requirement: Incremental evaluation gate
-
-The project SHALL compare selected rule bindings and errors against scan after repeated mutations and measure cold and warm costs with the same match-only output. Public exposure SHALL require documented evidence and supported semantics.
-
-#### Scenario: Evaluate the internal backend
-
-- **WHEN** an order workload is replayed
-- **THEN** the evaluation documents the workload, observed costs, correctness coverage and decision on public exposure
-
 ### Requirement: Comparable runtime cost measurements
 
 The project SHALL record reproducible compilation times with unused declarations, fact slot storage, cache latency and lock waits at varying hit rates and concurrency, and a mixed-duration branch comparison with peak pending output.
@@ -129,3 +119,132 @@ The project SHALL record reproducible compilation times with unused declarations
 
 - **WHEN** a sliding window can start more work before an earlier failure is known
 - **THEN** the runner retains the group admission contract and the comparison documents the difference
+
+### Requirement: Resource measurements stay at the host boundary
+
+The repository SHALL provide a reproducible host-side measurement command that
+reports rule and Flow allocation deltas, allocator peak bytes, Flow latency
+percentiles and child-process peak RSS. The measurement code SHALL live under
+`ci/` and SHALL not add monitoring state to the rules or Flow runtime.
+
+#### Scenario: A host runs the resource report
+
+- **WHEN** the host runs the documented measurement command with the declared
+  stable toolchain and release profile
+- **THEN** it receives one machine-readable report containing allocation,
+  memory and latency fields for the fixed datasets
+
+#### Scenario: Runtime behavior is unchanged
+
+- **WHEN** normal library tests and examples run without the measurement crate
+- **THEN** no monitoring counters, observers or sampling hooks are required in
+  production APIs
+
+### Requirement: Measurements are bounded and reproducible
+
+The resource benchmark SHALL warm up before measuring, use deterministic input
+sizes and cooperative Flow work, state its measured regions and avoid absolute
+performance assertions. Percentiles SHALL be calculated from recorded batch
+samples, and host RSS SHALL be identified as machine-dependent.
+
+#### Scenario: A consumer compares two runs
+
+- **WHEN** the same toolchain, profile, dataset and host measurement command
+  are used twice
+- **THEN** the output fields and measurement boundaries are comparable without
+  treating small wall-clock differences as failures
+
+### Requirement: Host observations use one versioned envelope
+
+The resource measurement tool SHALL emit one versioned JSON envelope with
+producer metadata, measurement configuration, normalized workload runs and
+host process measurements. Rule and Flow runs SHALL use the same metric shape.
+
+#### Scenario: A host stores observations from both runtimes
+
+- **WHEN** the host runs the resource measurement command
+- **THEN** the report contains `schema`, `tool`, `measure`, `runs` and `host`
+- **AND** each run contains latency percentiles, allocation counts and peak
+  allocation bytes under the same field groups
+
+### Requirement: Invalid observations fail at the host boundary
+
+The host wrapper SHALL validate required fields, types, non-negative values and
+the declared sample count before adding RSS or printing a report. It SHALL
+return a non-zero status for an invalid benchmark payload.
+
+#### Scenario: A benchmark emits a partial payload
+
+- **WHEN** a required run or metric is missing
+- **THEN** the host wrapper rejects the payload without emitting a resource
+  observation
+
+### Requirement: Runtime monitoring remains external
+
+The observation envelope and validation SHALL live under `ci/` and SHALL not
+add counters, RSS sampling, exporters or observation state to the rules or Flow
+runtime APIs.
+
+#### Scenario: A normal consumer builds the libraries
+
+- **WHEN** a consumer uses the published crates without the measurement tool
+- **THEN** no resource observation type or monitoring dependency is required
+
+### Requirement: Preserve matcher history
+
+The project SHALL keep historical comparison datasets, boundaries and measurements with a reference to the old source revision. Active benchmark targets SHALL use the supported execution path.
+
+#### Scenario: Revisit the experiment
+
+- **WHEN** a reader checks cold and warm measurements
+- **THEN** the documentation distinguishes historical commands from runnable scan benchmarks
+
+### Requirement: Repeated Flow runs have a host-side regression suite
+
+The repository SHALL exercise repeatable sequences through the public Flow
+API in the normal test suite and support an extended offline run. Checks
+SHALL use deterministic state and lifetime assertions, without production
+instrumentation or timing thresholds.
+
+#### Scenario: A runner is reused after failure or cancellation
+
+- **WHEN** the host alternates success, partial failure and cancellation across repeated runs
+- **THEN** subsequent work with fresh controls observes only its own input, metadata, variables, counters and pending work
+- **AND** dropping a waiting batch releases its in-flight tasks and cancellation listeners
+
+#### Scenario: A batch spans an active version change
+
+- **WHEN** a host replaces its runner after a batch has started
+- **THEN** the admitted batch uses the previous version and new requests use the replacement
+- **AND** clearing the rule cache does not invalidate either handle
+- **AND** the host verifies the old component releases its bound engine after drain and the last old handle is dropped
+
+### Requirement: Small execution paths avoid redundant temporary allocations
+
+The runtime SHALL evaluate simple scalar comparisons without allocating a
+stack per candidate. Internal hits SHALL borrow plan-owned binding names.
+Admitting the entry message of a Flow SHALL not require allocating a separate
+backlog. Optimizations SHALL preserve public results, limit accounting and
+diagnostics.
+
+#### Scenario: An expression becomes more complex
+
+- **WHEN** nested expressions or multiple fact bindings exceed inline storage
+- **THEN** evaluation preserves lazy variables, short-circuit order, the first error path and all binding identities
+
+#### Scenario: A linear flow branches
+
+- **WHEN** the entry message expands to several ready items
+- **THEN** the same FIFO order, per-message and aggregate reservations, completion order and cancellation checks apply
+
+### Requirement: Performance comparisons keep the workload fixed
+
+Changes targeting measured execution costs SHALL compare the same workloads
+and build profiles, report allocation and latency changes separately and
+distinguish peak live allocation bytes from process peak RSS.
+
+#### Scenario: A measured improvement is recorded
+
+- **WHEN** a maintainer documents a before and after resource comparison
+- **THEN** the host, sample boundaries, command, aggregation and limitations are stated
+- **AND** the measurement does not add runtime observability fields or a machine-specific performance gate

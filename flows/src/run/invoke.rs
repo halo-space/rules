@@ -1,6 +1,6 @@
 use super::buffer::Work;
 use super::session::{Mode, Session};
-use crate::flow::Context;
+use crate::flow::Node;
 use crate::{Error, Outcome};
 
 pub(super) struct Reply {
@@ -13,19 +13,19 @@ pub(super) struct Reply {
 impl Session<'_> {
     pub(super) async fn invoke(&self, work: Work, step: usize) -> Reply {
         let source = work.node;
-        let node = &self.plan.nodes[source];
-        let context = Context::new(self.context, self.options, &node.id, step);
-        let result = match context.check() {
+        let plan_node = &self.plan.nodes[source];
+        let ctx = Node::new(self.vars, self.options, &plan_node.id, step);
+        let result = match ctx.check() {
             Ok(()) => {
-                let call = self.call(source, step);
                 if let Mode::Explain(trace) = self.mode {
-                    trace.start(source, step);
+                    trace.start(&plan_node.id, step);
                 }
-                if let Some(observer) = &self.options.observer {
+                // Keep callback arguments out of the suspended component future.
+                if let Some((observer, call)) = self.observation(source, step) {
                     observer.on_start(call);
                 }
-                let result = node.component.execute(&context, work.message).await;
-                if let Some(observer) = &self.options.observer {
+                let result = plan_node.component.execute(&ctx, work.message).await;
+                if let Some((observer, call)) = self.observation(source, step) {
                     observer.on_finish(call, result.as_ref().map(|_| ()));
                 }
                 result

@@ -1,18 +1,20 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use flows::{
-    BoxFuture, Completion, Context, Emit, Error, Message, Outcome, Plan, Registry, Route, Runner,
-    decision, error::Code, flow,
+    Completion, Emit, Error, Message, Outcome, Registry, Route, Runner, Vars, decision,
+    error::Code,
+    flow::{BoxFuture, Node},
 };
 use serde_json::{Value, json};
 
-fn finish<'a>(_: &'a flow::Context<'a>, message: Message) -> BoxFuture<'a> {
+fn finish<'a>(_: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
     Box::pin(async move { Ok(Outcome::Complete(message)) })
 }
 
-fn plan(registry: &Registry, config: &Value) -> Result<Plan, Error> {
-    Plan::from_json(
+fn compile(registry: &Registry, config: &Value) -> Result<Runner, Error> {
+    Runner::build(
         json!({
             "id": "one", "entry": "first", "strict": true,
             "nodes": [{"id": "first", "kind": "task", "config": config}]
@@ -39,7 +41,7 @@ fn registration_preserves_the_first_binding() -> Result<(), Error> {
         .register("task", decision::Factory::default())
         .expect_err("duplicate kind");
     assert_eq!(error.code(), Code::DuplicateComponent);
-    let runner = Runner::new(plan(&registry, &json!({}))?);
+    let runner = compile(&registry, &json!({}))?;
     drop(registry);
     let message = Message::new(json!("original"));
     let output = pollster::block_on(runner.run(message.clone()))?;
@@ -58,8 +60,8 @@ fn registration_preserves_the_first_binding() -> Result<(), Error> {
 fn functions_reject_unused_config() -> Result<(), Error> {
     let mut registry = Registry::new();
     registry.bind("task", [], finish)?;
-    plan(&registry, &Value::Null)?;
-    plan(&registry, &json!({}))?;
+    compile(&registry, &Value::Null)?;
+    compile(&registry, &json!({}))?;
     for config in [
         json!({"id":1}),
         json!([]),
@@ -67,7 +69,7 @@ fn functions_reject_unused_config() -> Result<(), Error> {
         json!(""),
         json!(0),
     ] {
-        let error = plan(&registry, &config).expect_err("config requires a factory");
+        let error = compile(&registry, &config).expect_err("config requires a factory");
         assert_eq!(error.code(), Code::InvalidConfiguration);
         assert_eq!(error.node(), Some("first"));
         assert_eq!(error.step(), None);
@@ -79,12 +81,12 @@ fn functions_reject_unused_config() -> Result<(), Error> {
 fn functions_obey_route_contracts() -> Result<(), Error> {
     let mut registry = Registry::new();
     registry.bind("task", ["next", "next"], finish)?;
-    let error = plan(&registry, &Value::Null).expect_err("duplicate route");
+    let error = compile(&registry, &Value::Null).expect_err("duplicate route");
     assert_eq!(error.code(), Code::InvalidConfiguration);
 
     let mut registry = Registry::new();
     registry.bind("task", ["next"], finish)?;
-    let error = plan(&registry, &Value::Null).expect_err("missing edge in strict mode");
+    let error = compile(&registry, &Value::Null).expect_err("missing edge in strict mode");
     assert_eq!(error.code(), Code::InvalidDefinition);
 
     let mut registry = Registry::new();
@@ -96,7 +98,7 @@ fn functions_obey_route_contracts() -> Result<(), Error> {
             )]))
         })
     })?;
-    let runner = Runner::new(plan(&registry, &Value::Null)?);
+    let runner = compile(&registry, &Value::Null)?;
     let error =
         pollster::block_on(runner.run(Message::new(Value::Null))).expect_err("undeclared emission");
     assert_eq!(error.code(), Code::UnsupportedRoute);
@@ -122,23 +124,23 @@ fn captured_state_is_shared_and_context_is_per_run() -> Result<(), Error> {
             std::future::ready(()).await;
             ctx.check()?;
             assert_eq!(ctx.step(), 2);
-            assert_eq!(ctx.node_id(), "end");
-            if ctx.get("tenant") != Some(message.payload()) {
+            assert_eq!(ctx.id(), "end");
+            if ctx.vars().get("tenant") != Some(message.payload()) {
                 return Err(Error::new(Code::InvalidMessage, "tenant mismatch"));
             }
             Ok(Outcome::Complete(message))
         })
     })?;
-    let runner = Runner::new(Plan::from_json(
+    let runner = Runner::build(
         r#"{
             "id":"chain", "entry":"start", "strict":true,
             "nodes":[{"id":"start","kind":"forward"},{"id":"end","kind":"check"}],
             "edges":[{"from":"start","route":"next","to":"end"}]
         }"#,
         &registry,
-    )?);
-    let context = Context::from_variables([("tenant".to_owned(), json!("a"))].into());
-    let output = pollster::block_on(runner.run_with(context, Message::new("a")))?;
+    )?;
+    let context = Vars::from(BTreeMap::from([("tenant".to_owned(), json!("a"))]));
+    let output = pollster::block_on(runner.run((context, Message::new("a"))))?;
     assert!(matches!(
         output.completions(),
         [Completion::Complete { .. }]

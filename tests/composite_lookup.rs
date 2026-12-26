@@ -1,4 +1,4 @@
-use rules::{Engine, Fact, Limits, error::Code};
+use rules::{Compiler, Engine, Fact, Limits, error::Code};
 use serde_json::json;
 
 const COMPOSITE_RULE: &str = r#"
@@ -24,11 +24,10 @@ const COMPOSITE_RULE: &str = r#"
 
 #[test]
 fn composite_join_uses_all_components_and_preserves_order_under_budget() {
-    let limits = Limits {
-        max_visits: 15,
-        ..Limits::default()
-    };
-    let decision = Engine::from_json_with_limits(COMPOSITE_RULE, limits)
+    let mut limits = Limits::default();
+    limits.run.max_visits = 15;
+    let decision = Compiler::with_limits(limits)
+        .compile(COMPOSITE_RULE)
         .expect("rule should compile")
         .execute(vec![
             Fact::new(
@@ -130,7 +129,7 @@ fn composite_join_can_resolve_different_previous_bindings() {
     }
     "#;
 
-    let decision = Engine::from_json(input)
+    let decision = Engine::build(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("account", "account-a", json!({})),
@@ -191,7 +190,7 @@ fn heterogeneous_composite_component_falls_back_and_preserves_type_errors() {
     }
     "#;
 
-    let error = Engine::from_json(input)
+    let error = Engine::build(input)
         .expect("rule should compile")
         .execute(vec![
             Fact::new("user", "user-1", json!({ "tenant": "tenant-a", "key": 1 })),
@@ -208,13 +207,13 @@ fn heterogeneous_composite_component_falls_back_and_preserves_type_errors() {
         ])
         .expect_err("heterogeneous component must preserve strict evaluation");
 
-    assert_eq!(error.code(), &Code::ExpressionEvaluation);
+    assert_eq!(error.code(), Code::ExpressionEvaluation);
     assert_eq!(error.rule_id(), Some("strict_composite_join"));
 }
 
 #[test]
 fn composite_lookup_state_is_rebuilt_for_each_execution() {
-    let engine = Engine::from_json(COMPOSITE_RULE).expect("rule should compile");
+    let engine = Engine::build(COMPOSITE_RULE).expect("rule should compile");
 
     let first = engine
         .execute(vec![

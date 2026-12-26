@@ -1,6 +1,7 @@
 use serde_json::Number;
 
-use crate::error::{Code, Error};
+use crate::Error;
+use crate::error::Code;
 use crate::limits::resource_limit_error;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,11 +224,17 @@ impl<'a> Lexer<'a> {
         }
 
         let source: String = self.chars[start..self.current].iter().collect();
-        if !source.contains('.') && source.parse::<u64>().is_err() {
+        let decimal = source.contains('.');
+        if !decimal && source.parse::<u64>().is_err() {
             return Err(parse_error("integer literal is outside JSON range"));
         }
-        serde_json::from_str::<Number>(&source)
-            .map_err(|_| parse_error(format!("invalid number literal: {source}")))
+        let number = serde_json::from_str::<Number>(&source)
+            .map_err(|_| parse_error("invalid number literal"))?;
+        // With arbitrary_precision serde_json can retain a decimal beyond f64.
+        if decimal && !number.as_f64().is_some_and(f64::is_finite) {
+            return Err(parse_error("decimal literal is outside the finite range"));
+        }
+        Ok(number)
     }
 
     fn read_digits(&mut self) {

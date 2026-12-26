@@ -100,7 +100,7 @@ impl Parts {
         let mut names = vec![None; self.payloads.len()];
         for (&source, &slot) in &plan.joins[&target] {
             if self.payloads[slot].is_none() {
-                names[slot] = Some(plan.nodes[source].id.as_str());
+                names[slot] = Some(plan.nodes[source].id.as_ref());
             }
         }
         names.into_iter().flatten().map(str::to_owned).collect()

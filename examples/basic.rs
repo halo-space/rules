@@ -24,7 +24,7 @@ const RULES: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let engine = Engine::from_json(RULES)?;
+    let engine = Engine::build(RULES)?;
     let decision = engine.execute(Fact::new("order", "order-1", json!({ "amount": 12_000 })))?;
 
     assert_eq!(decision.matched.len(), 1);

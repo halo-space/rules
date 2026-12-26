@@ -1,9 +1,9 @@
 use std::error::Error as StdError;
-use std::sync::Arc;
 
 use flows::{
-    BoxFuture, Component, Emit, Error, Factory, Message, Outcome, Plan, Registry, Route, Runner,
-    error::Code, flow::Context,
+    Component, Emit, Error, Message, Outcome, Registry, Route, Runner,
+    error::Code,
+    flow::{BoxFuture, Node},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,27 +16,25 @@ struct StageConfig {
     complete: bool,
 }
 
-struct StageFactory;
-
 struct Stage {
     label: String,
     complete: bool,
     next: Route,
 }
 
-impl Factory for StageFactory {
-    fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error> {
+impl Stage {
+    fn new(config: &Value) -> Result<Self, Error> {
         let config: StageConfig = serde_json::from_value(config.clone()).map_err(|error| {
             Error::new(
                 Code::InvalidConfiguration,
                 format!("invalid stage configuration: {error}"),
             )
         })?;
-        Ok(Arc::new(Stage {
+        Ok(Self {
             label: config.label,
             complete: config.complete,
             next: Route::new("next")?,
-        }))
+        })
     }
 }
 
@@ -45,7 +43,7 @@ impl Component for Stage {
         std::slice::from_ref(&self.next)
     }
 
-    fn execute<'a>(&'a self, context: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, context: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             context.check()?;
             let (payload, mut metadata) = message.into_parts();
@@ -53,7 +51,7 @@ impl Component for Stage {
                 .remove("stages")
                 .and_then(|value| value.as_array().cloned())
                 .unwrap_or_default();
-            stages.push(json!({"node": context.node_id(), "label": self.label}));
+            stages.push(json!({"node": context.id(), "label": self.label}));
             metadata.insert("stages".to_owned(), Value::Array(stages));
             let message = Message::with_metadata(payload, metadata);
 
@@ -68,8 +66,8 @@ impl Component for Stage {
 
 fn main() -> Result<(), Box<dyn StdError>> {
     let mut registry = Registry::new();
-    registry.register("stage", StageFactory)?;
-    let plan = Plan::from_json(
+    registry.register("stage", Stage::new)?;
+    let runner = Runner::build(
         r#"
         {
           "id": "generic_pipeline",
@@ -88,7 +86,7 @@ fn main() -> Result<(), Box<dyn StdError>> {
         &registry,
     )?;
 
-    let output = pollster::block_on(Runner::new(plan).run(Message::new(json!({
+    let output = pollster::block_on(runner.run(Message::new(json!({
         "documentId": "doc-1"
     }))))?;
     let message = output.completions()[0].message();

@@ -1,11 +1,14 @@
-use super::output::Output;
-use super::{Context, Hooks, apply_policy, executor, r#match, validate_input};
+use super::{
+    Context, Hooks, executor, r#match::r#match, output::Output, policy::apply_policy,
+    validate_input,
+};
+use crate::limits::Run;
 use crate::model::Plan;
-use crate::{Decision, Error, Fact, Limits};
+use crate::{Decision, Error, Fact};
 
 pub(crate) fn run<'a>(
     plan: &'a Plan,
-    limits: &Limits,
+    limits: &Run,
     facts: Vec<Fact>,
     mut hooks: Hooks<'_, 'a>,
 ) -> Result<Decision, Error> {
@@ -18,7 +21,7 @@ pub(crate) fn run<'a>(
 
 fn execute<'a>(
     plan: &'a Plan,
-    limits: &Limits,
+    limits: &Run,
     facts: Vec<Fact>,
     hooks: &mut Hooks<'_, 'a>,
 ) -> Result<Decision, Error> {
@@ -28,6 +31,6 @@ fn execute<'a>(
     let selected = apply_policy(hits, plan.policy())?;
     hooks.selected(&selected);
     let mut output = Output::new(limits);
-    executor::execute(plan.rules(), &selected, &mut ctx, &mut output, hooks)?;
+    executor::execute(&selected, &mut ctx, &mut output, hooks)?;
     output.finish(plan, ctx.memory.into_facts(), scan, count)
 }

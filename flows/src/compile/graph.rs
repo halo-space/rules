@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use crate::Error;
 use crate::definition::Definition;
-use crate::error::{Code, Error, invalid};
+use crate::error::{Code, invalid};
 use crate::limits::check;
-use crate::{Limits, Route};
+use crate::{Route, limits::Compile};
 
 pub(super) struct Graph {
     pub entry: usize,
@@ -16,7 +17,7 @@ pub(super) struct Edge {
     pub route: Route,
 }
 
-pub(super) fn validate(definition: &Definition, limits: Limits) -> Result<Graph, Error> {
+pub(super) fn validate(definition: &Definition, limits: Compile) -> Result<Graph, Error> {
     validate_name("flow id", &definition.id)?;
     validate_name("entry", &definition.entry)?;
     if definition.nodes.is_empty() {

@@ -6,7 +6,7 @@ Define the serialized message-size boundary for bounded, in-memory Flow runs.
 ## Requirements
 ### Requirement: Flow messages have a bounded serialized size
 
-Flow execution SHALL apply `Limits.max_message_bytes` to the serialized JSON
+Flow execution SHALL apply `Limits.run.max_message_bytes` to the serialized JSON
 representation of every `Message`, including its payload and metadata.
 
 #### Scenario: oversized entry message
@@ -92,13 +92,18 @@ The registry SHALL accept reusable async callbacks with declared routes and borr
 
 #### Scenario: Configured function
 
-- **WHEN** a function node supplies config other than omitted, null or an empty object
+- **WHEN** a shared async handler node supplies config other than omitted, null or an empty object
 - **THEN** plan construction fails with InvalidConfiguration at that node
 
 #### Scenario: Function fails during execution
 
 - **WHEN** an async callback returns an error
 - **THEN** the runner supplies the node and one-based step as for other components
+
+#### Scenario: Configured component constructor
+
+- **WHEN** a host registers a constructor taking a JSON configuration reference and returning a concrete component or Flow error
+- **THEN** it SHALL use the same factory path, validating each node once during graph construction and retaining the node id on error
 
 ### Requirement: Host-selected document stages
 
@@ -253,3 +258,106 @@ Each business example SHALL show framework execution and leave persistence, exte
 - **WHEN** an example evaluates a business input
 - **THEN** it prints or returns facts, events, commands, routes or metadata that the host can consume
 - **AND** the framework does not perform the external side effect
+
+### Requirement: Flow errors expose a stable host boundary
+
+Flow execution SHALL expose a stable `error::Code`, node and optional step.
+Decision components SHALL expose the original `rules::Error` through the
+standard `std::error::Error::source()` chain. Ordinary component errors SHALL
+not acquire an invented source.
+
+#### Scenario: A decision failure keeps its rule cause
+
+- **WHEN** a decision component fails while compiling or executing rules
+- **THEN** the Flow error has the decision error code and `source()` returns the
+  original `rules::Error`
+
+#### Scenario: A component failure has no fabricated cause
+
+- **WHEN** a host component returns a Flow error directly
+- **THEN** the error keeps its Flow code and `source()` is empty
+
+### Requirement: Control and batch semantics are explicit
+
+`Cancelled` and `DeadlineExceeded` SHALL terminate the current run without
+starting later work. `Runner::batch` SHALL yield independent item results in
+input order, including per-item control errors, and SHALL stop pulling after
+the stream is dropped.
+
+#### Scenario: Cancellation prevents later work
+
+- **WHEN** a shared cancellation is signalled before a pending component starts
+- **THEN** that component and its downstream work are not started and the item
+  returns `Cancelled`
+
+#### Scenario: Batch item errors remain independent
+
+- **WHEN** one batch item returns a component error
+- **THEN** its result contains that error while other accepted items retain
+  their own result positions
+
+### Requirement: Flow context roles have distinct public names
+
+The Flow crate SHALL expose root `Vars` for caller-owned business variables and
+`flow::Node` for one component invocation's node metadata and controls. The
+component trait and registry handlers SHALL use `flow::Node`. No public
+`Context` alias SHALL remain.
+
+#### Scenario: A host supplies variables to a run
+
+- **WHEN** the host supplies a variable and message pair to `run`, `run_with`, `explain` or `batch`
+- **THEN** it supplies `Vars` and the runner preserves those values per item
+
+#### Scenario: A component reads its invocation
+
+- **WHEN** a component executes
+- **THEN** it receives `flow::Node` and can read variables, node id, step and
+  cooperative controls from that value
+
+### Requirement: Renaming does not alter runtime behavior
+
+The rename SHALL preserve variable lookup, serialization, batch isolation,
+node metadata, cancellation and deadline behavior.
+
+#### Scenario: Two batch items use different variables
+
+- **WHEN** two `(Vars, Message)` inputs execute concurrently
+- **THEN** each component observes only its own variables and existing ordering
+  and error semantics remain unchanged
+
+### Requirement: Flow limits have phase ownership
+
+Runner::build_with SHALL accept one Flow Limits. Only compile SHALL bound definition bytes, nodes and edges. The plan SHALL retain only run settings for messages, buffers, pending work, concurrency, steps and completions. Runner::limits SHALL return that run group. Run options SHALL respect the plan ceiling. Decision nodes SHALL retain their own rules compiler limits.
+
+#### Scenario: Graph fits but a run cannot start
+
+- **WHEN** a graph is within compile limits but the pending limit is zero
+- **THEN** compilation succeeds and the initial admission fails before component invocation
+
+### Requirement: Optional Flow diagnostics
+
+Flow SHALL construct observer notifications only when an observer is present. Explained calls SHALL use plan-owned node names and a single step log. Ordinary and observed runs SHALL NOT allocate that history.
+
+#### Scenario: Concurrent observation and explanation
+
+- **WHEN** an observer accompanies an explained run with out-of-order returns
+- **THEN** finish notifications retain actual return order, steps retain logical order and each invocation appears once
+
+#### Scenario: Dispatch fails
+
+- **WHEN** a group starts and later fails a staging or dispatch check
+- **THEN** the explanation retains all started invocations without any partial output
+
+### Requirement: One Flow input per invocation
+
+Runner SHALL accept a Message or (Vars, Message) through run::Input for run, run_with, explain, batch and check_batch. Only run SHALL default single-run controls. The other execution methods SHALL accept Options separately. The API SHALL remove run_with_options and batch_with. Message-only inputs SHALL have empty variables. Admission SHALL check only the message size and the pending slot and buffer bytes required for the initial message.
+
+#### Scenario: Shared controls with separate inputs
+
+- **WHEN** messages with distinct variables execute in the same batch
+- **THEN** they keep item order, observer indexes and variable isolation without copying variables to message metadata
+
+#### Scenario: Invalid batch width
+
+- **WHEN** a requested width exceeds the plan ceiling
+- **THEN** validation fails before converting or advancing the input iterator and reports the configuration error once

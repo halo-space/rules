@@ -4,7 +4,7 @@ use super::buffer::{Buffer, Work};
 use super::invoke::Reply;
 use super::session::Session;
 use crate::limits::checked_add;
-use crate::{Error, Limits, Outcome};
+use crate::{Error, Outcome, limits::Run};
 
 /// Poll admitted calls together. Hold the replies only within a separate
 /// staging budget and restore logical order before the runner routes them.
@@ -55,7 +55,7 @@ pub(super) async fn run(
     Ok(replies)
 }
 
-fn size(outcome: &Outcome, limits: &Limits) -> Result<usize, Error> {
+fn size(outcome: &Outcome, limits: &Run) -> Result<usize, Error> {
     match outcome {
         Outcome::Complete(message) => message.size(limits.max_message_bytes),
         Outcome::Emit(emits) => emits.iter().try_fold(0, |bytes, emit| {

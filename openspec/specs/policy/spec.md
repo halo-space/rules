@@ -56,5 +56,5 @@ The compiler SHALL reject unknown hit policy values.
 #### Scenario: unknown hit policy
 
 - GIVEN a rule set with hit policy `unknown`
-- WHEN `Engine::from_json` is called
+- WHEN `Engine::build` is called
 - THEN it returns an error with code `InvalidSchema`

@@ -2,7 +2,7 @@ use rules::{Engine, Error, Fact};
 use serde_json::json;
 
 fn main() -> Result<(), Error> {
-    let engine = Engine::from_value(json!({
+    let engine = Engine::build(json!({
         "schemaVersion":"1.0","id":"orders",
         "rules":[{
             "id":"review",

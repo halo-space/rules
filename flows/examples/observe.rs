@@ -2,8 +2,7 @@
 use std::sync::Arc;
 
 use flows::{
-    Context, Error, Message, Observer, Plan, Registry, Route, Runner, decision, observer::Call,
-    run::Options,
+    Error, Message, Observer, Registry, Route, Runner, decision, observer::Call, run::Options,
 };
 use serde_json::json;
 
@@ -37,18 +36,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ]});
     let mut registry = Registry::new();
     decision::register(&mut registry)?;
-    let runner = Runner::new(Plan::from_value(graph, &registry)?);
+    let runner = Runner::build(graph, &registry)?;
     let options = Options::new().with_observer(Arc::new(Log));
     let order =
         |qty| Message::new(json!([{"type":"order","id":"a","data":{"total":20,"qty":qty}}]));
-    let report = pollster::block_on(runner.explain(Context::new(), order(2), options.clone()))?;
+    let report = pollster::block_on(runner.explain(order(2), options.clone()))?;
     assert_eq!(
         report.output.completions()[0].message().payload()["events"][0]["ruleId"],
         "price"
     );
 
-    let failure = pollster::block_on(runner.explain(Context::new(), order(0), options))
-        .expect_err("zero quantity");
+    let failure = pollster::block_on(runner.explain(order(0), options)).expect_err("zero quantity");
     assert_eq!(failure.steps, report.steps);
     let cause = std::error::Error::source(&failure.error)
         .and_then(|error| error.downcast_ref::<rules::Error>())

@@ -15,7 +15,7 @@ fn order(active: bool) -> Fact {
 
 #[test]
 fn batches_are_lazy_and_stop_when_the_consumer_stops() -> Result<(), Error> {
-    let engine = Engine::from_json(SOURCE)?;
+    let engine = Engine::build(SOURCE)?;
     let seen = Cell::new(0);
     let inputs = [order(true), Fact::new("order", "", json!({})), order(false)]
         .into_iter()
@@ -25,15 +25,37 @@ fn batches_are_lazy_and_stop_when_the_consumer_stops() -> Result<(), Error> {
     let error = batch
         .collect::<Result<Vec<_>, _>>()
         .expect_err("invalid second fact");
-    assert_eq!(error.code(), &Code::InvalidFact);
+    assert_eq!(error.code(), Code::InvalidFact);
     assert_eq!(seen.get(), 2);
     assert_eq!(engine.batch(Vec::<Fact>::new()).count(), 0);
     Ok(())
 }
 
 #[test]
+fn batch_admission_is_lazy_and_independent() -> Result<(), Error> {
+    let engine = Engine::build(SOURCE)?;
+    let seen = Cell::new(0);
+    let inputs = [order(true), Fact::new("order", "", json!({})), order(false)]
+        .into_iter()
+        .inspect(|_| seen.set(seen.get() + 1));
+    let mut checks = engine.check_batch(inputs);
+    assert_eq!(seen.get(), 0);
+    assert!(checks.next().expect("first admission").is_ok());
+    assert_eq!(seen.get(), 1);
+    assert_eq!(
+        checks.next().expect("second admission").unwrap_err().code(),
+        Code::InvalidFact
+    );
+    assert_eq!(seen.get(), 2);
+    assert!(checks.next().expect("third admission").is_ok());
+    assert_eq!(seen.get(), 3);
+    assert!(checks.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn each_group_has_its_own_facts_actions_and_error() -> Result<(), Error> {
-    let engine = Engine::from_json(SOURCE)?;
+    let engine = Engine::build(SOURCE)?;
     let inputs = [
         vec![order(true)],
         vec![order(true), order(false)],
@@ -47,7 +69,7 @@ fn each_group_has_its_own_facts_actions_and_error() -> Result<(), Error> {
     );
     assert_eq!(
         results[1].as_ref().expect_err("duplicate").code(),
-        &Code::DuplicateFactId
+        Code::DuplicateFactId
     );
     assert_eq!(results[2].as_ref().expect("last decision").updates.len(), 0);
     Ok(())
@@ -55,11 +77,10 @@ fn each_group_has_its_own_facts_actions_and_error() -> Result<(), Error> {
 
 #[test]
 fn per_item_limits_are_reset() -> Result<(), Error> {
-    let mut compiler = Compiler::with_limits(Limits {
-        max_calls: 1,
-        max_visits: 1,
-        ..Limits::default()
-    });
+    let mut limits = Limits::default();
+    limits.run.max_calls = 1;
+    limits.run.max_visits = 1;
+    let mut compiler = Compiler::with_limits(limits);
     compiler.register("check", 1, |args| Ok(args[0].clone()))?;
     let engine = compiler.compile(SOURCE.replace("o.active", "check(o.active)"))?;
     for result in engine.batch([order(true), order(true)]) {

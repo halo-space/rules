@@ -10,7 +10,7 @@ fn quoted_fact_keys_preserve_presence_and_identity() {
             "then":[{"type":"event","event":"seen","payload":{"level":"{{o['risk-level']}}"}}]
         }]
     });
-    let decision = Engine::from_json(input.to_string())
+    let decision = Engine::build(input.to_string())
         .unwrap()
         .execute(Fact::new(
             "order",
@@ -27,7 +27,7 @@ fn safe_indexes_accept_both_spellings() {
         let input = json!({"schemaVersion":"1.0","id":"read","rules":[{
             "id":"safe","when":[{"type":"order","as":"o","where":format!("{path} == null")}],"then":[]
         }]});
-        let engine = Engine::from_json(input.to_string()).unwrap();
+        let engine = Engine::build(input.to_string()).unwrap();
         let decision = engine
             .execute(Fact::new("order", "key", json!({"items":false})))
             .unwrap();
@@ -46,15 +46,15 @@ fn fact_and_data_share_strict_and_safe_index_semantics() {
         };
         let fact = Fact::new("order", "o1", json!({"0":null}));
         let strict =
-            Engine::from_json(input(&format!("{root}[0] == null"))).expect("valid index syntax");
+            Engine::build(input(&format!("{root}[0] == null"))).expect("valid index syntax");
         let error = strict
             .execute(fact.clone())
             .expect_err("object used as an array");
-        assert_eq!(error.code(), &rules::error::Code::ExpressionEvaluation);
+        assert_eq!(error.code(), rules::error::Code::ExpressionEvaluation);
         let condition = format!(
             "is_missing({root}[0]) && {root}?[0] == null && exists({root}['0']) && is_null({root}['0'])"
         );
-        let safe = Engine::from_json(input(&condition)).expect("valid safe index");
+        let safe = Engine::build(input(&condition)).expect("valid safe index");
         assert_eq!(safe.execute(fact).expect("safe access").matched.len(), 1);
     }
 }

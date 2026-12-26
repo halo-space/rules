@@ -46,7 +46,7 @@ const RULES: &str = r#"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let decision = Engine::from_json(RULES)?.execute(Fact::new(
+    let decision = Engine::build(RULES)?.execute(Fact::new(
         "order",
         "order-1",
         json!({ "amount": 12_000 }),

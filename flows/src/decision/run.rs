@@ -6,14 +6,14 @@ use serde_json::Value;
 use super::error;
 use super::output::Output;
 use super::{MATCHED, UNMATCHED};
-use crate::flow::Context;
-use crate::{BoxFuture, Component, Emit, Error, Message, Outcome, Route, error::Code};
+use crate::flow::{BoxFuture, Node};
+use crate::{Component, Emit, Error, Message, Outcome, Route, error::Code};
 
 pub(super) type Observe =
-    dyn Fn(&Context<'_>, &Engine, Vec<Fact>) -> Result<Decision, rules::Error> + Send + Sync;
+    dyn Fn(&Node<'_>, &Engine, Vec<Fact>) -> Result<Decision, rules::Error> + Send + Sync;
 
 pub(super) fn observe<O: rules::Observer>(
-    make: impl Fn(&Context<'_>) -> O + Send + Sync + 'static,
+    make: impl Fn(&Node<'_>) -> O + Send + Sync + 'static,
 ) -> Arc<Observe> {
     Arc::new(move |ctx, engine, facts| engine.execute_with_observer(facts, &mut make(ctx)))
 }
@@ -39,7 +39,7 @@ impl Run {
         })
     }
 
-    fn evaluate(&self, ctx: &Context<'_>, payload: Value) -> Result<Decision, Error> {
+    fn evaluate(&self, ctx: &Node<'_>, payload: Value) -> Result<Decision, Error> {
         let facts: Vec<Fact> = serde_json::from_value(payload).map_err(|error| {
             Error::new(
                 Code::InvalidMessage,
@@ -59,7 +59,7 @@ impl Component for Run {
         &self.routes
     }
 
-    fn execute<'a>(&'a self, ctx: &'a Context<'a>, message: Message) -> BoxFuture<'a> {
+    fn execute<'a>(&'a self, ctx: &'a Node<'a>, message: Message) -> BoxFuture<'a> {
         Box::pin(async move {
             let (payload, metadata) = message.into_parts();
             let decision = self.evaluate(ctx, payload)?;

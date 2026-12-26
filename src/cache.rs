@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
-use crate::error::{Code, Error};
-use crate::limits::CompileLimits;
+use crate::Error;
+use crate::error::Code;
+use crate::limits::Compile;
 use crate::model::Plan;
 
 #[derive(Debug, Clone)]
@@ -76,7 +77,31 @@ impl Cache {
         self.max_bytes
     }
 
-    pub(crate) fn build_key(value: &Value, limits: CompileLimits) -> Key {
+    /// Removes all cached plans and resets the estimated byte count.
+    ///
+    /// Existing [`Engine`](crate::Engine) values keep their immutable plan and
+    /// remain executable after the cache is cleared.
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    /// Compile on a miss without holding the cache lock. A concurrent
+    /// publisher may win while the plan is being compiled.
+    pub(crate) fn resolve(
+        &self,
+        value: Value,
+        limits: Compile,
+        compile: impl FnOnce(Value) -> Result<Plan, Error>,
+    ) -> Result<Arc<Plan>, Error> {
+        let key = Self::build_key(&value, limits);
+        if let Some(plan) = self.get(&key) {
+            return Ok(plan);
+        }
+        let plan = Arc::new(compile(value)?);
+        Ok(self.insert_or_get(key, plan))
+    }
+
+    fn build_key(value: &Value, limits: Compile) -> Key {
         let rule_set_id = value
             .get("id")
             .and_then(Value::as_str)
@@ -99,11 +124,11 @@ impl Cache {
         }
     }
 
-    pub(crate) fn get(&self, key: &Key) -> Option<Arc<Plan>> {
+    fn get(&self, key: &Key) -> Option<Arc<Plan>> {
         self.lock().get(key)
     }
 
-    pub(crate) fn insert_or_get(&self, key: Key, plan: Arc<Plan>) -> Arc<Plan> {
+    fn insert_or_get(&self, key: Key, plan: Arc<Plan>) -> Arc<Plan> {
         self.lock().insert(key, plan, self.capacity, self.max_bytes)
     }
 
@@ -113,10 +138,10 @@ impl Cache {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Key {
+struct Key {
     rule_set_id: String,
     schema: String,
     content_hash: [u8; 32],
     bytes: usize,
-    limits: CompileLimits,
+    limits: Compile,
 }

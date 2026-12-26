@@ -21,7 +21,7 @@ fn build(probe: Arc<Probe>) -> Result<Runner, Error> {
         })
     })?;
     let graph = json!({"id":"batch","entry":"item","nodes":[{"id":"item","kind":"item"}]});
-    Plan::from_json(graph.to_string(), &registry).map(Runner::new)
+    Runner::build(graph.to_string(), &registry)
 }
 
 #[test]
@@ -60,7 +60,33 @@ fn stops_pulling_at_the_window_and_drops_outstanding_work() -> Result<(), Error>
     assert!(first[0].is_ok());
     assert_eq!(pulled.get(), 2);
     assert_eq!(probe.done(), [3]);
-    assert_eq!(block_on(runner.batch([], options(2))?.count()), 0);
+    assert_eq!(
+        block_on(
+            runner
+                .batch(std::iter::empty::<Message>(), options(2))?
+                .count()
+        ),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn batch_admission_is_lazy_and_has_no_component_calls() -> Result<(), Error> {
+    let probe = Arc::new(Probe::default());
+    let runner = build(probe.clone())?;
+    let pulled = Cell::new(0);
+    let input = (3..).map(|id| {
+        pulled.set(pulled.get() + 1);
+        Message::new(id)
+    });
+    let mut checks = runner.check_batch(input);
+    assert_eq!(pulled.get(), 0);
+    assert!(block_on(checks.next()).expect("first admission").is_ok());
+    assert_eq!(pulled.get(), 1);
+    assert!(block_on(checks.next()).expect("second admission").is_ok());
+    assert_eq!(pulled.get(), 2);
+    assert_eq!(probe.done(), Vec::<usize>::new());
     Ok(())
 }
 
@@ -85,9 +111,8 @@ fn width_applies_across_messages_without_multiplying_branch_concurrency() -> Res
 fn validates_width_up_front_and_checks_shared_cancellation_per_input() -> Result<(), Error> {
     let probe = Arc::new(Probe::default());
     let runner = build(probe.clone())?;
-    assert!(
-        matches!(runner.batch([],options(17)), Err(error) if error.code() == Code::ResourceLimitExceeded)
-    );
+    let invalid = runner.batch(std::iter::empty::<Message>(), options(17));
+    assert!(matches!(invalid, Err(error) if error.code() == Code::ResourceLimitExceeded));
     let token = Cancellation::new();
     let batch = runner.batch(
         (0..3).map(Message::new),
@@ -105,13 +130,13 @@ fn validates_width_up_front_and_checks_shared_cancellation_per_input() -> Result
 
 #[test]
 fn interleaved_contexts_match_independent_runs() -> Result<(), Error> {
-    use flows::Context;
+    use flows::Vars;
     use std::collections::BTreeMap;
 
     let mut registry = Registry::new();
     registry.bind("read", [], |ctx, message| {
         Box::pin(async move {
-            let tenant = ctx.get("tenant");
+            let tenant = ctx.vars().get("tenant");
             if tenant == Some(&json!("a")) {
                 pause().await;
             }
@@ -122,31 +147,31 @@ fn interleaved_contexts_match_independent_runs() -> Result<(), Error> {
                 ));
             }
             Ok(Outcome::Complete(Message::new(json!([
-                ctx.get("tenant"),
+                ctx.vars().get("tenant"),
                 message.payload(),
                 ctx.step()
             ]))))
         })
     })?;
     let graph = json!({"id":"batch","entry":"read","nodes":[{"id":"read","kind":"read"}]});
-    let runner = Runner::new(Plan::from_value(graph, &registry)?);
+    let runner = Runner::build(graph, &registry)?;
     let mut inputs: Vec<_> = ["a", "b", "a", "b"]
         .into_iter()
         .enumerate()
         .map(|(id, tenant)| {
             (
-                Context::from_variables(BTreeMap::from([("tenant".into(), json!(tenant))])),
+                Vars::from(BTreeMap::from([("tenant".into(), json!(tenant))])),
                 Message::new(id),
             )
         })
         .collect();
-    inputs.push((Context::new(), Message::new(4)));
+    inputs.push((Vars::new(), Message::new(4)));
     let expected: Vec<_> = inputs
         .iter()
         .cloned()
-        .map(|(ctx, message)| block_on(runner.run_with(ctx, message)))
+        .map(|item| block_on(runner.run(item)))
         .collect();
-    let actual = block_on(runner.batch_with(inputs, options(2))?.collect::<Vec<_>>());
+    let actual = block_on(runner.batch(inputs, options(2))?.collect::<Vec<_>>());
     assert_eq!(actual, expected);
     assert_eq!(
         actual[0].as_ref().unwrap().completions()[0]
@@ -167,5 +192,49 @@ fn interleaved_contexts_match_independent_runs() -> Result<(), Error> {
             .payload(),
         &json!([null, 4, 1])
     );
+    Ok(())
+}
+
+#[test]
+fn mixed_inputs_share_one_admission_and_execution_contract()
+-> Result<(), Box<dyn std::error::Error>> {
+    use flows::{Vars, run::Input};
+    use std::collections::BTreeMap;
+
+    let mut registry = Registry::new();
+    registry.bind("read", [], |ctx, message| {
+        Box::pin(async move {
+            let (payload, metadata) = message.into_parts();
+            Ok(Outcome::Complete(Message::with_metadata(
+                json!([ctx.vars().get("tenant"), payload]),
+                metadata,
+            )))
+        })
+    })?;
+    let graph = json!({"id":"mixed","entry":"n","nodes":[{"id":"n","kind":"read"}]});
+    let runner = Runner::build(graph, &registry)?;
+    let vars = Vars::from(BTreeMap::from([("tenant".into(), json!("north"))]));
+    let pair = (vars, Message::new(1));
+    let single = block_on(runner.run(pair.clone()))?;
+    assert_eq!(block_on(runner.run_with(pair.clone(), options(2)))?, single);
+    let report = block_on(runner.explain(pair.clone(), options(2)))?;
+    assert_eq!(report.output, single);
+    assert_eq!(report.steps.len(), 1);
+    assert_eq!(
+        single.completions()[0].message().payload(),
+        &json!(["north", 1])
+    );
+    assert_eq!(single.completions()[0].message().metadata().len(), 0);
+
+    let inputs = [Input::from(pair), Input::from(Message::new(2))];
+    let checked = block_on(runner.check_batch(inputs.clone()).collect::<Vec<_>>());
+    assert_eq!(checked, [Ok(()), Ok(())]);
+    let results = block_on(runner.batch(inputs, options(2))?.collect::<Vec<_>>());
+    let plain = block_on(runner.run(Message::new(2)))?;
+    assert_eq!(
+        plain.completions()[0].message().payload(),
+        &json!([null, 2])
+    );
+    assert_eq!(results, [Ok(single), Ok(plain)]);
     Ok(())
 }
