@@ -37,7 +37,10 @@ fn measure(capacity: usize, hit_rate: usize, threads: usize, count: usize) {
                     let retry = Instant::now();
                     let mut state = cache.lock();
                     wait += retry.elapsed();
-                    state.insert(request, Arc::clone(&plan), capacity, cache.max_bytes());
+                    let publication =
+                        state.insert(request, Arc::clone(&plan), capacity, cache.max_bytes());
+                    drop(state);
+                    drop(publication);
                 }
                 samples.push((start.elapsed().as_nanos(), wait.as_nanos(), found.is_some()));
             }

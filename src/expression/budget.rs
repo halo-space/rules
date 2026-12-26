@@ -11,7 +11,7 @@ use crate::{
 #[derive(Debug)]
 pub(crate) struct Budget {
     calls: Calls,
-    pub(super) values: Bounds,
+    pub(crate) values: Bounds,
     pub(super) args: usize,
 }
 

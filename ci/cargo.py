@@ -71,9 +71,6 @@ def verify(client, expected, registry):
         elif "source" in entry:
             raise ValueError(f"expected local {name}, got {entry['source']}")
         resolved[name] = entry["version"]
-    if resolved.keys() != expected.keys() or any(
-        version is not None and resolved[name] != version
-        for name, version in expected.items()
-    ):
+    if resolved != expected:
         raise ValueError(f"expected {expected}, resolved {resolved}")
     return resolved

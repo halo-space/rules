@@ -92,3 +92,62 @@ published release SHALL require the exact registry contract independently.
 
 - **WHEN** an existing registry README example passes and the exact registry contract fails
 - **THEN** the example is reported separately and the exact registry check fails without a local fallback
+
+### Requirement: Minimum Rust evidence comes from the current consumer run
+
+Each contract report SHALL record the declared versions, their numeric
+maximum, the actual consumer compiler release, the version comparison and
+whether that release passed the external contracts at the minimum. Only
+executed contract areas SHALL be counted as tests.
+
+#### Scenario: Newer Rust satisfies the lower bound
+
+- **WHEN** an external consumer passes on a newer compiler
+- **THEN** the report SHALL indicate `above` and `minimum_run` SHALL be `not_run`
+- **AND** the report SHALL NOT include a passing zero-test minimum check
+
+#### Scenario: The exact minimum passes
+
+- **WHEN** all requested consumer checks pass on the exact declared minimum release
+- **THEN** the report SHALL indicate `equal` and `minimum_run` SHALL be `passed`
+- **AND** it SHALL not claim a workspace test result
+
+#### Scenario: A compiler cannot establish the requested evidence
+
+- **WHEN** the compiler is unidentifiable, below the minimum, or different from the release required by the minimum CI job
+- **THEN** the command SHALL fail and leave no successful report, including a stale report
+- **AND** a prerelease suffix SHALL NOT be discarded to claim an exact release
+
+#### Scenario: The selected compiler matches but a contract fails
+
+- **WHEN** an area is empty or a required consumer check fails on the exact release
+- **THEN** the command SHALL fail without emitting a passing minimum result
+
+### Requirement: Publication timing does not gate candidate builds
+
+Push and pull request checks SHALL validate local sources, minimum Rust
+and packaged candidates without requiring either candidate release to
+be available on crates.io. Published GitHub releases and manual post-upload
+runs SHALL require the registry examples and exact registry contracts.
+
+#### Scenario: Versions were pushed before either upload
+
+- **WHEN** the versions in the manifests and README pins match but crates.io cannot resolve them
+- **THEN** the candidate check SHALL use the two fresh archives for all quick starts and contract areas
+- **AND** neither registry-only command SHALL be required by push or pull request validation
+
+#### Scenario: The published example is wrong
+
+- **WHEN** a pinned dependency is stale, refers to a different source or its README example fails
+- **THEN** the candidate check SHALL fail before issuing a successful package report
+
+#### Scenario: An upload is missing or stale
+
+- **WHEN** a published release or manual check cannot resolve the requested pair
+- **THEN** the registry job SHALL fail without a candidate fallback or a successful registry report
+
+#### Scenario: Both uploads are available
+
+- **WHEN** the registry job verifies a release
+- **THEN** it SHALL run both documented registry examples and the exact consumer contract without local patches
+- **AND** it SHALL verify package identities, versions, sources and checksums

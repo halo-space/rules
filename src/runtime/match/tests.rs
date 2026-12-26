@@ -8,6 +8,8 @@ use super::{
 use crate::{
     Fact,
     error::Code,
+    expression,
+    limits::Run,
     model::{
         Mode,
         compiled::{self, Lookup},
@@ -42,7 +44,7 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
             max_bindings: 1,
             payloads: &std::collections::HashMap::new(),
             vars: &[],
-            budget: &crate::expression::Budget::run(&crate::limits::Run::default()),
+            budget: &expression::Budget::run(&Run::default()),
         };
         let matches = context
             .run(&mut Budget::new(usize::MAX))
@@ -57,6 +59,10 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
     assert_eq!(run(Mode::Not, memory.candidate_handles("order")), 0);
 }
 
+fn bounds() -> expression::Bounds {
+    expression::Budget::run(&Run::default()).values
+}
+
 #[test]
 fn empty_join_lookup_does_not_probe_bindings() {
     let descriptors = [Lookup {
@@ -66,11 +72,11 @@ fn empty_join_lookup_does_not_probe_bindings() {
     }];
     let mut budget = Budget::new(usize::MAX);
     let memory = Memory::new(Vec::new());
-    let lookup = Index::build(&descriptors, &[], &memory, &mut budget)
+    let lookup = Index::build(&descriptors, &[], &memory, bounds(), &mut budget)
         .expect("empty lookup construction should stay within budget")
         .expect("valid descriptors should build an empty lookup");
 
-    assert_eq!(lookup.candidates(&Bindings::Empty, &memory), Some(&[][..]));
+    assert_eq!(lookup.candidates(&Bindings::Empty), Some(&[][..]));
     assert_eq!(budget.visits, 0);
 }
 
@@ -90,13 +96,13 @@ fn join_lookup_preserves_bucket_candidate_order() {
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
     let mut budget = Budget::new(usize::MAX);
-    let lookup = Index::build(&descriptors, order_handles, &memory, &mut budget)
+    let lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous string keys should build a lookup");
     let bindings = Bindings::One("user", user_handle);
 
     assert_eq!(
-        lookup.candidates(&bindings, &memory),
+        lookup.candidates(&bindings),
         Some([order_handles[0], order_handles[2]].as_slice())
     );
 }
@@ -133,13 +139,13 @@ fn join_lookup_uses_numeric_equality_keys() {
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
     let mut budget = Budget::new(usize::MAX);
-    let lookup = Index::build(&descriptors, order_handles, &memory, &mut budget)
+    let lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous numeric keys should build a lookup");
     let bindings = Bindings::One("user", user_handle);
 
     assert_eq!(
-        lookup.candidates(&bindings, &memory),
+        lookup.candidates(&bindings),
         Some([order_handles[0], order_handles[2]].as_slice())
     );
 }
@@ -181,14 +187,14 @@ fn join_lookup_combines_components_from_different_bindings() {
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
     let mut budget = Budget::new(usize::MAX);
-    let lookup = Index::build(&descriptors, order_handles, &memory, &mut budget)
+    let lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous composite keys should build a lookup");
     let mut bindings = Bindings::One("account", account_handle);
     bindings.insert("user", user_handle);
 
     assert_eq!(
-        lookup.candidates(&bindings, &memory),
+        lookup.candidates(&bindings),
         Some([order_handles[0], order_handles[2]].as_slice())
     );
 }
@@ -226,6 +232,7 @@ fn join_lookup_rejects_heterogeneous_composite_component() {
             &descriptors,
             memory.candidate_handles("order"),
             &memory,
+            bounds(),
             &mut budget,
         )
         .expect("lookup construction should stay within budget")
@@ -251,6 +258,7 @@ fn join_lookup_rejects_heterogeneous_candidate_keys() {
             &descriptors,
             memory.candidate_handles("order"),
             &memory,
+            bounds(),
             &mut budget,
         )
         .expect("lookup construction should stay within budget")

@@ -1,4 +1,4 @@
-"""Contract orchestration, version selection and source checks."""
+"""Contract orchestration, feature selection and source checks."""
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
@@ -21,13 +21,6 @@ class Contracts(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
-    def test_numeric_minimum_and_older_toolchain(self):
-        versions = ["1.99.0", "1.100.0"]
-        self.assertEqual(contract.minimum(versions), "1.100.0")
-        with patch("subprocess.check_output", return_value="rustc 1.99.0"):
-            with self.assertRaisesRegex(ValueError, "below required"):
-                contract.rust(versions, self.root)
-
     def test_empty_tests_cannot_succeed(self):
         for output in ("", "test result: ok. 0 passed"):
             with self.assertRaises(ValueError):
@@ -47,6 +40,25 @@ class Contracts(unittest.TestCase):
         self.assertFalse(stdout.getvalue())
         for name, spec in check.packages().items():
             self.assertIn(f"{name} {spec['version']}", stderr.getvalue())
+
+    def test_bad_example_stops_the_candidate_report(self):
+        output = self.root / "report.json"
+        output.write_text('{"status":"passed"}')
+        archive = self.root / "rules"
+        versions = {name: spec["version"] for name, spec in check.packages().items()}
+        stderr = io.StringIO()
+        with (
+            patch("package.build", return_value=archive),
+            patch("quickstart.run", side_effect=RuntimeError("broken example")) as examples,
+            patch.object(contract, "prepare") as prepare,
+            redirect_stderr(stderr),
+        ):
+            status = check.main(["package", "--offline", "--output", str(output)])
+        self.assertEqual(status, 1)
+        self.assertIn("broken example", stderr.getvalue())
+        self.assertFalse(output.exists())
+        self.assertEqual(examples.call_args.args[2:], (versions, archive))
+        prepare.assert_not_called()
 
     def test_lock_requires_exact_source_version_and_checksum(self):
         local = '[[package]]\nname = "halo-rules"\nversion = "0.1.0"\n'
@@ -86,7 +98,7 @@ class Contracts(unittest.TestCase):
     def test_matrix_never_repeats_full_features(self):
         cargo = Mock()
         cargo.run.return_value = "test result: ok. 1 passed"
-        checks = contract.run(cargo, self.root, {}, check.ROOT, True)
+        checks = contract.run(cargo, self.root, True)
         self.assertEqual([c["name"] for c in checks], ["api", "json", "errors"])
         commands = [c.args for c in cargo.run.call_args_list]
         self.assertEqual(sum("--all-features" in cmd for cmd in commands), 3)

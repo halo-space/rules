@@ -1,14 +1,12 @@
 use std::collections::HashSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 
 use crate::Error;
 use crate::error::{Code, Phase};
 use crate::limits::{Compile, resource_limit_error};
 use crate::model::Raw;
-
-use super::validation;
 
 pub(super) fn validate(raw: &Raw, limits: &Compile) -> Result<(), Error> {
     if !raw.schema.is_current() {
@@ -69,19 +67,25 @@ pub(super) fn validate(raw: &Raw, limits: &Compile) -> Result<(), Error> {
         if rule.vars.len() > limits.max_vars {
             return Err(
                 resource_limit_error("vars", limits.max_vars, rule.vars.len())
-                    .with_rule_id(rule.id.clone()),
+                    .with_rule_id(rule.id.clone())
+                    .at(
+                        Phase::Compile,
+                        format!("rules[{index}].vars[{}]", limits.max_vars),
+                    ),
             );
         }
-        if rule.agenda_group.is_some()
-            || rule.activation_group.is_some()
-            || rule.no_loop == Some(true)
-        {
+        let unsupported = [
+            ("agendaGroup", rule.agenda_group.is_some()),
+            ("activationGroup", rule.activation_group.is_some()),
+            ("noLoop", rule.no_loop == Some(true)),
+        ];
+        if let Some((field, _)) = unsupported.into_iter().find(|(_, set)| *set) {
             return Err(Error::new(
                 Code::InvalidSchema,
                 format!("rule `{}` uses unsupported runtime options", rule.id),
             )
             .with_rule_id(rule.id.clone())
-            .at(Phase::Compile, format!("rules[{index}]")));
+            .at(Phase::Compile, format!("rules[{index}].{field}")));
         }
     }
 
@@ -90,54 +94,47 @@ pub(super) fn validate(raw: &Raw, limits: &Compile) -> Result<(), Error> {
 
 fn check_counts(raw: &Raw, limits: &Compile) -> Result<(), Error> {
     if raw.payloads.len() > limits.max_payloads {
-        return Err(resource_limit_error(
-            "payloads",
-            limits.max_payloads,
-            raw.payloads.len(),
-        ));
+        return Err(
+            resource_limit_error("payloads", limits.max_payloads, raw.payloads.len())
+                .at(Phase::Compile, format!("payloads[{}]", limits.max_payloads)),
+        );
     }
-
     if raw.rules.len() > limits.max_rules {
-        return Err(resource_limit_error(
-            "rules",
-            limits.max_rules,
-            raw.rules.len(),
-        ));
+        return Err(
+            resource_limit_error("rules", limits.max_rules, raw.rules.len())
+                .at(Phase::Compile, format!("rules[{}]", limits.max_rules)),
+        );
     }
-    let pattern_count = raw.rules.iter().try_fold(0usize, |count, rule| {
-        count
-            .checked_add(rule.when.len())
-            .ok_or_else(|| resource_limit_error("patterns", limits.max_patterns, usize::MAX))
+    check_items(raw, "patterns", limits.max_patterns, "when", |r| {
+        r.when.len()
     })?;
-    if pattern_count > limits.max_patterns {
-        return Err(resource_limit_error(
-            "patterns",
-            limits.max_patterns,
-            pattern_count,
-        ));
-    }
-    let action_count = raw.rules.iter().try_fold(0usize, |count, rule| {
-        count
-            .checked_add(rule.then.len())
-            .ok_or_else(|| resource_limit_error("actions", limits.max_actions, usize::MAX))
-    })?;
-    if action_count > limits.max_actions {
-        return Err(resource_limit_error(
-            "actions",
-            limits.max_actions,
-            action_count,
-        ));
-    }
-    Ok(())
+    check_items(raw, "actions", limits.max_actions, "then", |r| r.then.len())
 }
 
-pub(super) fn deserialize<T: for<'de> Deserialize<'de>>(
-    value: &Value,
-    name: &str,
-    rule_id: &str,
-) -> Result<T, Error> {
-    serde_json::from_value(value.clone())
-        .map_err(|source| validation::schema(format!("invalid {name}: {source}"), rule_id))
+fn check_items(
+    raw: &Raw,
+    name: &'static str,
+    max: usize,
+    field: &str,
+    count: impl Fn(&crate::model::raw::Rule) -> usize,
+) -> Result<(), Error> {
+    let mut total = 0usize;
+    let mut first = None;
+    for (index, rule) in raw.rules.iter().enumerate() {
+        let len = count(rule);
+        if total <= max && len > max - total {
+            first = Some((index, max - total));
+        }
+        total = total
+            .checked_add(len)
+            .ok_or_else(|| resource_limit_error(name, max, usize::MAX))?;
+    }
+    if let Some((index, offset)) = first {
+        return Err(resource_limit_error(name, max, total)
+            .with_rule_id(&raw.rules[index].id)
+            .at(Phase::Compile, format!("rules[{index}].{field}[{offset}]")));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -154,22 +151,32 @@ pub(super) struct Pattern {
     pub mode: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-pub(super) enum Action {
-    Assign {
-        target: String,
-        value: String,
-    },
-    Event {
-        #[serde(rename = "event")]
-        name: String,
-        #[serde(default, deserialize_with = "crate::model::raw::non_null")]
-        payload: Option<Value>,
-    },
-    Invoke {
-        name: String,
-        #[serde(default, deserialize_with = "crate::model::raw::non_null")]
-        args: Option<Value>,
-    },
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Assign {
+    #[serde(rename = "type")]
+    _tag: IgnoredAny,
+    pub target: String,
+    pub value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Event {
+    #[serde(rename = "type")]
+    _tag: IgnoredAny,
+    #[serde(rename = "event")]
+    pub name: String,
+    #[serde(default, deserialize_with = "crate::model::raw::non_null")]
+    pub payload: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Invoke {
+    #[serde(rename = "type")]
+    _tag: IgnoredAny,
+    pub name: String,
+    #[serde(default, deserialize_with = "crate::model::raw::non_null")]
+    pub args: Option<Value>,
 }

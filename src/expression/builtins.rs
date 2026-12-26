@@ -2,7 +2,7 @@ use chrono::DateTime;
 use serde_json::{Number, Value};
 
 use super::ast::Builtin;
-use super::equality::equal_values;
+use super::equality;
 use super::value::{eval_error, type_name};
 use crate::Error;
 
@@ -27,13 +27,11 @@ pub(super) fn call(function: Builtin, args: &[Value]) -> Result<Value, Error> {
         Builtin::StringTrim => string_map(name, args, |value| {
             Ok(Value::String(value.trim().to_owned()))
         }),
-        Builtin::ListContains => Ok(Value::Bool(contains(&args[0], &args[1])?)),
-        Builtin::ListLength => {
-            let Value::Array(values) = &args[0] else {
-                return Err(type_error(name, "array", &args[0]));
-            };
-            count(values.len())
-        }
+        Builtin::ListContains => Ok(Value::Bool(equality::contains(
+            list(name, &args[0])?,
+            &args[1],
+        )?)),
+        Builtin::ListLength => count(list(name, &args[0])?.len()),
         Builtin::DateBefore => date_binary(name, args, std::cmp::Ordering::is_lt),
         Builtin::DateAfter => date_binary(name, args, std::cmp::Ordering::is_gt),
         Builtin::DateBetween => date_between(name, args),
@@ -43,16 +41,11 @@ pub(super) fn call(function: Builtin, args: &[Value]) -> Result<Value, Error> {
     }
 }
 
-fn contains(collection: &Value, expected: &Value) -> Result<bool, Error> {
-    let Value::Array(values) = collection else {
-        return Err(type_error("list.contains", "array", collection));
-    };
-    for value in values {
-        if equal_values(value, expected)? {
-            return Ok(true);
-        }
+fn list<'a>(name: &str, value: &'a Value) -> Result<&'a [Value], Error> {
+    match value {
+        Value::Array(items) => Ok(items),
+        _ => Err(type_error(name, "array", value)),
     }
-    Ok(false)
 }
 
 fn string_binary(

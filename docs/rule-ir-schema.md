@@ -133,6 +133,18 @@
 
 写入目标须指向 `one` 绑定的业务字段。`order.risk` 等价于 `order.data.risk`。`order.id`、`order.type`、整个 `order.data` 和可选路径不可写。业务同名字段可用 `order.data.id`。允许 `order.items[0]['unit-price']` 和连续数组下标。父容器必须存在，允许新增对象末级字段，数组下标必须在界内。见[目标解析](../src/compiler/target.rs)、[写入测试](../tests/actions.rs)和[模板规则](expression-language.md#模板)。
 
+### 动作名额
+
+| 动作 | 每次执行的上限 | 名额用完后跳过的工作 |
+|---|---|---|
+| `assign` | `run.max_updates` | `value` 求值、目标查找和写入 |
+| `event` | `run.max_events` | 事件外层字段计量和 `payload` 渲染 |
+| `invoke` | `run.max_commands` | 绑定复制、命令外层字段计量和 `args` 渲染 |
+
+三个上限分别计数，同一次执行中的所有命中共享额度。轮到某个动作时才检查它的名额，只有成功追加的结果才占用名额。批量执行的每个输入都从零开始。名额用完时，该动作中的变量和宿主函数不会求值，执行在此处[返回错误](error-contract.md#动作名额)。`invoke` 的参数表达式可以调用已注册的纯函数，生成的命令由宿主负责投递。
+
+例如 `max_events = 1` 时，两笔订单各触发一次 `event`，第一条事件会完成渲染并触发动作成功回调。第二条在渲染前失败，本次执行不会返回部分决策。见[计数与回调测试](../tests/quota/counts.rs)。
+
 ## 决策
 
 [Decision](../src/model/decision.rs)只在完整执行成功后返回。`id` 和 `version` 来自规则集，省略的业务版本在输出中为 `null`。`matched` 只含选中的 `ruleId` 和 `bindings`，绑定值是 `{type, id}` 引用。`events`、`updates`、`commands` 保留各自的执行顺序。`facts` 按原输入顺序给出最终数据。

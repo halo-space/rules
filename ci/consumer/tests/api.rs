@@ -59,6 +59,11 @@ fn both_decision_stages_preserve_the_original_rule_error() {
         let rule_code: rules::error::Code = cause.code();
         let flow_code: flows::error::Code = error.code();
         let snapshot = error.info();
+        let path = step
+            .is_none()
+            .then_some("nodes[0].config.rules.rules[0].then[1].args.lines[0].price");
+        assert_eq!(error.path(), path);
+        assert_eq!(snapshot.path(), path);
         assert_eq!(flow_code, snapshot.code());
         assert_eq!(
             rule_code,
@@ -109,6 +114,14 @@ fn error_info_envelopes_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let flow_wire = serde_json::to_value(flow_error.info())?;
     assert_eq!(flow_wire["code"], "invalid_configuration");
     assert_eq!(flow_wire["node"], "check");
+    assert_eq!(
+        flow_wire["path"],
+        "nodes[0].config.rules.rules[0].then[1].args.lines[0].price"
+    );
+    assert_eq!(
+        flow_wire["source"]["path"],
+        "rules[0].then[1].args.lines[0].price"
+    );
     assert_eq!(flow_wire["source"]["code"], "unknown_expression_reference");
     assert_eq!(
         serde_json::from_value::<flows::error::Info>(flow_wire)?,
@@ -157,5 +170,32 @@ fn custom_inputs_supply_a_path_while_the_engine_owns_the_phase() -> Result<(), r
     let location = snapshot.location().expect("input location");
     assert_eq!(location.phase(), rules::error::Phase::Fact);
     assert_eq!(location.path(), "orders[2].id");
+    Ok(())
+}
+
+#[test]
+fn invalid_definitions_keep_the_same_path_across_boundaries()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut rules = definition("{{o.qty}}");
+    rules["rules"][0]["rank"] = json!({});
+    let error = Engine::build(rules.to_string()).unwrap_err();
+    assert_eq!(error, Engine::build(rules).unwrap_err());
+    assert_eq!(error.path(), Some("rules[0].rank"));
+    let snapshot: rules::error::Info =
+        serde_json::from_str(&serde_json::to_string(&error.info())?)?;
+    assert_eq!(snapshot.path(), error.path());
+    assert_eq!(snapshot.location().unwrap().path(), "rules[0].rank");
+
+    let graph = json!({"id":"x","entry":"a","nodes":[
+        {"id":"a","kind":"task"},{"id":"b","kind":"task","join":["a",null]}
+    ]});
+    let registry = Registry::new();
+    let error = Runner::build(graph.to_string(), &registry).unwrap_err();
+    assert_eq!(error, Runner::build(graph, &registry).unwrap_err());
+    assert_eq!(error.path(), Some("nodes[1].join[1]"));
+    let snapshot: flows::error::Info =
+        serde_json::from_str(&serde_json::to_string(&error.info())?)?;
+    assert_eq!(snapshot.path(), error.path());
+    assert_eq!(snapshot, error.info());
     Ok(())
 }

@@ -3,32 +3,12 @@
 import json
 import re
 import shutil
-import subprocess
 
 from cargo import CRATES, PATCH, ROOT
 
 
 CLIENT = ROOT / "ci/consumer"
 AREAS = (("api", "surface"), ("json", "json"), ("errors", "api"))
-
-
-def version(value):
-    if not re.fullmatch(r"\d+\.\d+\.\d+", value):
-        raise ValueError(f"expected three Rust version components, got {value}")
-    return tuple(map(int, value.split(".")))
-
-
-def minimum(declared):
-    return max(declared, key=version)
-
-
-def rust(declared, directory):
-    output = subprocess.check_output(["rustc", "-V"], text=True, cwd=directory)
-    running = output.split()[1].split("-")[0]
-    required = minimum(declared)
-    if version(running) < version(required):
-        raise ValueError(f"rustc {running} is below required {required}")
-    return {"declared": declared, "minimum": required, "running": running}
 
 
 def prepare(client, versions, rules):
@@ -58,14 +38,13 @@ def count(output):
     return tests
 
 
-def run(cargo, client, versions, rules, matrix):
-    prepare(client, versions, rules)
-    cargo.client(client, versions, rules)
+def run(cargo, client, matrix):
     checks = []
     for name, target in AREAS:
         output = cargo.run(client, "test", "--locked", "--test", target, "--all-features", "--quiet")
         checks.append({"name": name, "target": target, "tests": count(output), "status": "passed"})
     if matrix:
         for features in ("", "ordered", "precision"):
-            cargo.run(client, "test", "--locked", "--tests", "--features", features, "--quiet")
+            output = cargo.run(client, "test", "--locked", "--tests", "--features", features, "--quiet")
+            count(output)
     return checks

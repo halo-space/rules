@@ -14,36 +14,56 @@ def block(readme, heading, language):
     return code
 
 
-def run(cargo, directory, rules=None, versions=None):
-    source = "From source" if rules else "From crates.io"
-    example = "Run" if rules else "Run from crates.io"
-    resolved = {}
-    for name, path in (("rules", "."), ("flows", "flows")):
-        client = directory / f"{name}-client"
-        text = ((rules or ROOT) / path / "README.md").read_text()
-        deps = block(text, source, "toml")
-        code = block(text, example, "rust")
-        (client / "src").mkdir(parents=True)
-        (client / "src/main.rs").write_text(code + "\n")
-        manifest = f"""[workspace]
+def pin(deps, name, versions):
+    package = f"halo-{name}"
+    version = f"={versions[package]}"
+    manifest = tomllib.loads(deps)
+    entry = manifest.get("dependencies", {})
+    dep = entry.get(name) if isinstance(entry, dict) else None
+    if (
+        set(manifest) != {"dependencies"}
+        or not isinstance(dep, dict)
+        or dep.get("package") != package
+        or dep.get("version") != version
+        or dep.keys() - {"package", "version", "features", "default-features"}
+    ):
+        raise ValueError(f"expected README dependency {name} on crates.io {package} {version}")
+
+
+def client(directory, deps, code):
+    (directory / "src").mkdir(parents=True)
+    (directory / "src/main.rs").write_text(code + "\n")
+    (directory / "Cargo.toml").write_text(f"""[workspace]
 
 [package]
-name = "{client.name}"
+name = "{directory.name}"
 version = "0.0.0"
 edition = "2024"
 publish = false
 
 {deps}
-"""
-        if rules and name == "flows":
-            manifest += PATCH
-        (client / "Cargo.toml").write_text(manifest)
-        if rules:
-            expected = versions if name == "flows" else {"halo-rules": versions["halo-rules"]}
-        else:
-            pin = tomllib.loads(deps)["dependencies"][name]["version"]
-            if not pin.startswith("="):
-                raise ValueError(f"expected an exact {name} README version")
-            expected = {"halo-rules": None, f"halo-{name}": pin[1:]}
-        resolved[name] = cargo.client(client, expected, rules)
+""")
+    return directory
+
+
+def run(cargo, directory, versions, rules=None):
+    resolved = {}
+    for name, path in (("rules", "."), ("flows", "flows")):
+        text = ((rules or ROOT) / path / "README.md").read_text()
+        expected = versions if name == "flows" else {"halo-rules": versions["halo-rules"]}
+        deps = block(text, "From crates.io", "toml")
+        pin(deps, name, versions)
+        code = block(text, "Run from crates.io", "rust")
+        if rules is not None:
+            source = block(text, "From source", "toml")
+            if name == "flows":
+                source += PATCH
+            local = client(directory / f"{name}-source", source, block(text, "Run", "rust"))
+            cargo.client(local, expected, rules)
+
+            deps += PATCH
+            if name == "flows":
+                deps += 'halo-flows = { path = "../rules/flows" }\n'
+        app = client(directory / f"{name}-client", deps, code)
+        resolved[name] = cargo.client(app, expected, rules)
     return resolved

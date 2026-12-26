@@ -1,7 +1,6 @@
 use std::io::{self, Write};
 
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::Error;
 use crate::error::Code;
@@ -78,29 +77,5 @@ impl Write for Budget {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
-    }
-}
-
-pub(crate) fn check_depth(
-    value: &Value,
-    depth: usize,
-    maximum: usize,
-    resource: &str,
-) -> Result<(), Error> {
-    if depth >= maximum && (value.is_object() || value.is_array()) {
-        return Err(resource_limit_error(
-            resource,
-            maximum,
-            depth.saturating_add(1),
-        ));
-    }
-    match value {
-        Value::Array(values) => values
-            .iter()
-            .try_for_each(|child| check_depth(child, depth + 1, maximum, resource)),
-        Value::Object(values) => values
-            .values()
-            .try_for_each(|child| check_depth(child, depth + 1, maximum, resource)),
-        _ => Ok(()),
     }
 }

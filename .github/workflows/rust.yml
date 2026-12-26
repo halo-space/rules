@@ -21,12 +21,12 @@ jobs:
       run: |
         minimum=$(python3 ci/check.py minimum)
         echo "RUSTUP_TOOLCHAIN=$minimum" >> "$GITHUB_ENV"
-    - name: Check the consumer and all targets on minimum Rust
-      run: |
-        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-        test "$(rustc -V | cut -d' ' -f2)" = "$RUSTUP_TOOLCHAIN"
-        python3 ci/check.py local --output target/contract-minimum.json
-        cargo test --workspace --all-targets --all-features
+    - name: Install the declared minimum
+      run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+    - name: Require exact minimum Rust for the external consumer
+      run: python3 ci/check.py local --require-minimum --output target/contract-minimum.json
+    - name: Test all workspace targets on minimum Rust
+      run: cargo test --workspace --all-targets --all-features
 
   registry:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
@@ -34,6 +34,8 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - uses: dtolnay/rust-toolchain@stable
+    - name: Run the README examples against crates.io
+      run: python3 ci/check.py published
     - name: Require both exact manifest versions on crates.io
       run: python3 ci/check.py registry --output target/contract-registry.json
 
@@ -57,9 +59,7 @@ jobs:
       run: python3 -m unittest discover -s ci -p '*_test.py'
     - name: Check local contracts and JSON feature combinations
       run: python3 ci/check.py local --matrix --output target/contract-local.json
-    - name: Run both published README examples
-      run: python3 ci/check.py published
-    - name: Verify candidate archives, examples and contracts
+    - name: Verify both archives, all four README examples and candidate contracts
       run: python3 ci/check.py package --output target/contract-package.json
     - name: Run rule examples
       run: |

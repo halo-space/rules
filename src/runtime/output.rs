@@ -4,7 +4,8 @@ use crate::model::{Matched, Plan};
 use crate::size::Budget;
 use crate::{Command, Decision, Error, Event, Fact, Stats, Update};
 
-mod budget;
+mod slot;
+use slot::Slot;
 
 /// Collect complete results. Counts are derived from committed items at finish.
 pub(super) struct Output<'a> {
@@ -28,48 +29,38 @@ impl<'a> Output<'a> {
         }
     }
 
-    /// Reserve the envelope on a copy. Charge the real output once at commit.
-    pub(super) fn preview(&self, envelope: &impl serde::Serialize) -> Result<Budget, Error> {
-        let mut remaining = self.staged;
-        remaining.charge(envelope)?;
-        Ok(remaining)
-    }
-
     pub(super) fn selected(&mut self, item: Matched) -> Result<(), Error> {
-        budget::push(
-            &mut self.staged,
+        Slot::new(
             &mut self.matched,
-            item,
+            &mut self.staged,
             usize::MAX,
             "selected hits",
-        )
+        )?
+        .commit(item)
     }
 
-    pub(super) fn event(&mut self, item: Event) -> Result<(), Error> {
-        budget::push(
-            &mut self.staged,
-            &mut self.events,
-            item,
-            self.limits.max_events,
-            "events",
-        )
-    }
-
-    pub(super) fn update(&mut self, item: Update) -> Result<(), Error> {
-        budget::push(
-            &mut self.staged,
+    pub(super) fn update(&mut self) -> Result<Slot<'_, Update>, Error> {
+        Slot::new(
             &mut self.updates,
-            item,
+            &mut self.staged,
             self.limits.max_updates,
             "updates",
         )
     }
 
-    pub(super) fn command(&mut self, item: Command) -> Result<(), Error> {
-        budget::push(
+    pub(super) fn event(&mut self) -> Result<Slot<'_, Event>, Error> {
+        Slot::new(
+            &mut self.events,
             &mut self.staged,
+            self.limits.max_events,
+            "events",
+        )
+    }
+
+    pub(super) fn command(&mut self) -> Result<Slot<'_, Command>, Error> {
+        Slot::new(
             &mut self.commands,
-            item,
+            &mut self.staged,
             self.limits.max_commands,
             "commands",
         )

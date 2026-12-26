@@ -5,7 +5,7 @@ use crate::error::{Code, Phase};
 use crate::expression;
 use crate::model::{Mode, Policy, Raw, Typed, raw, typed};
 
-use super::{input, payloads, validation};
+use super::{input, payloads, schema, validation};
 
 pub(super) fn normalize(raw: Raw, compiler: &super::Compiler) -> Result<Typed, Error> {
     let crate::model::Raw {
@@ -62,9 +62,8 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         .iter()
         .enumerate()
         .map(|(index, pattern)| {
-            normalize_pattern(pattern, &id).map_err(|error| {
-                error.at(Phase::Compile, format!("rules[{sequence}].when[{index}]"))
-            })
+            normalize_pattern(pattern, &id)
+                .map_err(|error| schema::at(error, format!("rules[{sequence}].when[{index}]")))
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let vars = vars
@@ -78,9 +77,8 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         .iter()
         .enumerate()
         .map(|(index, action)| {
-            normalize_action(action, &id).map_err(|error| {
-                error.at(Phase::Compile, format!("rules[{sequence}].then[{index}]"))
-            })
+            normalize_action(action, &id)
+                .map_err(|error| schema::at(error, format!("rules[{sequence}].then[{index}]")))
         })
         .collect::<Result<Vec<_>, Error>>()?;
 
@@ -109,51 +107,63 @@ fn parse_policy(policy: Option<&str>) -> Result<Policy, Error> {
 }
 
 fn normalize_pattern(value: &Value, rule_id: &str) -> Result<typed::Pattern, Error> {
-    let pattern: input::Pattern = input::deserialize(value, "pattern", rule_id)?;
+    let pattern: input::Pattern = schema::record(value, "pattern", rule_id, &["type", "as"])?;
     if pattern.fact_type.trim().is_empty() {
-        return Err(validation::schema("pattern has an empty type", rule_id));
+        return Err(validation::schema("pattern has an empty type", rule_id).with_path("type"));
     }
     if !expression::is_identifier(&pattern.binding) {
         return Err(validation::schema(
             format!("invalid pattern binding `{}`", pattern.binding),
             rule_id,
-        ));
+        )
+        .with_path("as"));
     }
 
     Ok(typed::Pattern {
         fact_type: pattern.fact_type,
         binding: pattern.binding,
-        mode: parse_mode(pattern.mode.as_deref(), rule_id)?,
+        mode: parse_mode(pattern.mode.as_deref(), rule_id)
+            .map_err(|error| error.with_path("mode"))?,
         where_expr: pattern.where_expr,
     })
 }
 
 fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error> {
-    let action_type = value.get("type").and_then(Value::as_str).ok_or_else(|| {
-        Error::new(Code::UnknownActionType, "action is missing `type`")
-            .with_rule_id(rule_id.to_owned())
-    })?;
-    if !matches!(action_type, "assign" | "event" | "invoke") {
-        return Err(Error::new(
-            Code::UnknownActionType,
-            format!("unknown action type `{action_type}`"),
-        )
-        .with_rule_id(rule_id.to_owned()));
-    }
-
-    let action: input::Action = input::deserialize(value, "action", rule_id)?;
-
-    match action {
-        input::Action::Assign { target, value } => Ok(typed::Action::Assign { target, value }),
-        input::Action::Event { name, payload } => {
-            validation::name(&name, "event", rule_id)?;
-            validation::object(payload.as_ref(), "event payload", rule_id)?;
+    // Decode the chosen record in place. Removing the tag can reorder the
+    // remaining fields with preserve_order and change the first diagnostic.
+    match value.get("type").and_then(Value::as_str) {
+        Some("assign") => {
+            let input::Assign { target, value, .. } =
+                schema::record(value, "action", rule_id, &["target", "value"])?;
+            Ok(typed::Action::Assign { target, value })
+        }
+        Some("event") => {
+            let input::Event { name, payload, .. } =
+                schema::record(value, "action", rule_id, &["event"])?;
+            validation::name(&name, "event", rule_id).map_err(|error| error.with_path("event"))?;
+            validation::object(payload.as_ref(), "event payload", rule_id)
+                .map_err(|error| error.with_path("payload"))?;
             Ok(typed::Action::Event { name, payload })
         }
-        input::Action::Invoke { name, args } => {
-            validation::name(&name, "invoke", rule_id)?;
-            validation::object(args.as_ref(), "invoke args", rule_id)?;
+        Some("invoke") => {
+            let input::Invoke { name, args, .. } =
+                schema::record(value, "action", rule_id, &["name"])?;
+            validation::name(&name, "invoke", rule_id).map_err(|error| error.with_path("name"))?;
+            validation::object(args.as_ref(), "invoke args", rule_id)
+                .map_err(|error| error.with_path("args"))?;
             Ok(typed::Action::Invoke { name, args })
+        }
+        other => {
+            let message = match other {
+                Some(tag) => format!("unknown action type `{tag}`"),
+                None => "action is missing `type`".to_owned(),
+            };
+            let error = Error::new(Code::UnknownActionType, message).with_rule_id(rule_id);
+            Err(if value.is_object() {
+                error.with_path("type")
+            } else {
+                error
+            })
         }
     }
 }

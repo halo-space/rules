@@ -45,6 +45,25 @@ fn compile(factory: decision::Factory) -> Result<Runner, Error> {
 }
 
 #[test]
+fn missing_kind_skips_rule_preparation() -> Result<(), Box<dyn std::error::Error>> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let compiler = compiler(Limits::default(), 10, calls.clone())?;
+    let mut registry = Registry::new();
+    registry.register(decision::KIND, decision::Factory::new(compiler))?;
+    let mut value = graph();
+    value["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"store","kind":"missing"}));
+    value["edges"] = json!([{"from":"check","route":decision::MATCHED,"to":"store"}]);
+    let error = Runner::build(value, &registry).unwrap_err();
+    assert_eq!(error.code(), Code::UnknownComponent);
+    assert_eq!(error.node(), Some("store"));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    Ok(())
+}
+
+#[test]
 fn each_factory_compiles_once_with_its_own_functions() -> Result<(), Box<dyn std::error::Error>> {
     let calls = Arc::new(AtomicUsize::new(0));
     let build = |min| -> Result<Runner, Box<dyn std::error::Error>> {

@@ -5,6 +5,7 @@ mod input;
 mod names;
 mod normalize;
 mod payloads;
+mod schema;
 mod source;
 mod target;
 mod template;

@@ -9,6 +9,8 @@ use crate::Error;
 pub struct Info {
     code: Code,
     message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
     node: Option<String>,
     step: Option<usize>,
     source: Option<rules::error::Info>,
@@ -24,6 +26,12 @@ impl Info {
     #[must_use]
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// The field or element in the original Flow definition, when available.
+    #[must_use]
+    pub fn path(&self) -> Option<&str> {
+        self.path.as_deref()
     }
 
     #[must_use]
@@ -52,6 +60,7 @@ impl From<&Error> for Info {
         Self {
             code: error.code(),
             message: error.message().to_owned(),
+            path: error.path().map(str::to_owned),
             node: error.node().map(str::to_owned),
             step: error.step(),
             source: error.cause.as_deref().map(rules::error::Info::from),

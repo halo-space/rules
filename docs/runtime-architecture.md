@@ -17,7 +17,7 @@
 
 ### 依赖边界
 
-[工作区](../Cargo.toml)统一声明两个库共用的 `serde`、`serde_json` 和 `criterion`。各包按用途引入，基准框架只在开发时使用。
+[工作区](../Cargo.toml)统一声明两个库共用的 `serde`、`serde_json`、`serde_path_to_error` 和 `criterion`。各包按用途引入，基准框架只在开发时使用。
 
 | 范围 | 用途 |
 |---|---|
@@ -37,6 +37,7 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 | 模块 | 产生的数据与约束 |
 |---|---|
 | [source](../src/compiler/source.rs)、[json](../src/json.rs) | 文本先检查原始长度和解码后的重复键。文本与已有值共用深度检查、紧凑字节计量和递归排序，完成后才查询缓存 |
+| [schema](../src/compiler/schema.rs) | 按 Serde 字段与数组下标定位定义错误。缺少必填项时检查出错对象，保留规则、模式与动作声明位置 |
 | [input](../src/compiler/input.rs) | 检查 [Raw](../src/model/raw.rs) 的格式版本、标识、保留选项与定义总量 |
 | [normalize](../src/compiler/normalize.rs)、[payloads](../src/compiler/payloads.rs) | 补齐默认值，按声明顺序计算静态值，构建 [Typed](../src/model/typed.rs) |
 | [compile](../src/compiler/compile.rs) | 编译变量、模式、动作路径与模板。禁用规则也要通过校验，随后只保留诊断所需的索引、ID 和排序值 |
@@ -50,20 +51,24 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [缓存状态](../src/cache/state.rs)按访问顺序维护条目。命中时移到队尾，插入时从队首淘汰，直至条目数和字节数都满足限制。单条计划超限时跳过写入并保留原有条目。字节估算包含紧凑定义与已准备的静态值，不含 AST 和分配器开销。缓存键和失效行为见[计划生命周期](plan-lifecycle.md#cache-失效)。
 
+锁内只更新缓存状态。清空时换入空状态，淘汰时摘下必要的队首条目。一次插入若移除多份计划，第一个引用直接保存，其余引用暂存到向量。锁释放后由当前调用线程同步释放这些引用，包括并发编译中未被采用的重复计划。没有后台回收任务。见[释放顺序测试](../src/cache/tests/release.rs)和[并发测量](benchmarks.md#缓存并发等待)。
+
 ## 单次规则执行
 
 每次执行都借用只读的 Plan。批量执行时，各项独立创建下列状态。
 
 | 模块 | 职责 |
 | --- | --- |
-| [Engine](../src/engine/execute.rs) | 把输入转换为 Fact 数组，选择普通执行、观察或解释 |
-| [input](../src/runtime/input.rs) | 按顺序检查数量、身份、数据结构、单项与整体大小 |
+| [Engine](../src/engine/execute.rs) | 选择预检、普通执行、观察或解释 |
+| [input](../src/runtime/input.rs) | 接管转换后的事实，检查数量、身份、结构、深度和字节预算。失败时释放整组输入 |
 | [run](../src/runtime/run.rs) | 串联校验、匹配、策略选择、动作和最终校验 |
 | [Context](../src/runtime/context.rs) | 持有可写的 Memory 和本次求值预算，借用 Plan 的 `payloads` |
 | [executor](../src/runtime/executor.rs) | 按选中顺序执行动作，给失败的动作补充规则和路径 |
 | [Output](../src/runtime/output.rs) | 收集命中、事件、更新和命令，根据成功写入的结果生成统计，组装并校验完整 Decision |
-| [output/budget](../src/runtime/output/budget.rs) | 先检查数量和计数溢出，再扣除字节，成功后才追加记录 |
+| [output/slot](../src/runtime/output/slot.rs) | 检查下一条记录的数量及溢出，借用对应集合和字节预算，提交时计量并追加一次 |
 | [Hooks](../src/runtime/hooks.rs) | 分发观察回调或记录解释。普通执行不创建解释记录 |
+
+[JSON 深度](../src/json/depth.rs)负责容器计数和拒绝后的迭代释放。定义解码、事实准入、表达式值和宿主函数结果复用同一结构上限。即使先发现数量或身份错误，尚未检查的事实也走迭代释放，每层仅暂存一个迭代器。[赋值](../src/runtime/action/assign.rs)先解析目标，再检查组合深度，最后复制和写入。
 
 渲染模板时，使用剩余字节预算的副本预留外层字段。写入完成的记录时才从累计预算扣费。
 `assign` 可能让事实变小，完整决策在动作全部成功后再按最终事实、统计和 JSON 标点检查一次。
@@ -82,7 +87,8 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 |---|---|
 | [alpha](../src/runtime/match/alpha.rs) | 处理不依赖前序绑定的条件 |
 | [join](../src/runtime/match/join.rs) | 关联前序绑定和候选，按输入顺序求值并短路 |
-| [lookup](../src/runtime/match/lookup.rs) | 为可安全索引的等值条件建桶，必要时回退扫描 |
+| [lookup](../src/runtime/match/lookup.rs) | 按输入顺序建桶和查询，无法保证求值语义时回退扫描 |
+| [key](../src/runtime/match/lookup/key.rs) | 沿字段路径借用标量，按[单值限制](../src/expression/bounds.rs)检查原值后再生成关联键 |
 | [condition](../src/runtime/match/condition.rs) | 检查条件结果类型，定位表达式错误 |
 | [budget](../src/runtime/match/budget.rs) | 限制候选访问、绑定展开和命中分配 |
 
@@ -92,11 +98,14 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 1. [条件编译](../src/compiler/condition.rs)只拆顶层 `&&`。涉及前序绑定或规则变量的谓词走 Join，其余走 Alpha。混合条件按原顺序执行，只有到达某个 Alpha 谓词时才按候选复用求值结果。
 2. `one` 模式可从开头连续的直接路径等式提取关联键。单键或组合键支持字符串、布尔值和与表达式相等语义一致的数字。键缺失、类型不受支持或无法保证比较语义时回退扫描。索引桶按输入顺序保存，命中后仍执行完整条件。
-3. 候选检查和建桶使用同一次执行的 `max_visits`。每个模式的输出分别受 `max_bindings` 约束，全部命中共用 `max_hits`。这些限制在展开和追加前检查。见[组合键测试](../tests/composite_lookup.rs)和[访问预算测试](../tests/alpha_matcher.rs)。
+3. 建桶前确认未命中的 `false` 能放进单值预算。候选键无法安全读取时，当前模式回退到有序扫描。某个已绑定键无法安全读取时，只对该绑定回退。组合键探测失败不会直接抛出求值错误，仍由原表达式按顺序和短路规则决定。见[关联键与求值预算](expression-language.md#关联键与求值预算)。
+4. 候选检查和建桶使用同一次执行的 `max_visits`。回退前已检查的候选仍占用访问次数。每个模式的输出分别受 `max_bindings` 约束，全部命中共用 `max_hits`。这些限制在展开和追加前检查。见[组合键测试](../tests/composite_lookup.rs)和[访问预算测试](../tests/alpha_matcher.rs)。
 
 ### 选择与写入
 
-[策略](../src/runtime/policy.rs)在全部匹配结束后按[命中策略](rule-ir-schema.md#命中策略)排序筛选。[动作执行](../src/runtime/action.rs)为每个动作重新建立作用域。静态值借自计划，变量按需求值，后续动作能看到先前的写入。失败时不交付部分决策。
+[策略](../src/runtime/policy.rs)在全部匹配结束后按[命中策略](rule-ir-schema.md#命中策略)排序筛选。[动作执行](../src/runtime/action.rs)先向 `Output` 申请本次动作对应的 `Slot`。名额可用时才创建作用域、求值或渲染。每个 `Slot` 独占借用对应的结果集合，最多提交一条记录。若提交前失败，集合长度和累计字节数保持不变。详见[动作名额](rule-ir-schema.md#动作名额)。
+
+静态值借自计划，变量按需求值，后续动作能看到先前的写入。失败时不交付部分决策。
 
 ### 观察与解释
 
@@ -112,11 +121,18 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 ## Flow 构建与调度
 
-[构建入口](../flows/src/run/build.rs)把图交给[编译器](../flows/src/compile.rs)。[图校验](../flows/src/compile/graph.rs)和[汇聚校验](../flows/src/compile/joins.rs)在工厂调用前完成。随后按节点查找工厂、构建组件、校验出口并建立[路由索引](../flows/src/compile/routes.rs)。运行时无需查注册表。
+[构建入口](../flows/src/run/build.rs)把图交给[编译器](../flows/src/compile.rs)。构建按以下顺序执行。
+
+1. [定义解码](../flows/src/definition/schema.rs)保留原始字段路径。检查编译限制、[图结构](../flows/src/compile/graph.rs)和[汇聚来源](../flows/src/compile/joins.rs)。
+2. [节点编译](../flows/src/compile/nodes.rs)按 `nodes` 声明顺序从注册表借用工厂。遇到首个未注册类型就返回 `UnknownComponent`，标明节点，不分配运行步号。前两步失败均不会调用工厂。
+3. 注册齐全后按同一顺序用各节点的配置调用工厂，每个节点调用一次。每次构造后立即校验组件声明的出口并建立[路由索引](../flows/src/compile/routes.rs)。配置或出口错误会阻止后续构造，已发生的宿主调用不会回滚。
+
+边按起点分组时保留原始下标，出口校验失败时使用定义中的 `edges[i].route`。[错误信封](error-contract.md#定义路径)同时保留 Flow 定义路径与内嵌规则自己的位置。临时工厂列表受 `max_nodes` 限制。计划只保留建好的组件与路由等执行数据，运行时无需查注册表。
 
 | 模块 | 职责 |
 |---|---|
 | [input](../flows/src/run/input.rs)、[options](../flows/src/run/options.rs) | 分开组织消息与业务变量、请求控制项与观察器 |
+| [message](../flows/src/message.rs) | 持有消息，先检查[容器深度](../flows/src/message/depth.rs)，再计量[编码字节](../flows/src/message/size.rs) |
 | [session](../flows/src/run/session.rs) | 为一次执行分配逻辑步号，控制调度顺序和终态 |
 | [invoke](../flows/src/run/invoke.rs) | 检查调用条件，构造节点上下文，按真实返回顺序通知观察器 |
 | [group](../flows/src/run/group.rs) | 并发轮询同组任务，限制暂存结果字节，按逻辑步号恢复顺序 |
@@ -124,6 +140,8 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 | [buffer](../flows/src/run/buffer.rs)、[joins](../flows/src/run/joins.rs) | 跟踪等待、在途、汇聚和完成消息的资源占用，收集本次运行的汇聚输入 |
 | [batch](../flows/src/run/batch.rs) | 在输入间使用有序窗口，每个输入内部串行，避免并发宽度相乘 |
 | [trace](../flows/src/explain/trace.rs) | 仅在解释模式保留已启动步骤，复用计划中的节点名 |
+
+入口、完成记录和并发暂存都调用 `Message::size`。路由先预留所有目标的额度再复制。汇聚只拆开已检查的输入，拼成数组后重新检查[消息深度](api.md#flow-消息深度)和字节。取消、提前报错或丢弃流可能跳过计量，`Message` 在释放时独立检查。普通值沿用默认释放，超深值用迭代器栈逐层释放，额外空间随嵌套层数增长。
 
 入口与预检共用同一套缓冲预留检查。入口消息直接交给调度器，路由产生后续工作时才为 FIFO 队列分配空间。所有在途输入在提交前都占用预算。首次完成且没有其他在途或等待消息时，只预留一条结果，后续输出仍逐条校验并按顺序追加。
 

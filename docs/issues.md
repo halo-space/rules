@@ -1,8 +1,34 @@
 # Rules 与 Flow 问题清单
 
-本页跟踪当前轮次。已完成项保留验收证据，过去的编号与结论见[历轮复查](history/issues.md)。支持范围以[能力矩阵](capabilities.md)为准。
+## 已完成 · 0.8.0 与 0.6.0 发布后复查
 
-## 架构精简与核心能力收敛
+基线为 `ae424e0`。本轮 10 项改动纳入 [`halo-rules 0.9.0` 和 `halo-flows 0.7.0`](release.md#版本迁移)。从使用者角度检查输入、结果一致性和定位成本，从架构角度检查资源上限、模块边界和发布验证。支持范围见[能力矩阵](capabilities.md)。以下复现数据取自改动前的独立调用程序。P0 优先处理可能终止进程的风险，P1 处理结果与预算，P2 改善诊断和交付，P3 记录测量与优化结果。
+
+### P0 · 运行时 JSON 深度
+
+- [x] **P0.1 规则数据**　改动前 `Engine::check` 和 `execute` 都接受 256 层数据，`assign` 可拼出 129 层事实。现在[预检与执行](../src/runtime/input.rs)共用[结构深度检查与迭代释放](../src/json/depth.rs)，[赋值](../src/runtime/action/assign.rs)在写入前检查目标路径与值的组合深度。已验证[127/128 层边界、20,000 层对象和数组、提前失败与批次恢复](../tests/input/depth.rs)以及[两阶段宿主返回值](../tests/functions/phases.rs)。[结构上限](api.md#规则数据深度)独立于按需生效的表达式预算。
+- [x] **P0.2 Flow 消息**　改动前 256 层 payload 可通过 `check` 和 `run`。现在[消息](../flows/src/message.rs)在[字节计量](../flows/src/message/size.rs)前分别检查 payload 与各 metadata 值的[127 层上限](api.md#flow-消息深度)，入口、组件输出、并发暂存和汇聚共用同一检查。超深值[逐层释放](../flows/src/message/depth.rs)。已验证[借用预检、提前拒绝和批次恢复](../flows/tests/depth/entry.rs)，以及[20,000 层输入、取消、丢弃未完成批次、多条 Emit 和汇聚定位](../flows/tests/depth/output.rs)。
+
+### P1 · 执行一致性
+
+- [x] **P1.1 关联索引与求值预算**　改动前 `a.id` 为 `abc`、`b.owner` 为 `xxxxx`、`max_value_bytes = 5` 时，`b.owner == a.id` 返回零命中，`b.data['owner'] == a.id` 报 `value bytes`。现在[关联键](../src/runtime/match/lookup/key.rs)复用[单值检查](../src/expression/bounds.rs)，[索引](../src/runtime/match/lookup.rs)仅在两侧键和未命中的 `false` 均可安全求值时排除候选，否则按序扫描。两种写法均报告相同的超限错误。已验证[编码与深度边界](../tests/lookup/values.rs)、[组合键短路、首错与批次恢复](../tests/lookup/order.rs)和[回退访问计数](../tests/lookup/visits.rs)。
+- [x] **P1.2 动作名额**　改动前 `max_updates = 0` 时，`assign` 仍调用一次宿主函数。现在[动作](../src/runtime/action.rs)先向[输出](../src/runtime/output.rs)申请对应[名额](../src/runtime/output/slot.rs)，成功后才求值、渲染或写入。三类动作按已追加的结果独立计数。原复现中宿主调用已降为零。已验证[零名额、跨命中耗尽、批次重置和回调次数](../tests/quota/counts.rs)，以及[首错、动作路径和回调顺序](../tests/quota/order.rs)。
+- [x] **P1.3 图构建顺序**　改动前两节点图中第二个类型缺失，第一个工厂仍被调用一次。现在[图校验](../flows/src/compile/graph.rs)通过后，[节点编译](../flows/src/compile/nodes.rs)先查齐所有工厂，再按 `nodes` 声明顺序逐个构造并校验出口。首个缺失节点返回 `UnknownComponent`，原复现中工厂调用降为零。已验证[错误优先级、补注册重试、重复类型、构造顺序与失败停止](../flows/tests/factories.rs)及[缺少下游组件时跳过规则静态求值](../flows/tests/decision/host.rs)。
+
+### P2 · 接入与发布
+
+- [x] **P2.1 定义错误路径**　原复现中 `rank` 传入对象只返回 `$`，现在返回 `rules[0].rank`。[规则](../src/compiler/schema.rs)与 [Flow](../flows/src/definition/schema.rs)保留字段名、原始下标和缺失键。[错误信封](error-contract.md#定义路径)与现场错误共用路径，内嵌规则分别保留图中的完整位置和规则内的相对位置。读取动作类型时保留字段顺序，开启 `preserve_order` 后首错一致。已验证[规则文本、结构化值与缓存](../tests/definition.rs)、[节点、边、汇聚与配置](../flows/tests/definition.rs)和[外部消费端往返](../ci/consumer/tests/api.rs)。
+- [x] **P2.2 最低版本证据**　旧报告在 1.101.0 上也写入 `minimum_rust: passed`。现在[编译器检测](../ci/rust.py)读取 Cargo 实际使用的版本，[契约报告](release.md#契约报告)分别记录 `rust.comparison` 和 `rust.minimum_run`。[CI](../.github/workflows/rust.yml) 在独立最低版本任务中要求精确匹配。本地 1.101.0 与 1.97.0 各通过 18 项外部契约，前者标记 `not_run`，后者标记 `passed`。1.97.0 另通过 400 项工作区测试和 48 个基准用例。已实测 `RUSTC` 覆盖时严格模式拒绝版本不符。[回归测试](../ci/rust_test.py)覆盖预发布版、空测试和失败清除旧报告。
+- [x] **P2.3 发布时序**　[主分支推送与拉取请求](../.github/workflows/rust.yml)验证源码、最低 Rust 和候选包。[两个归档](../ci/package.py)中的四个 [README 示例](../ci/quickstart.py)在上传前即可运行。GitHub Release 发布或手动触发时，再按[发布顺序](release.md#正式发布顺序)严格核对 crates.io 来源、版本、校验和与外部契约。已在临时副本验证未上传的 `0.9.0 / 0.7.0` 候选对通过，缺包、部分上传与错误示例分别被对应阶段拒绝。[回归测试](../ci/quickstart_test.py)覆盖空注册表、版本漂移和来源替换。
+
+### P3 · 性能测量与优化
+
+- [x] **P3.1 等值比较**　[比较运算](../src/expression/compare.rs)负责分派，[相等判断](../src/expression/equality.rs)按需为嵌套值分配遍历栈，`in`、`not in` 和 `list.contains` 在单次搜索内复用。每批 128 个事实，数字 `==` 少分配 128 次，`in` 遍历 64 项未命中从 8,338 次降至 146 次，整批耗时中位数下降 54.9%。见[独立基准](benchmarks.md#等值与成员比较)、[21 组配对数据](history/benchmarks.md#21-p31-等值与成员比较)及[顺序、类型、精度和深度回归](../src/expression/equality_tests.rs)。
+- [x] **P3.2 缓存锁占用**　[缓存](../src/cache.rs)在锁内换出旧状态或完成[按 LRU 淘汰和字节记账](../src/cache/state.rs)，解锁后同步释放旧计划与并发编译产生的重复计划。大计划失去最后一个引用时，并发 `compile_cached` 耗时中位数在清空、单条淘汰和连续淘汰两条的场景分别从 294.000、287.250、575.458 微秒降至 5.584、2.500、3.166 微秒。共享计划对照未见一致提速。见[测量边界](benchmarks.md#缓存并发等待)、[配对数据](history/benchmarks.md#22-p32-缓存并发等待)和[释放顺序回归](../src/cache/tests/release.rs)。
+
+## 已完成 · 架构精简与核心能力收敛
+
+以下为 `halo-rules 0.8.0` 与 `halo-flows 0.6.0` 的验收记录。更早的编号与结论见[历轮复查](history/issues.md)。
 
 ### P0 · 移除增量匹配实验
 

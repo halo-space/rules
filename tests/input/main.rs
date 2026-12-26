@@ -1,4 +1,5 @@
 mod budget;
+mod depth;
 mod json;
 mod numbers;
 

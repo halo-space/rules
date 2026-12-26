@@ -1,5 +1,6 @@
 //! Strict JSON decoding for rule and workflow definitions.
 
+pub(crate) mod depth;
 mod value;
 
 use std::collections::HashSet;

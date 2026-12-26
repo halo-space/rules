@@ -15,5 +15,5 @@ mod template;
 use context::Context;
 
 pub(crate) use hooks::Hooks;
-pub(crate) use input::validate_input;
+pub(crate) use input::admit;
 pub(crate) use run::run;

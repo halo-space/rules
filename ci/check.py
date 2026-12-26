@@ -11,27 +11,32 @@ from cargo import ROOT, Cargo, packages
 import contract
 import package
 import quickstart
+import rust
 
 
-def run(source, versions, declared, offline, matrix):
+def run(args, versions, declared):
     with tempfile.TemporaryDirectory(prefix="halo-check-") as temp:
         directory = Path(temp).resolve()
-        cargo = Cargo(directory / "clients", offline)
-        if source == "published":
-            return quickstart.run(cargo, directory)
+        cargo = Cargo(directory / "clients", args.offline)
+        if args.source == "published":
+            return quickstart.run(cargo, directory, versions)
 
-        rust = contract.rust(declared, directory)
-        rules = ROOT if source == "local" else None
-        if source == "package":
-            rules = package.build(directory, versions, offline)
-            quickstart.run(cargo, directory, rules, versions)
-        checks = contract.run(cargo, directory / "consumer", versions, rules, matrix)
+        rules = ROOT if args.source == "local" else None
+        if args.source == "package":
+            rules = package.build(directory, versions, args.offline)
+            quickstart.run(cargo, directory, versions, rules)
+        client = directory / "consumer"
+        contract.prepare(client, versions, rules)
+        cargo.client(client, versions, rules)
+        compiler = rust.compare(cargo, client, declared, args.require_minimum)
+        checks = contract.run(cargo, client, args.matrix)
+        compiler["minimum_run"] = "passed" if compiler["comparison"] == "equal" else "not_run"
         return {
-            "schema": "halo-space.contract.v1",
-            "source": source,
+            "schema": "halo-space.contract.v2",
+            "source": args.source,
             "packages": versions,
-            "rust": rust,
-            "checks": checks + [{"name": "minimum_rust", "tests": 0, "status": "passed"}],
+            "rust": compiler,
+            "checks": checks,
             "status": "passed",
         }
 
@@ -41,10 +46,13 @@ def main(argv=None):
     parser.add_argument("source", choices=("local", "package", "registry", "published", "minimum"))
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--matrix", action="store_true", help="also test other JSON feature sets")
+    parser.add_argument(
+        "--require-minimum", action="store_true", help="require the exact minimum Rust release"
+    )
     parser.add_argument("--output", type=Path, help="write a successful contract report")
     args = parser.parse_args(argv)
-    if args.source in ("minimum", "published") and (args.output or args.matrix):
-        parser.error("--output and --matrix require local, package or registry")
+    if args.source in ("minimum", "published") and (args.output or args.matrix or args.require_minimum):
+        parser.error("--output, --matrix and --require-minimum require local, package or registry")
 
     context = args.source
     try:
@@ -53,12 +61,11 @@ def main(argv=None):
         crates = packages()
         declared = [spec["rust-version"] for spec in crates.values()]
         if args.source == "minimum":
-            print(contract.minimum(declared))
+            print(rust.minimum(declared))
             return 0
         versions = {name: spec["version"] for name, spec in crates.items()}
-        if args.source != "published":
-            context += " " + ", ".join(f"{name} {v}" for name, v in versions.items())
-        report = run(args.source, versions, declared, args.offline, args.matrix)
+        context += " " + ", ".join(f"{name} {v}" for name, v in versions.items())
+        report = run(args, versions, declared)
         encoded = json.dumps(report, sort_keys=True)
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)

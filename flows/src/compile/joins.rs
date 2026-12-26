@@ -27,8 +27,11 @@ pub(super) fn compile(
     }
     for (target, node) in definition.nodes.iter().enumerate() {
         let Some(names) = &node.join else { continue };
-        let slots =
-            slots(names, indexes, &incoming[target]).map_err(|error| error.at_node(&node.id))?;
+        let slots = slots(names, indexes, &incoming[target]).map_err(|error| {
+            error
+                .under(format!("nodes[{target}].join"))
+                .at_node(&node.id)
+        })?;
         joins.insert(target, slots);
     }
     Ok(joins)
@@ -44,16 +47,15 @@ fn slots(
     }
     let mut slots = Slots::new();
     for (slot, name) in names.iter().enumerate() {
+        let at = |message| invalid(message).at(format!("[{slot}]"));
         let &source = indexes
             .get(name.as_str())
-            .ok_or_else(|| invalid(format!("unknown join source '{name}'")))?;
+            .ok_or_else(|| at(format!("unknown join source '{name}'")))?;
         if !incoming.contains(&source) {
-            return Err(invalid(format!(
-                "join source '{name}' has no incoming edge"
-            )));
+            return Err(at(format!("join source '{name}' has no incoming edge")));
         }
         if slots.insert(source, slot).is_some() {
-            return Err(invalid(format!("duplicate join source '{name}'")));
+            return Err(at(format!("duplicate join source '{name}'")));
         }
     }
     if slots.len() != incoming.len() {

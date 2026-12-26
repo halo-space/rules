@@ -2,12 +2,26 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::Error;
-use crate::Fact;
 use crate::error::{Code, Phase};
+use crate::fact::Input;
+use crate::json::depth;
+use crate::limits::Run;
 use crate::size::Budget;
+use crate::{Error, Fact};
 
-pub(crate) fn validate_input(facts: &[Fact], limits: &crate::limits::Run) -> Result<(), Error> {
+pub(crate) fn admit(input: impl Input, limits: &Run) -> Result<Vec<Fact>, Error> {
+    let facts = input
+        .into_facts()
+        .map_err(|error| error.at(Phase::Fact, "facts"))?;
+    if let Err(error) = check(&facts, limits) {
+        // Even a count or identity error can precede an unchecked deep sibling.
+        depth::discard(facts.into_iter().map(|fact| fact.data));
+        return Err(error);
+    }
+    Ok(facts)
+}
+
+fn check(facts: &[Fact], limits: &Run) -> Result<(), Error> {
     if facts.len() > limits.max_facts {
         return Err(crate::limits::resource_limit_error(
             "facts",
@@ -21,8 +35,8 @@ pub(crate) fn validate_input(facts: &[Fact], limits: &crate::limits::Run) -> Res
         .array(facts.len())
         .map_err(|error| error.at(Phase::Fact, "facts"))?;
     for (index, fact) in facts.iter().enumerate() {
-        Budget::new("fact bytes", limits.max_fact_bytes)
-            .charge(&fact.data)
+        depth::check(&fact.data, 0, depth::MAX, "fact depth")
+            .and_then(|()| Budget::new("fact bytes", limits.max_fact_bytes).charge(&fact.data))
             .map_err(|error| error.at(Phase::Fact, format!("facts[{index}].data")))?;
         total
             .charge(fact)
@@ -32,10 +46,10 @@ pub(crate) fn validate_input(facts: &[Fact], limits: &crate::limits::Run) -> Res
 }
 
 fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
-    let mut identities = HashSet::new();
+    let mut seen = HashSet::new();
     for (index, fact) in facts.iter().enumerate() {
         validate(fact, index)?;
-        if !identities.insert((fact.fact_type.as_str(), fact.id.as_str())) {
+        if !seen.insert((fact.fact_type.as_str(), fact.id.as_str())) {
             return Err(Error::new(
                 Code::DuplicateFactId,
                 format!("duplicate fact identity: {}:{}", fact.fact_type, fact.id),

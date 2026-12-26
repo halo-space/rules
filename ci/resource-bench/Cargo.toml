@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.97.0"
 publish = false
 
+[features]
+alloc = []
+
 [dependencies]
 flows = { package = "halo-flows", path = "../../flows" }
 futures-util = { version = "0.3", default-features = false }

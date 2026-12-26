@@ -2,7 +2,27 @@
 
 ## 版本迁移
 
-本次发布 `halo-rules 0.8.0` 和 `halo-flows 0.6.0`。从 0.7.0 和 0.5.0 升级时，请同步更新构建调用、限制配置和类型导入。新版本提供批量预检与[跨进程错误信封](error-contract.md)，执行开销对照见[性能记录](history/benchmarks.md#20-p33-执行分配与延迟)。
+### halo-rules 0.9.0 与 halo-flows 0.7.0
+
+从 `halo-rules 0.8.0` 和 `halo-flows 0.6.0` 升级时，重点检查输入嵌套深度、错误处理顺序以及 Flow 错误信封的可选字段。最低 Rust 版本仍为 1.97.0。
+
+`halo-rules` 在预检、执行和赋值时将单个 `Fact.data` 限制为 127 层。表达式产生的 JSON 值和宿主函数返回值也受该上限约束，更小的求值限制继续生效。升级前应检查宿主直接构造的深层数据，详见[计数方式](api.md#规则数据深度)。公开签名和 JSON 字段没有变化。
+
+`halo-rules` 修复了[关联索引跳过单值预算](expression-language.md#关联键与求值预算)的问题。以前可能返回零命中的超限比较现在会报告 `ResourceLimitExceeded`。组合条件仍按顺序短路。若执行需要回退扫描，已发生的建桶访问会计入 `max_visits`。
+
+`halo-rules` 将[动作名额检查](rule-ir-schema.md#动作名额)提前到每个动作求值之前。名额用完时，宿主函数不会被调用，错误指向该动作。之前可能先看到动作内部的表达式或模板错误。限制名称、默认值和公开接口保持不变。
+
+`halo-flows` 对[消息](api.md#flow-消息深度)的 payload 和每个 metadata 值分别执行 127 层上限。组件返回与入口使用同一检查。汇聚的数组会增加一层，升级前请确认待汇聚的 payload 最多 126 层。超限沿用 `ResourceLimitExceeded`，无需新增配置。
+
+`halo-flows` 调整了[图构建顺序](runtime-architecture.md#flow-构建与调度)。图结构和编译限制检查通过后，若有未注册类型，两个构建入口都会在调用任何工厂前返回 `UnknownComponent`。同一份图还存在配置或出口错误时，请先补齐注册再重新构建。公开签名和图定义格式保持不变。
+
+两库的[定义错误](error-contract.md#定义路径)保留字段和数组下标。`halo-flows` 新增 `Error::path()` 与 `error::Info::path()`。严格校验错误信封的消费端需接受可选字符串 `path`，没有定义路径时该字段省略。内嵌规则保留独立的 `source.path`。图定义、规则定义和错误码保持不变。
+
+标量相等比较不再分配遍历栈，`in`、`not in` 和 `list.contains` 复用同一次搜索的遍历栈。缓存清空和淘汰会在解锁后释放旧计划。见[比较开销](history/benchmarks.md#21-p31-等值与成员比较)、[并发等待](history/benchmarks.md#22-p32-缓存并发等待)与[缓存失效](plan-lifecycle.md#cache-失效)。
+
+## 上一版迁移
+
+从 `halo-rules 0.7.0` 和 `halo-flows 0.5.0` 升级到 `halo-rules 0.8.0` 和 `halo-flows 0.6.0` 时，请同步更新构建调用、限制配置和类型导入。该版本提供批量预检与[跨进程错误信封](error-contract.md)，执行开销对照见[性能记录](history/benchmarks.md#20-p33-执行分配与延迟)。
 
 移除实验特性 `internal-bench`、隐藏模块 `rules::benchmark` 和专用基准 `orders`、`lifecycle`。使用过这些入口的内部工程需删除相应特性和调用，没有兼容别名。此次移除不改变普通规则执行、Flow 接口或 JSON 格式。旧基准见[实验记录](history/benchmarks.md#16-p5-批量执行与增量匹配)。
 
@@ -70,10 +90,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.8.0](https://crates.io/crates/halo-rules/0.8.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.6.0](https://crates.io/crates/halo-flows/0.6.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.9.0](https://crates.io/crates/halo-rules/0.9.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.7.0](https://crates.io/crates/halo-flows/0.7.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.8.0"`。两个包分别包含源码、示例、测试、基准和 README。
+上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.9.0"`。两个包分别包含源码、示例、测试、基准和 README。
 
 - [能力矩阵](capabilities.md)说明可用功能与宿主职责。
 - [计划生命周期](plan-lifecycle.md)说明切换、失效和旧请求排空。
@@ -81,41 +101,60 @@
 
 ## Rust 版本
 
-两个包声明的最低版本均为 Rust 1.97.0，开发工具链为 stable。[CI](../.github/workflows/rust.yml) 从两份清单读取 `rust-version`，按数字选择较高者。最低版本任务核对实际编译器版本，先运行本地外部契约，再运行工作区全部目标和特性。stable 任务独立运行。
+两个包都声明 Rust 1.97.0，开发工具链为 stable。`python3 ci/check.py minimum` 只读取清单，按三段数字取较高的 `rust-version`，不执行测试。
 
-本机已有对应工具链时，可在仓库根目录复现。以下命令仅为当前进程选择工具链。
+[CI](../.github/workflows/rust.yml) 的最低版本任务先选定这个版本，再用 `--require-minimum` 验证外部消费工程。编译器必须与选定的正式版完全一致。随后单独运行工作区全部目标和特性。两个步骤都要通过。stable、候选包和注册表各自保留本次运行结果。
+
+本机已有对应工具链时，可在仓库根目录运行以下命令。工具链选择只对当前命令生效。
 
 ```bash
 minimum=$(python3 ci/check.py minimum)
-RUSTUP_TOOLCHAIN="$minimum" python3 ci/check.py local --output target/contract-minimum.json
+RUSTUP_TOOLCHAIN="$minimum" python3 ci/check.py local --require-minimum --output target/contract-minimum.json
 RUSTUP_TOOLCHAIN="$minimum" cargo test --workspace --all-targets --all-features
 ```
 
 ## 独立工程验证
 
-[统一入口](../ci/check.py) 使用 Python 3.12 及以上版本和标准库。日常 CI 在 stable 下执行以下检查。依赖均已缓存时，可给校验命令追加 `--offline`。
+[统一入口](../ci/check.py) 使用 Python 3.12 及以上版本和标准库。向 `main` 推送或发起拉取请求时，CI 在 stable 下执行以下检查，同时独立验证最低 Rust 版本。候选版本可在上传前完成全部检查。依赖均已缓存时，可给校验命令追加 `--offline`。
 
 ```bash
 python3 -m unittest discover -s ci -p '*_test.py'
 python3 ci/check.py local --matrix --output target/contract-local.json
-python3 ci/check.py published
 python3 ci/check.py package --output target/contract-package.json
 ```
 
 | 命令 | 依赖来源 | 覆盖范围 |
 | --- | --- | --- |
 | `local` | 当前源码 | 独立客户端和三组契约。`--matrix` 额外验证默认、`ordered`、`precision`，全特性组合只跑一次 |
-| `package` | 本次生成的两个归档 | 归档内容、两个包内 README 示例、独立客户端和三组契约 |
-| `published` | 两份 README 各自锁定的 crates.io 版本 | [规则](../README.md#quick-start)和 [Flow](../flows/README.md#quick-start) 的已发布示例、来源与校验和 |
+| `package` | 本次生成的两个归档 | 归档内容、两份 README 的四个示例、独立客户端和三组契约 |
+| `published` | 与两份清单一致的 README 精确版本 | [规则](../README.md#quick-start)和 [Flow](../flows/README.md#quick-start) 的已发布示例、来源与校验和 |
 | `registry` | 两份清单声明的精确 crates.io 版本 | 发布后的独立客户端和三组契约，缺包、解析失败或接口不符均失败 |
 
-`local`、`package` 和 `registry` 共用[消费工程](../ci/consumer/Cargo.toml)。`halo-space.contract.v1` 记录来源、包版本、声明和实际 Rust 版本，以及全特性下公开 API、JSON 字段和错误信封的通过数。每组至少运行一项测试。`--output` 会先移除指定位置的旧报告，全部检查通过后再写入。
+`local`、`package` 和 `registry` 共用[消费工程](../ci/consumer/Cargo.toml)，均支持 `--require-minimum`。`--output` 会先清除旧报告，所有指定检查成功后再写入本次结果。
+
+### 契约报告
+
+`halo-space.contract.v2` 记录本次检查的来源、两个包的版本及实际编译器。[版本检测](../ci/rust.py)在消费工程内通过 Cargo 查询编译器，保留版本后缀。`rust.declared` 保存两份清单的声明，`rust.minimum` 保存较高者，`rust.running` 保存实际版本。
+
+| 最低要求 | 实际版本 | `rust.comparison` | `rust.minimum_run` |
+|---|---|---|---|
+| `1.97.0` | `1.101.0` | `above` | `not_run` |
+| `1.97.0` | `1.97.0` | `equal` | `passed` |
+
+顶层 `status: passed` 仅表示当前来源和编译器通过了指定检查。确认最低版本实测时应同时检查报告版本和 `rust.minimum_run`。该结果只覆盖外部消费工程，工作区测试结果见最低版本任务的后续步骤。低于最低版本、同版本号的预发布版、无法识别的编译器或严格模式下的版本不符均会失败。
+
+`checks` 只统计全特性下的公开 API、JSON 字段和错误信封，每组至少执行一项测试。额外的特性组合不重复计数。读取旧版报告的工具需要从 `checks` 中的 `minimum_rust` 迁移到 `rust.minimum_run`。旧报告的零测试通过项无法证明最低版本已实测。如需证据，应重新运行指定版本的检查。
 
 ### 构建隔离
 
 [候选包检查](../ci/package.py)每次创建临时目录。打包与消费端分别设置 Cargo 的产物目录和中间构建目录，覆盖继承的 `CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR` 和 `CARGO_BUILD_BUILD_DIR`。进程退出时清理临时目录，工作区原有 `target` 保留。直接执行 `cargo package` 可能把同版本归档构建的库写到工作区，日常验证请使用 `package` 入口。
 
-解包后逐文件核对原清单、源码、示例、测试、基准和 README。Flow 示例和完整契约客户端通过 `[patch.crates-io]` 指向本次解包的规则库。Cargo 元数据和锁文件必须同时符合所选来源及版本。[回归测试](../ci/package_test.py)在同一版本下更换源码并连续打包，检查已有归档、库和依赖文件，最后用 `rustc --extern` 直接链接原库。
+解包后逐文件核对原清单、源码、示例、测试、基准和 README。[快速入门检查](../ci/quickstart.py)为每个包创建两个独立客户端。
+
+- `From source` 和 `Run` 使用文档中的相对路径。Flow 的传递依赖指向本次解包的规则库。
+- `From crates.io` 和 `Run from crates.io` 保留文档中的精确依赖和示例代码。包名及 `=版本` 必须与清单一致。只有临时客户端添加 `[patch.crates-io]`，把两个包解析到本次归档。
+
+[来源检查](../ci/cargo.py)核对 Cargo 元数据的实际路径和锁文件中的版本，包含 Flow 依赖的规则库。示例或契约失败时不生成候选包成功报告。[发布时序测试](../ci/quickstart_test.py)使用空的离线 Cargo 目录验证候选示例可以运行，注册表示例仍须找到已上传的版本。[回归测试](../ci/package_test.py)在同一版本下更换源码并连续打包，检查已有归档、库和依赖文件，最后用 `rustc --extern` 直接链接原库。
 
 发布预演可另用 `cargo publish --workspace --dry-run` 检查依赖顺序。手动预演同样应把 `CARGO_TARGET_DIR` 和 `CARGO_BUILD_BUILD_DIR` 设置到新建的临时目录。
 
@@ -125,9 +164,11 @@ python3 ci/check.py package --output target/contract-package.json
 
 ## 正式发布顺序
 
-验证 `local` 和 `package` 后，先发布 `halo-rules`，等注册表可解析后再发布依赖它的 `halo-flows`。两份 README 的注册表依赖和 `Run from crates.io` 示例应与对应的已发布版本保持一致。
+同步修改两份清单和 README 中的精确版本。通过 `local` 和 `package` 后，先上传 `halo-rules`，等 crates.io 可解析后再上传依赖它的 `halo-flows`。
 
-两个版本都可解析后执行以下命令。GitHub Release 发布事件和手动触发 Rust 工作流都会单独运行 `registry`。仅向 crates.io 上传时需手动触发或在本地执行。README 示例通过不能替代精确版本契约。
+两个版本都可解析后再发布 GitHub Release，或在对应提交上手动触发 Rust 工作流。只有这两种事件会启动 `registry` 任务。单独上传到 crates.io 时，可手动触发或在本地依次执行以下命令。
+
+`published` 使用原始 README 依赖运行两个注册表示例，`registry` 运行精确版本的完整消费契约。两步均禁止本地替换，核对 crates.io 来源、版本和校验和。缺包、只上传一个包或接口不符都会使发布后检查失败。
 
 ```bash
 python3 ci/check.py published

@@ -4,6 +4,7 @@ mod bounds;
 mod budget;
 mod builtins;
 mod calls;
+mod compare;
 mod equality;
 mod eval;
 mod function;
@@ -24,6 +25,7 @@ mod tests;
 
 pub(crate) use analysis::{equality_paths, references, split_conjunction, visit};
 pub(crate) use ast::{Expr, Segment};
+pub(crate) use bounds::Bounds;
 pub(crate) use budget::Budget;
 pub(crate) use eval::evaluate;
 pub(crate) use function::Functions;

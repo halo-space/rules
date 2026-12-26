@@ -20,7 +20,7 @@ pub(super) enum Node<'a> {
 }
 
 impl Node<'_> {
-    pub(super) fn read(self, path: &Path, mut bounds: Bounds) -> Result<Value, Error> {
+    pub(super) fn read(self, path: &Path, bounds: Bounds) -> Result<Value, Error> {
         match self.walk(path)? {
             Some(Self::Fact(fact)) => {
                 // The envelope is a lower bound on the expanded root projection.
@@ -30,7 +30,7 @@ impl Node<'_> {
                 bounds.checked(project_fact(fact))
             }
             Some(Self::Text(text)) => {
-                bounds.bytes.charge(text)?;
+                bounds.text(text)?;
                 Ok(Value::String(text.to_owned()))
             }
             Some(Self::Json(value)) => {

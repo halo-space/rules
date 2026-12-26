@@ -1,4 +1,3 @@
-use crate::error::Phase;
 use crate::fact::Input;
 use crate::{
     Decision, Error, Observer, explain,
@@ -10,18 +9,16 @@ use super::Engine;
 impl Engine {
     /// Checks whether facts can be admitted before rule execution starts.
     ///
-    /// This validates fact shape, identity, count, per-fact bytes and total
-    /// input bytes. It does not match rules, call functions or execute actions.
+    /// This validates fact shape, depth, identity, count, per-fact bytes and total
+    /// input bytes. Each `Fact.data` object may contain up to 127 nested containers,
+    /// including the root object. No rules, functions or actions run during this check.
     ///
     /// # Errors
     ///
     /// Returns an error when the input cannot be converted to valid facts or
     /// violates an input limit.
     pub fn check(&self, facts: impl Input) -> Result<(), Error> {
-        let facts = facts
-            .into_facts()
-            .map_err(|error| error.at(Phase::Fact, "facts"))?;
-        crate::runtime::validate_input(&facts, &self.limits)
+        runtime::admit(facts, &self.limits).map(drop)
     }
 
     /// Executes this engine with facts.
@@ -61,9 +58,6 @@ impl Engine {
     }
 
     fn run<'a>(&'a self, facts: impl Input, hooks: Hooks<'_, 'a>) -> Result<Decision, Error> {
-        let facts = facts
-            .into_facts()
-            .map_err(|error| error.at(Phase::Fact, "facts"))?;
         runtime::run(&self.plan, &self.limits, facts, hooks)
     }
 }

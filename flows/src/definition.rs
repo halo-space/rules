@@ -1,3 +1,5 @@
+pub(crate) mod schema;
+
 use serde::Deserialize;
 use serde_json::Value;
 

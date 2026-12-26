@@ -144,3 +144,4 @@ fn byte_limit_can_require_multiple_lru_evictions() {
 }
 
 mod cost;
+mod release;

@@ -98,8 +98,7 @@ impl Function {
                 calls.reserve()?;
                 let result = (f.call)(args)
                     .map_err(|message| eval_error(format!("function `{}`: {message}", f.name)))?;
-                calls.charge(&result)?;
-                Ok(result)
+                calls.charge(result)
             }
         }
     }

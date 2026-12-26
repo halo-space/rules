@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::output::Output;
-use crate::{Error, error::Code};
+use crate::{Error, definition::schema, error::Code};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,11 +22,12 @@ impl Config {
                 "decision config must be an object",
             ));
         }
-        Self::deserialize(value).map_err(|error| {
+        serde_path_to_error::deserialize(value).map_err(|error| {
             Error::new(
                 Code::InvalidConfiguration,
-                format!("invalid decision configuration: {error}"),
+                format!("invalid decision configuration: {}", error.inner()),
             )
+            .at(schema::locate(value, error.path(), &["rules"]))
         })
     }
 }

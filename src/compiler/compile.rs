@@ -3,28 +3,20 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::Error;
-use crate::error::{Code, Phase};
-use crate::model::{Compiled, Plan, Raw, Typed, compiled, typed};
+use crate::error::Phase;
+use crate::model::{Compiled, Plan, Typed, compiled, typed};
 
 use super::Compiler;
 use super::names::Names;
-use super::{action, condition, input, normalize, vars};
+use super::{action, condition, input, normalize, schema, vars};
 
 pub(super) fn from_value(value: Value, compiler: &Compiler) -> Result<Plan, Error> {
-    let raw = deserialize(value).map_err(|error| error.at(Phase::Compile, "$"))?;
+    let raw = schema::read(&value)?;
+    drop(value);
     input::validate(&raw, &compiler.limits.compile)
         .map_err(|error| error.at(Phase::Compile, "$"))?;
     let typed = normalize::normalize(raw, compiler)?;
     compile(typed, compiler).map(Plan::new)
-}
-
-fn deserialize(value: Value) -> Result<Raw, Error> {
-    serde_json::from_value(value).map_err(|source| {
-        Error::new(
-            Code::InvalidSchema,
-            format!("invalid JSON Rule IR schema: {source}"),
-        )
-    })
 }
 
 fn compile(typed: Typed, compiler: &Compiler) -> Result<Compiled, Error> {

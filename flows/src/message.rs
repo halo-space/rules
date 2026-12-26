@@ -1,12 +1,18 @@
 use std::collections::BTreeMap;
-use std::io::{self, Write};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Error;
-use crate::error::{Code, limit};
 
+mod depth;
+mod size;
+
+/// A payload and its transport metadata.
+///
+/// Construction preserves the supplied values. [`Runner::check`](crate::Runner::check)
+/// and execution allow up to 127 nested arrays or objects in the payload and
+/// in each metadata value separately. Dropping an unchecked message is safe.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
@@ -41,43 +47,28 @@ impl Message {
         &self.metadata
     }
 
+    /// Transfers both original parts, including any unchecked values.
+    /// The caller is responsible for handling and dropping the raw JSON.
     #[must_use]
-    pub fn into_parts(self) -> (Value, BTreeMap<String, Value>) {
-        (self.payload, self.metadata)
+    pub fn into_parts(mut self) -> (Value, BTreeMap<String, Value>) {
+        (self.payload.take(), std::mem::take(&mut self.metadata))
     }
 
     pub(crate) fn size(&self, maximum: usize) -> Result<usize, Error> {
-        let mut size = Size { maximum, bytes: 0 };
-        serde_json::to_writer(&mut size, self).map_err(|error| {
-            if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
-                limit("message bytes", maximum, size.bytes)
-            } else {
-                Error::new(
-                    Code::InvalidMessage,
-                    format!("failed to encode message: {error}"),
-                )
-            }
-        })?;
-        Ok(size.bytes)
-    }
-}
-
-struct Size {
-    maximum: usize,
-    bytes: usize,
-}
-
-impl Write for Size {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let total = self.bytes.checked_add(bytes.len());
-        self.bytes = total.unwrap_or(usize::MAX);
-        if total.is_none() || self.bytes > self.maximum {
-            return Err(io::ErrorKind::FileTooLarge.into());
+        depth::check(&self.payload, "message depth")?;
+        for value in self.metadata.values() {
+            depth::check(value, "metadata depth")?;
         }
-        Ok(bytes.len())
+        size::measure(self, maximum)
     }
+}
 
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+impl Drop for Message {
+    fn drop(&mut self) {
+        // Cancellation and early errors can bypass admission entirely.
+        depth::discard(&mut self.payload);
+        for value in self.metadata.values_mut() {
+            depth::discard(value);
+        }
     }
 }

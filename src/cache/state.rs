@@ -17,14 +17,26 @@ struct Entry {
     plan: Arc<Plan>,
 }
 
+/// Keep the common single eviction or lost publication off the heap.
+#[derive(Default)]
+pub(super) struct Retired {
+    first: Option<Arc<Plan>>,
+    rest: Vec<Arc<Plan>>,
+}
+
+impl Retired {
+    fn push(&mut self, plan: Arc<Plan>) {
+        if self.first.is_none() {
+            self.first = Some(plan);
+        } else {
+            self.rest.push(plan);
+        }
+    }
+}
+
 impl State {
     pub(super) fn len(&self) -> usize {
         self.entries.len()
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-        self.bytes = 0;
     }
 
     pub(super) fn get(&mut self, key: &Key) -> Option<Arc<Plan>> {
@@ -33,29 +45,33 @@ impl State {
             .map(|entry| Arc::clone(&entry.plan))
     }
 
+    #[must_use = "release retired plans after unlocking the cache"]
     pub(super) fn insert(
         &mut self,
         key: Key,
         plan: Arc<Plan>,
         capacity: usize,
         max_bytes: usize,
-    ) -> Arc<Plan> {
+    ) -> (Arc<Plan>, Retired) {
+        let mut retired = Retired::default();
         if let Some(existing) = self.get(&key) {
-            return existing;
+            retired.push(plan);
+            return (existing, retired);
         }
         let Some(bytes) = key
             .bytes
             .checked_add(plan.payload_bytes())
             .filter(|n| *n <= max_bytes)
         else {
-            return plan;
+            return (plan, retired);
         };
         // Oldest at the front. A hit or insertion always becomes newest.
         while self.entries.len() >= capacity || self.bytes > max_bytes - bytes {
             let Some((_, oldest)) = self.entries.pop_front() else {
-                return plan;
+                return (plan, retired);
             };
             self.bytes -= oldest.bytes;
+            retired.push(oldest.plan);
         }
         self.bytes += bytes;
         self.entries.insert(
@@ -65,6 +81,6 @@ impl State {
                 bytes,
             },
         );
-        plan
+        (plan, retired)
     }
 }

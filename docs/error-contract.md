@@ -17,11 +17,61 @@
 | 控制 | `Cancelled`、`DeadlineExceeded` | 取消表示调用方停止当前尝试。截止时间需要新尝试和新 deadline，二者都不由框架自动重试 |
 
 规则错误使用 `rules::error::Code`、`location()` 和 `rule_id()` 提供阶段与来源。
-Flow 错误使用 `flows::error::Code`、`node()` 和 `step()` 提供图位置。跨进程时
+Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供图位置。跨进程时
 调用 `Error::info()` 获取 `error::Info`，再由宿主选择 JSON、消息队列或 RPC 的
 传输格式。
 
 两个库的 `Error::code()` 和 `error::Info::code()` 均按值返回各自的 `error::Code`。宿主实现 `rules::fact::Input` 时可用 `rules::Error::new(code, message).with_path("orders[2].id")` 指明字段。引擎保留该路径，填入 `Phase::Fact`。规则归属与执行阶段由引擎标注，预算错误仍可同时保留来源字段与限额名称。
+
+## 定义路径
+
+规则和 Flow 都通过 `Error::path()` 和 `error::Info::path()` 返回定义位置。解析成同一份 JSON 值后，文本与结构化输入的路径一致。使用原始字段名和从零开始的下标。禁用规则、执行顺序和路由分组不会改变下标。带点号等特殊字符的键用 JSON 字符串下标表示，例如 `rules[1]["bad.key"]`。
+
+| 错误 | `path` | 其他定位信息 |
+|---|---|---|
+| 第二条规则中的变量表达式类型错误 | `rules[1].vars[0].expression` | `location.phase` 为 `compile`，`location.path` 与 `path` 相同 |
+| 第二个动作缺少调用名 | `rules[0].then[1].name` | 指向缺失的字段 |
+| 规则的动作总量超限 | 例如 `rules[2].then[1]` | 指向第一个超额元素，`location.path` 仍为 `actions` |
+| 汇聚来源列表的第二项无效 | `nodes[2].join[1]` | 节点 ID 可用时保留 `node` |
+| 组件未声明第三条边使用的出口 | `edges[2].route` | `node` 为起点 |
+| 宿主工厂拒绝配置 | 例如 `nodes[1].config` | 任意组件内部配置由宿主解释 |
+| 内嵌规则的 `rank` 类型错误 | `nodes[1].config.rules.rules[0].rank` | `source.path` 仍为 `rules[0].rank` |
+
+内嵌规则路径中的 `config.rules` 指向整份规则集，后面的 `rules[0]` 指向其中的第一条规则。Flow 构建错误不填执行步号。执行期的 Flow 错误没有定义路径，序列化时省略 `path`，内层规则错误仍可带自己的路径。
+
+无法形成有效 JSON 文档的语法错误、文本重复键和定义深度错误定位到 `$`。定义层面的问题可指向整条记录或列表，例如图中存在环时指向 `edges`。不要从 `message` 中提取路径。
+
+回归检查覆盖[规则定义与缓存](../tests/definition.rs)、[Flow 定义与图校验](../flows/tests/definition.rs)和[外部消费端的信封往返](../ci/consumer/tests/api.rs)。
+
+## 规则数据深度
+
+深度超限返回 `ResourceLimitExceeded`，`location().phase()` 为 `Phase::Limit`。`location().path()` 给出限额名称，`error.path()` 给出来源。两者都保留在 `info()` 中。
+
+| 场景 | 限额名称 | 来源示例 |
+|---|---|---|
+| 事实数据超过结构上限 | `fact depth` | `facts[1].data` |
+| 赋值后的事实会超过结构上限 | `fact depth` | `rules[0].then[0]` |
+| 函数结果超过当前阶段的有效深度 | `function result depth` | `payloads[0].expression` 或 `rules[0].when[0]` |
+
+调整表达式额度无法放宽结构上限。计数方式见[规则数据深度](api.md#规则数据深度)。
+
+## 动作名额
+
+[动作名额](rule-ir-schema.md#动作名额)用完时返回 `ResourceLimitExceeded`。`location().phase()` 为 `Phase::Limit`，`location().path()` 分别为 `updates`、`events` 或 `commands`。`rule_id()` 和 `error.path()` 指向原始规则与动作，例如 `rules[0].then[1]`。此时还没有进入表达式或模板字段。
+
+先前发生的匹配、策略、命中记录或动作错误仍优先返回。当前动作的数量限制优先于其内部的函数调用、目标查找和模板字节检查。观察器保留已选命中和已成功动作的通知，拒绝的动作不触发 `on_action`，执行以一次 `on_error` 结束。见[首错顺序测试](../tests/quota/order.rs)。
+
+## Flow 消息深度
+
+超过[结构上限](api.md#flow-消息深度)时，Flow 返回 `Code::ResourceLimitExceeded`。诊断中的 `message depth` 指 payload，`metadata depth` 指某个 metadata 值。检查在遇到第 128 个嵌套容器时停止，实际值显示首次超限的层数。
+
+| 触发位置 | `node()` | `step()` | `join()` |
+|---|---|---|---|
+| 入口预检或执行 | 入口节点 | `Some(1)` | `None` |
+| 组件返回的 `Complete` 或 `Emit` | 产出消息的节点 | 该次调用的逻辑步号 | `None` |
+| 汇聚新增数组后超限 | 汇聚节点 | `None` | `Join::Input` 记录触发汇聚的上游节点和步号 |
+
+组件返回后仍可能在暂存或分发时失败。已触发的取消、名额或路由错误不会被清理未检查消息的过程覆盖。
 
 ## `source()`
 

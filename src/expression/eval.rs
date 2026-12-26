@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::ast::{BinaryOp, Builtin, Expr, Path, UnaryOp};
-use super::equality::evaluate_comparison;
+use super::compare;
 use super::function::Function;
 use super::items::Items;
 use super::number::{evaluate_arithmetic, negate_number};
@@ -106,7 +106,7 @@ fn run<'a>(
                     | BinaryOp::Mul
                     | BinaryOp::Div
                     | BinaryOp::Rem => evaluate_arithmetic(&left, op, &value)?,
-                    _ => evaluate_comparison(&left, op, &value)?,
+                    _ => compare::evaluate(&left, op, &value)?,
                 })?,
                 Frame::Boolean => Value::Bool(as_bool(&value)?),
                 Frame::Items(mut group, rest) => {

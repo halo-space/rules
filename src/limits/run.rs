@@ -10,12 +10,13 @@ pub struct Run {
     /// Maximum compact JSON bytes in one runtime expression value.
     pub max_value_bytes: usize,
     /// Maximum container depth of a runtime value, including host results.
+    /// JSON values are always bounded to 127 containers. Fact admission is independent.
     pub max_value_depth: usize,
     /// Maximum compact JSON bytes in the entire input array, including IDs and types.
     pub max_input_bytes: usize,
     /// Maximum Facts accepted by one execution.
     pub max_facts: usize,
-    /// Maximum matcher candidate visits across one execution.
+    /// Maximum candidate visits across index construction and matching in one run.
     pub max_visits: usize,
     /// Maximum partial bindings materialized after one Pattern.
     pub max_bindings: usize,
@@ -23,11 +24,11 @@ pub struct Run {
     pub max_hits: usize,
     /// Maximum bytes in one input Fact data value.
     pub max_fact_bytes: usize,
-    /// Maximum events produced by one execution.
+    /// Maximum events per execution, checked before rendering the payload.
     pub max_events: usize,
-    /// Maximum commands produced by one execution.
+    /// Maximum commands per execution, checked before rendering arguments.
     pub max_commands: usize,
-    /// Maximum updates recorded by one execution.
+    /// Maximum updates per execution, checked before evaluating the assignment.
     pub max_updates: usize,
     /// Maximum serialized bytes in the returned Decision.
     pub max_decision_bytes: usize,

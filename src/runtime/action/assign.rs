@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use crate::Error;
 use crate::error::Code;
+use crate::json::depth;
 use crate::model::compiled::{Step, Target};
 use crate::runtime::memory::Memory;
 use crate::{Fact, Update};
@@ -27,7 +28,7 @@ pub(super) fn execute(
             .fact_mut(handle)
             .ok_or_else(|| Error::new(Code::ActionTargetNotFound, "target fact was not found"))?;
 
-        write(fact, &target.steps, value.clone())?;
+        write(fact, &target.steps, &value)?;
         (fact.fact_type.clone(), fact.id.clone())
     };
 
@@ -39,7 +40,7 @@ pub(super) fn execute(
     })
 }
 
-fn write(fact: &mut Fact, path: &[Step], value: Value) -> Result<(), Error> {
+fn write(fact: &mut Fact, path: &[Step], value: &Value) -> Result<(), Error> {
     let mut current = &mut fact.data;
 
     if !current.is_object() {
@@ -69,12 +70,17 @@ fn write(fact: &mut Fact, path: &[Step], value: Value) -> Result<(), Error> {
         })?;
     }
 
+    // Each resolved step encloses the new value in one object or array.
+    let checked = || -> Result<Value, Error> {
+        depth::check(value, path.len(), depth::MAX, "fact depth")?;
+        Ok(value.clone())
+    };
     match last {
         Step::Field(field) => {
             let object = current
                 .as_object_mut()
                 .ok_or_else(|| Error::new(Code::ActionTargetNotFound, "target is not an object"))?;
-            object.insert(field.clone(), value);
+            object.insert(field.clone(), checked()?);
         }
         Step::Index(index) => {
             let slot = current
@@ -86,7 +92,7 @@ fn write(fact: &mut Fact, path: &[Step], value: Value) -> Result<(), Error> {
                         "target array index does not exist",
                     )
                 })?;
-            *slot = value;
+            *slot = checked()?;
         }
     }
 

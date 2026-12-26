@@ -25,7 +25,7 @@
 - 文本先检查原始字节数和解码后的重复键。已有值无法恢复被覆盖的键。
 - 两种输入都检查紧凑 JSON 字节数。数字展开后可能比原文更长。规则的 `max_rule_bytes` 和 Flow 的 `max_definition_bytes` 分别约束对应定义的原文与紧凑编码。
 
-错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 `error::Info` 快照。
+错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 `error::Info` 快照。规则和 Flow 均可通过 `Error::path()` 和 `error::Info::path()` 读取[定义路径](error-contract.md#定义路径)。
 
 ### 构建与校验
 
@@ -62,7 +62,7 @@
 ### Flow 接入
 
 1. 共享异步处理器用 `registry.bind(kind, routes, handler)`。节点需要独立配置时，用 `registry.register(kind, Stage::new)` 注册返回具体组件的[构造函数](../flows/examples/pipeline.rs)。需要控制组件共享方式时，传入实现 `Factory` 的对象。
-2. `let runner = Runner::build(graph, &registry)?;` 接收文本或 JSON 值。显式限制使用 `Runner::build_with(graph, &registry, limits)?`。构建成功后可以释放注册表。
+2. `let runner = Runner::build(graph, &registry)?;` 接收文本或 JSON 值。显式限制使用 `Runner::build_with(graph, &registry, limits)?`。两个入口都先检查图和全部节点的注册情况，再按 `nodes` 声明顺序构造组件。[缺少注册](runtime-architecture.md#flow-构建与调度)时不会调用任何工厂。构建成功后可以释放注册表。
 3. 每条输入可以是 `Message` 或 `(Vars, Message)`。业务变量不会写入消息。`Options` 只承载控制项和观察器。
 
 | 场景 | 调用 |
@@ -80,10 +80,22 @@
 
 | 接口 | 检查内容 | 执行时才知道的结果 |
 |---|---|---|
-| `Engine::check(facts)` | 输入转换、数量、身份、数据形状和字节预算 | 条件、变量、动作、命中数量和完整决策大小 |
-| `Runner::check(&message)` | 首条消息的待处理名额、消息字节和缓冲字节 | 组件结果、路由、汇聚、后续缓冲和完成数 |
+| `Engine::check(facts)` | 输入转换、数量、身份、数据形状、结构深度和字节预算 | 条件、变量、动作、命中数量和完整决策大小 |
+| `Runner::check(&message)` | 首条消息的待处理名额、结构深度、消息字节和缓冲字节 | 组件结果、路由、汇聚、后续缓冲和完成数 |
 
 预检成功仅表示可以开始处理。实际执行仍会检查输入。`check_batch` 延迟到请求元素时逐项检查，规则返回迭代器，Flow 返回流。两者均不预取下一项。`Engine::batch` 逐项执行，`Runner::batch` 可在有界窗口内预取，详见[批量执行](../flows/README.md#concurrency-and-batches)。
+
+### 规则数据深度
+
+当前源码对每个 `Fact.data` 单独检查 127 层结构上限。根对象计一层，嵌套的数组与对象各加一层，标量不增加层数。外部事实数组和 `Fact` 包装不计入。`assign` 把目标所在的容器层数与新值的深度相加，超过上限时拒绝写入。`i.x` 与 `i.data.x` 都只包含一层父对象。
+
+结构上限独立于 `run.max_value_depth`。例如把求值深度设为 2 后，一份包含 3 层业务数据的事实仍可通过预检。读取其中的标量可以成功，读取超过求值深度的完整对象才会失败。超限时的来源路径见[错误与控制](error-contract.md#规则数据深度)。此项只覆盖规则引擎已经接管的数据，未拉取的批次元素和自定义输入转换过程仍由宿主管理。
+
+### Flow 消息深度
+
+`payload` 和 `metadata` 的每个值各自最多 127 层。数组和对象各计一层，空容器也计入，标量为零层。`Message` 外壳和 `metadata` 键表不占层数。入口、组件输出、并发暂存和汇聚结果共用此上限。汇聚会多包一层数组，因此 126 层的输入可以汇聚，127 层的输入会在汇聚时[报错](error-contract.md#flow-消息深度)。原样传递的 metadata 不会多计一层。完整消息仍按紧凑编码计费，宿主解析整个 JSON 信封时还需遵守解析器自身的限制。
+
+构造 `Message` 会保留原值。`check` 仅借用消息，失败后可以直接丢弃消息。框架也会安全释放未检查的 `Message`。宿主应在自行克隆、打印或编码不可信消息前做预检。`into_parts()` 会把两个原始部分的所有权和释放责任交给调用方。`Vars`、自定义输入转换以及迭代器内部尚未封装成消息的数据由宿主负责。
 
 ## 限制配置
 

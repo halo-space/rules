@@ -20,19 +20,23 @@ pub(super) fn execute(
     ctx: &mut Context<'_>,
     output: &mut Output<'_>,
 ) -> Result<(), Error> {
-    let scope = bindings::scope(
-        &hit.bindings,
-        &ctx.memory,
-        ctx.payloads,
-        &hit.rule.vars,
-        &ctx.budget,
-    )?;
+    let scope = || {
+        bindings::scope(
+            &hit.bindings,
+            &ctx.memory,
+            ctx.payloads,
+            &hit.rule.vars,
+            &ctx.budget,
+        )
+    };
     match action {
         compiled::Action::Assign { target, value } => {
-            let value = evaluate(value, &scope)?;
-            output.update(assign::execute(target, value, hit, &mut ctx.memory)?)
+            let slot = output.update()?;
+            let value = evaluate(value, &scope()?)?;
+            slot.commit(assign::execute(target, value, hit, &mut ctx.memory)?)
         }
         compiled::Action::Event { event, payload } => {
+            let slot = output.event()?;
             let mut item = Event {
                 rule_id: hit.rule.id.clone(),
                 name: event.clone(),
@@ -40,13 +44,14 @@ pub(super) fn execute(
             };
             item.payload = template::object(
                 payload.as_ref(),
-                &scope,
-                output.preview(&item)?,
+                &scope()?,
+                slot.preview(&item)?,
                 &Path::Action(hit.rule.sequence, index, "payload"),
             )?;
-            output.event(item)
+            slot.commit(item)
         }
         compiled::Action::Invoke { name, args } => {
+            let slot = output.command()?;
             let mut item = Command {
                 name: name.clone(),
                 args: Value::Object(Map::new()),
@@ -55,11 +60,11 @@ pub(super) fn execute(
             };
             item.args = template::object(
                 args.as_ref(),
-                &scope,
-                output.preview(&item)?,
+                &scope()?,
+                slot.preview(&item)?,
                 &Path::Action(hit.rule.sequence, index, "args"),
             )?;
-            output.command(item)
+            slot.commit(item)
         }
     }
 }

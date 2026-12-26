@@ -3,7 +3,8 @@ use std::cell::Cell;
 use serde_json::Value;
 
 use crate::Error;
-use crate::size::{Budget, check_depth};
+use crate::json::depth;
+use crate::size::Budget;
 
 /// Shared across every expression scope in one compilation or one run.
 #[derive(Debug)]
@@ -29,11 +30,14 @@ impl Calls {
         Ok(())
     }
 
-    pub(super) fn charge(&self, result: &Value) -> Result<(), Error> {
-        check_depth(result, 0, self.depth, "function result depth")?;
+    pub(super) fn charge(&self, result: Value) -> Result<Value, Error> {
+        if let Err(error) = depth::check(&result, 0, self.depth, "function result depth") {
+            depth::discard([result]);
+            return Err(error);
+        }
         let mut bytes = self.bytes.get();
-        bytes.charge(result)?;
+        bytes.charge(&result)?;
         self.bytes.set(bytes);
-        Ok(())
+        Ok(result)
     }
 }

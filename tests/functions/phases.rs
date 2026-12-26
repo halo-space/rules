@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rules::{Compiler, Error, Fact, Limits};
-use serde_json::json;
+use rules::{Compiler, Error, Fact, Limits, error::Code};
+use serde_json::{Value, json};
 
 #[test]
 fn preparation_and_each_batch_item_get_fresh_counters() -> Result<(), Error> {
@@ -142,5 +142,34 @@ fn runtime_results_use_value_depth_independently_of_parser_depth() -> Result<(),
         "function result depth"
     );
     assert_eq!(err.path(), Some("payloads[0].expression"));
+    Ok(())
+}
+
+#[test]
+fn both_phases_discard_deep_host_results_even_with_relaxed_limits() -> Result<(), Error> {
+    let mut limits = Limits::default();
+    limits.compile.max_expression_depth = usize::MAX;
+    limits.run.max_value_depth = usize::MAX;
+    let mut compiler = Compiler::with_limits(limits);
+    compiler.register("deep", 0, |_| {
+        Ok((0..20_000).fold(Value::Null, |v, _| Value::Array(vec![v])))
+    })?;
+    let mut input = json!({"schemaVersion":"1.0","id":"depth","rules":[{
+        "id":"r","when":[{"type":"order","as":"o","where":"o.skip || deep()"}],"then":[]
+    }]});
+    let engine = compiler.compile(input.clone())?;
+    let order = |skip| Fact::new("order", "a", json!({"skip": skip}));
+    let run = engine.execute(order(false)).unwrap_err();
+    assert_eq!(run.path(), Some("rules[0].when[0]"));
+    assert_eq!(engine.execute(order(true))?.matched.len(), 1);
+
+    input["payloads"] = json!([{"name":"initial","expression":"deep()"}]);
+    let prepare = compiler.validate(input).unwrap_err();
+    assert_eq!(prepare.path(), Some("payloads[0].expression"));
+    for error in [run, prepare] {
+        assert_eq!(error.code(), Code::ResourceLimitExceeded);
+        assert_eq!(error.location().unwrap().path(), "function result depth");
+        assert!(error.message().contains("maximum 127"));
+    }
     Ok(())
 }

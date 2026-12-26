@@ -1,7 +1,7 @@
 use super::{
-    Context, Hooks, executor, r#match::r#match, output::Output, policy::apply_policy,
-    validate_input,
+    Context, Hooks, admit, executor, r#match::r#match, output::Output, policy::apply_policy,
 };
+use crate::fact::Input;
 use crate::limits::Run;
 use crate::model::Plan;
 use crate::{Decision, Error, Fact};
@@ -9,10 +9,10 @@ use crate::{Decision, Error, Fact};
 pub(crate) fn run<'a>(
     plan: &'a Plan,
     limits: &Run,
-    facts: Vec<Fact>,
+    input: impl Input,
     mut hooks: Hooks<'_, 'a>,
 ) -> Result<Decision, Error> {
-    validate_input(&facts, limits)?;
+    let facts = admit(input, limits)?;
     hooks.start(plan.id(), facts.len());
     let result = execute(plan, limits, facts, &mut hooks);
     hooks.finish(&result);

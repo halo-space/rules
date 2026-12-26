@@ -248,3 +248,40 @@ distinguish peak live allocation bytes from process peak RSS.
 - **WHEN** a maintainer documents a before and after resource comparison
 - **THEN** the host, sample boundaries, command, aggregation and limitations are stated
 - **AND** the measurement does not add runtime observability fields or a machine-specific performance gate
+
+### Requirement: Equality storage follows nesting depth
+
+Successful scalar equality SHALL avoid allocating a traversal stack. A single
+`in`, `not in` or `list.contains` search SHALL share traversal storage across
+visited values and release it when the search ends. Only the maximum active
+nesting depth SHALL determine the needed traversal capacity.
+
+#### Scenario: A long scalar search misses
+
+- **WHEN** all array elements are scalars comparable with the needle and none matches
+- **THEN** extending the search SHALL NOT create an allocation per comparison
+
+#### Scenario: A nested search continues after a mismatch
+
+- **WHEN** a nested comparison short-circuits with unfinished siblings
+- **THEN** the next candidate SHALL start with no pending comparisons
+- **AND** the first match or first reached type error SHALL stop the search
+
+#### Scenario: A maintainer compares membership costs
+
+- **WHEN** the comparison workload runs before and after a change
+- **THEN** it SHALL measure allocation calls and uninstrumented latency separately for fixed input sizes and match positions
+- **AND** the measurement SHALL stay outside production packages
+
+### Requirement: Cache contention measurements identify concurrent work
+
+A host benchmark SHALL measure public cache reads and small compiler requests
+during final plan release for clear, capacity eviction and weighted eviction.
+It SHALL distinguish reader latency from writer duration and verify overlap
+without introducing sleeps in destruction or production instrumentation.
+
+#### Scenario: A contention comparison is reported
+
+- **WHEN** the same release workload is measured before and after a cache change
+- **THEN** report the input size, sample selection, reader operation, writer operation and timing limitations
+- **AND** no machine-specific latency threshold is required for correctness

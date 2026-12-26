@@ -7,6 +7,7 @@ use crate::{Error, Route, error::Code};
 use super::graph::Edge;
 
 pub(super) fn index(
+    node: usize,
     declared: &[Route],
     edges: Vec<Edge>,
     unhandled: &[String],
@@ -18,7 +19,8 @@ pub(super) fn index(
             return Err(Error::new(
                 Code::InvalidConfiguration,
                 format!("component declares duplicate route '{route}'"),
-            ));
+            )
+            .at(format!("nodes[{node}].config")));
         }
     }
     for edge in edges {
@@ -27,23 +29,25 @@ pub(super) fn index(
                 Code::UnsupportedRoute,
                 format!("route '{}' is not declared by its component", edge.route),
             )
+            .at(format!("edges[{}].route", edge.index))
         })?;
         targets.push(edge.target);
     }
 
     let mut exits = HashSet::with_capacity(unhandled.len());
-    for label in unhandled {
-        let route = Route::new(label)?;
+    for (index, label) in unhandled.iter().enumerate() {
+        let at = |error: Error| error.at(format!("nodes[{node}].unhandled[{index}]"));
+        let route = Route::new(label).map_err(at)?;
         let targets = routes
             .get(&route)
-            .ok_or_else(|| invalid(format!("unknown unhandled route '{route}'")))?;
+            .ok_or_else(|| at(invalid(format!("unknown unhandled route '{route}'"))))?;
         if !matches!(targets, Targets::Exit) {
-            return Err(invalid(format!(
+            return Err(at(invalid(format!(
                 "connected route '{route}' cannot be unhandled"
-            )));
+            ))));
         }
         if !exits.insert(label.as_str()) {
-            return Err(invalid(format!("duplicate unhandled route '{route}'")));
+            return Err(at(invalid(format!("duplicate unhandled route '{route}'"))));
         }
     }
     if strict {
@@ -52,7 +56,8 @@ pub(super) fn index(
             if matches!(routes[route], Targets::Exit) && !exits.contains(route.as_str()) {
                 return Err(invalid(format!(
                     "route '{route}' needs a target or an explicit unhandled exit"
-                )));
+                ))
+                .at(format!("nodes[{node}].unhandled")));
             }
         }
     }

@@ -13,35 +13,43 @@ pub(super) struct Graph {
 }
 
 pub(super) struct Edge {
+    pub index: usize,
     pub target: usize,
     pub route: Route,
 }
 
 pub(super) fn validate(definition: &Definition, limits: Compile) -> Result<Graph, Error> {
-    validate_name("flow id", &definition.id)?;
-    validate_name("entry", &definition.entry)?;
+    validate_name("flow id", &definition.id).map_err(|error| error.at("id"))?;
+    validate_name("entry", &definition.entry).map_err(|error| error.at("entry"))?;
     if definition.nodes.is_empty() {
-        return Err(invalid("flow must contain at least one node"));
+        return Err(invalid("flow must contain at least one node").at("nodes"));
     }
-    check("nodes", limits.max_nodes, definition.nodes.len())?;
-    check("edges", limits.max_edges, definition.edges.len())?;
+    check("nodes", limits.max_nodes, definition.nodes.len())
+        .map_err(|error| error.at(format!("nodes[{}]", limits.max_nodes)))?;
+    check("edges", limits.max_edges, definition.edges.len())
+        .map_err(|error| error.at(format!("edges[{}]", limits.max_edges)))?;
 
     let mut indexes = HashMap::with_capacity(definition.nodes.len());
     for (index, node) in definition.nodes.iter().enumerate() {
-        validate_name("node id", &node.id)?;
-        validate_name("component kind", &node.kind)?;
+        validate_name("node id", &node.id)
+            .map_err(|error| error.at(format!("nodes[{index}].id")))?;
+        validate_name("component kind", &node.kind)
+            .map_err(|error| error.at(format!("nodes[{index}].kind")).at_node(&node.id))?;
         if indexes.insert(node.id.as_str(), index).is_some() {
             return Err(Error::new(
                 Code::DuplicateNode,
                 format!("node '{}' is defined more than once", node.id),
-            ));
+            )
+            .at(format!("nodes[{index}].id")));
         }
     }
 
     let entry = indexes
         .get(definition.entry.as_str())
         .copied()
-        .ok_or_else(|| invalid(format!("entry node '{}' does not exist", definition.entry)))?;
+        .ok_or_else(|| {
+            invalid(format!("entry node '{}' does not exist", definition.entry)).at("entry")
+        })?;
     let (edges, incoming) = build_edges(definition, &indexes)?;
     validate_reachability(definition, entry, &edges)?;
     validate_acyclic(incoming, &edges)?;
@@ -64,34 +72,34 @@ fn build_edges(
     let mut incoming = vec![0_usize; definition.nodes.len()];
 
     let mut seen = HashSet::with_capacity(definition.edges.len());
-    for edge in &definition.edges {
-        let source = indexes
-            .get(edge.from.as_str())
-            .copied()
-            .ok_or_else(|| invalid(format!("edge source '{}' does not exist", edge.from)))?;
-        let target = indexes
-            .get(edge.to.as_str())
-            .copied()
-            .ok_or_else(|| invalid(format!("edge target '{}' does not exist", edge.to)))?;
+    for (index, edge) in definition.edges.iter().enumerate() {
+        let at = |field: &str| format!("edges[{index}].{field}");
+        let source = indexes.get(edge.from.as_str()).copied().ok_or_else(|| {
+            invalid(format!("edge source '{}' does not exist", edge.from)).at(at("from"))
+        })?;
+        let target = indexes.get(edge.to.as_str()).copied().ok_or_else(|| {
+            invalid(format!("edge target '{}' does not exist", edge.to)).at(at("to"))
+        })?;
         if source == target {
-            return Err(invalid(format!(
-                "node '{}' cannot have a self-edge",
-                edge.from
-            )));
+            return Err(
+                invalid(format!("node '{}' cannot have a self-edge", edge.from)).at(at("to")),
+            );
         }
         if !seen.insert((source, edge.route.as_str(), target)) {
             return Err(invalid(format!(
                 "duplicate edge from '{}' via '{}' to '{}'",
                 edge.from, edge.route, edge.to
             ))
+            .at(format!("edges[{index}]"))
             .at_node(&edge.from));
         }
         incoming[target] = incoming[target]
             .checked_add(1)
-            .ok_or_else(|| invalid("incoming edge count overflow"))?;
+            .ok_or_else(|| invalid("incoming edge count overflow").at(at("to")))?;
         edges[source].push(Edge {
+            index,
             target,
-            route: Route::new(edge.route.clone())?,
+            route: Route::new(edge.route.clone()).map_err(|error| error.at(at("route")))?,
         });
     }
     Ok((edges, incoming))
@@ -118,7 +126,8 @@ fn validate_reachability(
                 "node '{}' is not reachable from entry '{}'",
                 definition.nodes[index].id, definition.entry
             ),
-        ));
+        )
+        .at(format!("nodes[{index}]")));
     }
     Ok(())
 }
@@ -140,7 +149,7 @@ fn validate_acyclic(mut incoming: Vec<usize>, edges: &[Vec<Edge>]) -> Result<(),
         }
     }
     if visited != edges.len() {
-        return Err(Error::new(Code::Cycle, "flow graph must be acyclic"));
+        return Err(Error::new(Code::Cycle, "flow graph must be acyclic").at("edges"));
     }
     Ok(())
 }

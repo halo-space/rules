@@ -9,7 +9,7 @@ pub struct Stats {
     /// Declared patterns in enabled rules, including stages skipped after an empty match.
     /// See [`crate::explain::Report::reached`] for the executed stage count.
     pub patterns: usize,
-    /// Number of candidate facts evaluated by the matcher.
+    /// Candidate visits during index construction and matching, including fallback scans.
     pub visits: usize,
     /// Sum of each reached pattern's output, including retained quantified bindings.
     pub bindings: usize,

@@ -80,9 +80,11 @@ impl Cache {
     /// Removes all cached plans and resets the estimated byte count.
     ///
     /// Existing [`Engine`](crate::Engine) values keep their immutable plan and
-    /// remain executable after the cache is cleared.
+    /// remain executable after the cache is cleared. Other callers can
+    /// repopulate the cache while this call releases the detached plans.
     pub fn clear(&self) {
-        self.lock().clear();
+        let mut old = State::default();
+        std::mem::swap(&mut *self.lock(), &mut old);
     }
 
     /// Compile on a miss without holding the cache lock. A concurrent
@@ -129,7 +131,10 @@ impl Cache {
     }
 
     fn insert_or_get(&self, key: Key, plan: Arc<Plan>) -> Arc<Plan> {
-        self.lock().insert(key, plan, self.capacity, self.max_bytes)
+        // End the guard's lifetime before releasing any last plan references.
+        let (selected, retired) = self.lock().insert(key, plan, self.capacity, self.max_bytes);
+        drop(retired);
+        selected
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

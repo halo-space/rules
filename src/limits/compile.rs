@@ -19,7 +19,8 @@ pub struct Compile {
     pub max_expression_bytes: usize,
     /// Maximum non-EOF tokens in one expression.
     pub max_expression_tokens: usize,
-    /// Maximum parser nesting, AST depth and static value depth, including host results.
+    /// Maximum parser nesting, AST depth and computed value depth, including host results.
+    /// JSON values are always bounded to 127 containers.
     pub max_expression_depth: usize,
     /// Maximum AST nodes in one expression.
     pub max_expression_nodes: usize,

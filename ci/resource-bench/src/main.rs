@@ -1,8 +1,9 @@
-use std::alloc::{GlobalAlloc, Layout, System};
+mod meter;
+
+use meter::{Alloc, reset, snapshot};
 use std::future::poll_fn;
 use std::hint::black_box;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::Instant;
 
@@ -19,110 +20,11 @@ const FACTS: usize = 256;
 const MESSAGES: usize = 32;
 const WIDTH: NonZeroUsize = NonZeroUsize::new(8).expect("constant concurrency must be non-zero");
 
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
-static DEALLOCS: AtomicU64 = AtomicU64::new(0);
-static CURRENT: AtomicUsize = AtomicUsize::new(0);
-static BASE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-struct Meter;
-
-#[global_allocator]
-static METER: Meter = Meter;
-
-unsafe impl GlobalAlloc for Meter {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: The layout comes from the allocator contract.
-        let pointer = unsafe { System.alloc(layout) };
-        if !pointer.is_null() {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-            record_alloc(layout.size());
-        }
-        pointer
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: The layout comes from the allocator contract.
-        let pointer = unsafe { System.alloc_zeroed(layout) };
-        if !pointer.is_null() {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-            record_alloc(layout.size());
-        }
-        pointer
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        // SAFETY: The pointer and layout come from the allocator contract.
-        unsafe { System.dealloc(pointer, layout) };
-        DEALLOCS.fetch_add(1, Ordering::Relaxed);
-        CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // SAFETY: The pointer and layouts come from the allocator contract.
-        let next = unsafe { System.realloc(pointer, layout, size) };
-        if !next.is_null() {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-            if size >= layout.size() {
-                record_alloc(size - layout.size());
-            } else {
-                CURRENT.fetch_sub(layout.size() - size, Ordering::Relaxed);
-            }
-        }
-        next
-    }
-}
-
-fn record_alloc(size: usize) {
-    let current = CURRENT
-        .fetch_add(size, Ordering::Relaxed)
-        .saturating_add(size);
-    let mut peak = PEAK.load(Ordering::Relaxed);
-    while current > peak {
-        match PEAK.compare_exchange_weak(peak, current, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => break,
-            Err(next) => peak = next,
-        }
-    }
-}
-
-fn reset_meter() {
-    ALLOCS.store(0, Ordering::Relaxed);
-    DEALLOCS.store(0, Ordering::Relaxed);
-    let current = CURRENT.load(Ordering::Relaxed);
-    BASE.store(current, Ordering::Relaxed);
-    PEAK.store(current, Ordering::Relaxed);
-}
-
-#[derive(Clone, Copy)]
-struct Snapshot {
-    allocs: u64,
-    deallocs: u64,
-    peak: usize,
-}
-
-fn snapshot() -> Snapshot {
-    Snapshot {
-        allocs: ALLOCS.load(Ordering::Relaxed),
-        deallocs: DEALLOCS.load(Ordering::Relaxed),
-        peak: PEAK
-            .load(Ordering::Relaxed)
-            .saturating_sub(BASE.load(Ordering::Relaxed)),
-    }
-}
-
 #[derive(Serialize)]
 struct Latency {
     p50: u128,
     p95: u128,
     p99: u128,
-}
-
-#[derive(Serialize)]
-struct Alloc {
-    calls: u64,
-    frees: u64,
-    peak_bytes: usize,
 }
 
 #[derive(Serialize)]
@@ -148,7 +50,7 @@ impl Run {
         items: usize,
         width: usize,
         mut samples: [u128; SAMPLES],
-        snapshot: Snapshot,
+        alloc: Alloc,
     ) -> Self {
         samples.sort_unstable();
         Self {
@@ -160,11 +62,7 @@ impl Run {
                 p95: percentile(&samples, 95),
                 p99: percentile(&samples, 99),
             },
-            alloc: Alloc {
-                calls: snapshot.allocs,
-                frees: snapshot.deallocs,
-                peak_bytes: snapshot.peak,
-            },
+            alloc,
         }
     }
 }
@@ -211,7 +109,7 @@ fn rule_metrics() -> Result<Run, rules::Error> {
     for _ in 0..2 {
         black_box(engine.execute(rule_facts())?);
     }
-    reset_meter();
+    reset();
     let mut samples = [0_u128; SAMPLES];
     for sample in &mut samples {
         let started = Instant::now();
@@ -262,7 +160,7 @@ fn flow_metrics() -> Result<Run, FlowError> {
                 .collect::<Vec<_>>(),
         ));
     }
-    reset_meter();
+    reset();
     let mut samples = [0_u128; SAMPLES];
     for sample in &mut samples {
         let started = Instant::now();

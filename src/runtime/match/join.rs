@@ -23,9 +23,13 @@ pub(super) fn run<'rule>(
 ) -> Result<Vec<Bindings<'rule>>, Error> {
     let pattern = stage.pattern;
     let index = match (&pattern.condition, pattern.mode) {
-        (Some(condition), Mode::One) => {
-            Index::build(&condition.lookups, stage.candidates, stage.memory, budget)?
-        }
+        (Some(condition), Mode::One) => Index::build(
+            &condition.lookups,
+            stage.candidates,
+            stage.memory,
+            stage.budget.values,
+            budget,
+        )?,
         _ => None,
     };
     let mut cache = Cache::new();
@@ -33,7 +37,7 @@ pub(super) fn run<'rule>(
     for prefix in stage.bindings {
         let candidates = index
             .as_ref()
-            .and_then(|index| index.candidates(prefix, stage.memory))
+            .and_then(|index| index.candidates(prefix))
             .unwrap_or(stage.candidates);
         let mut filter = pattern
             .condition

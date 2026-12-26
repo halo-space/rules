@@ -7,7 +7,8 @@ use super::{Code, Info, Join};
 pub struct Error {
     code: Code,
     message: String,
-    node: Option<String>,
+    path: Option<Box<str>>,
+    node: Option<Box<str>>,
     step: Option<usize>,
     pub(super) cause: Option<Box<rules::Error>>,
     join: Option<Box<Join>>,
@@ -19,6 +20,7 @@ impl Error {
         Self {
             code,
             message: message.into(),
+            path: None,
             node: None,
             step: None,
             cause: None,
@@ -40,6 +42,12 @@ impl Error {
     #[must_use]
     pub fn info(&self) -> Info {
         Info::from(self)
+    }
+
+    /// The field or element in the original Flow definition, when available.
+    #[must_use]
+    pub fn path(&self) -> Option<&str> {
+        self.path.as_deref()
     }
 
     #[must_use]
@@ -82,6 +90,22 @@ impl Error {
         self
     }
 
+    pub(crate) fn at(mut self, path: impl Into<Box<str>>) -> Self {
+        self.path = Some(path.into());
+        self
+    }
+
+    pub(crate) fn under(mut self, mut prefix: String) -> Self {
+        if let Some(field) = self.path().filter(|path| *path != "$") {
+            if !field.starts_with('[') {
+                prefix.push('.');
+            }
+            prefix.push_str(field);
+        }
+        self.path = Some(prefix.into_boxed_str());
+        self
+    }
+
     pub(crate) fn at_node(self, node: &str) -> Self {
         self.with_context(node, None)
     }
@@ -90,7 +114,7 @@ impl Error {
         if self.node.as_deref() != Some(node) {
             self.message = format!("node '{node}': {}", self.message);
         }
-        self.node = Some(node.to_owned());
+        self.node = Some(node.into());
         if step.is_some() {
             self.step = step;
         }
@@ -100,7 +124,11 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
+        formatter.write_str(&self.message)?;
+        if let Some(path) = self.path() {
+            write!(formatter, " [path={path}]")?;
+        }
+        Ok(())
     }
 }
 

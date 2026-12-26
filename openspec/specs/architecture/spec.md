@@ -226,7 +226,7 @@ Both packages SHALL use one duplicate-key rejecting JSON parser. Their packaged 
 
 ### Requirement: Independent consumer checks
 
-The workspace SHALL verify local dependencies, the documented registry release and the packaged candidates independently. The halo-flows package SHALL export flows and depend on the matching workspace version of halo-rules. Registry examples SHALL reference published releases independently of the local candidate versions.
+The workspace SHALL verify local dependencies, the documented registry release and the packaged candidates independently. The halo-flows package SHALL export flows and depend on the matching workspace version of halo-rules. The registry dependency blocks SHALL pin the matching release versions. Before upload, the packaged examples SHALL use the candidate archives. After upload, registry examples SHALL run against crates.io independently of local sources and archives.
 
 #### Scenario: Registry quick start
 
@@ -236,7 +236,7 @@ The workspace SHALL verify local dependencies, the documented registry release a
 #### Scenario: Packaged quick starts
 
 - **WHEN** both candidates are packaged before upload
-- **THEN** independent projects run the packaged README examples using the archives and resolve the Flow dependency to the packaged rules candidate
+- **THEN** independent projects run both the source and registry README examples using the archives and resolve the Flow dependency to the packaged rules candidate
 
 ### Requirement: Independent scan storage
 

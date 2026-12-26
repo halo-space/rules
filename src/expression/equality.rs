@@ -1,123 +1,81 @@
-pub(super) fn evaluate_comparison(
-    left: &Value,
-    op: BinaryOp,
-    right: &Value,
-) -> Result<Value, Error> {
-    let result = match op {
-        BinaryOp::Eq => equal_values(left, right)?,
-        BinaryOp::Ne => !equal_values(left, right)?,
-        BinaryOp::In => contains(right, left)?,
-        BinaryOp::NotIn => !contains(right, left)?,
-        BinaryOp::Gt => compare_ordered(left, right, std::cmp::Ordering::is_gt)?,
-        BinaryOp::Gte => compare_ordered(left, right, std::cmp::Ordering::is_ge)?,
-        BinaryOp::Lt => compare_ordered(left, right, std::cmp::Ordering::is_lt)?,
-        BinaryOp::Lte => compare_ordered(left, right, std::cmp::Ordering::is_le)?,
-        BinaryOp::Add
-        | BinaryOp::Sub
-        | BinaryOp::Mul
-        | BinaryOp::Div
-        | BinaryOp::Rem
-        | BinaryOp::And
-        | BinaryOp::Or => unreachable!("non-comparison operators are handled earlier"),
-    };
+use std::iter::Zip;
+use std::slice;
 
-    Ok(Value::Bool(result))
+use serde_json::{Map, Value, map};
+
+use super::number::compare_numbers;
+use super::value::{eval_error, type_name};
+use crate::Error;
+
+pub(super) fn equal(left: &Value, right: &Value) -> Result<bool, Error> {
+    compare(left, right, &mut Vec::new())
 }
 
-fn contains(collection: &Value, expected: &Value) -> Result<bool, Error> {
-    let Value::Array(values) = collection else {
-        return Err(eval_error(format!(
-            "membership requires an array, found {}",
-            type_name(collection)
-        )));
-    };
-
+pub(super) fn contains(values: &[Value], expected: &Value) -> Result<bool, Error> {
+    let mut stack = Vec::new();
     for value in values {
-        if equal_values(value, expected)? {
+        if compare(value, expected, &mut stack)? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-pub(super) fn equal_values(left: &Value, right: &Value) -> Result<bool, Error> {
-    enum Frame<'a> {
-        Values(&'a Value, &'a Value),
-        Array {
-            left: &'a [Value],
-            right: &'a [Value],
-            index: usize,
-        },
-        Object {
-            left: serde_json::map::Iter<'a>,
-            right: &'a serde_json::Map<String, Value>,
-        },
+enum Frame<'a> {
+    Array(Zip<slice::Iter<'a, Value>, slice::Iter<'a, Value>>),
+    Object(map::Iter<'a>, &'a Map<String, Value>),
+}
+
+impl<'a> Frame<'a> {
+    fn next(&mut self) -> Option<(&'a Value, &'a Value)> {
+        match self {
+            Self::Array(items) => items.next(),
+            // Both key sets were checked before comparing any values.
+            Self::Object(fields, right) => fields.next().map(|(key, value)| (value, &right[key])),
+        }
     }
+}
 
-    let mut pending = vec![Frame::Values(left, right)];
-
-    while let Some(frame) = pending.pop() {
-        let Frame::Values(left, right) = frame else {
-            match frame {
-                Frame::Array { left, right, index } => {
-                    if index < left.len() {
-                        pending.push(Frame::Array {
-                            left,
-                            right,
-                            index: index + 1,
-                        });
-                        pending.push(Frame::Values(&left[index], &right[index]));
-                    }
-                }
-                Frame::Object { mut left, right } => {
-                    if let Some((key, left_value)) = left.next() {
-                        let Some(right_value) = right.get(key) else {
-                            return Ok(false);
-                        };
-                        pending.push(Frame::Object { left, right });
-                        pending.push(Frame::Values(left_value, right_value));
-                    }
-                }
-                Frame::Values(_, _) => unreachable!("value frames are handled above"),
-            }
-            continue;
-        };
-
+fn compare<'a>(
+    mut left: &'a Value,
+    mut right: &'a Value,
+    stack: &mut Vec<Frame<'a>>,
+) -> Result<bool, Error> {
+    // An earlier mismatch can leave siblings pending. Keep only the capacity.
+    stack.clear();
+    loop {
         match (left, right) {
-            (Value::Number(left), Value::Number(right)) => {
-                if compare_numbers(left, right)? != std::cmp::Ordering::Equal {
+            (Value::Number(a), Value::Number(b)) => {
+                if !compare_numbers(a, b)?.is_eq() {
                     return Ok(false);
                 }
             }
             (Value::Null, Value::Null) => {}
-            (Value::Bool(left), Value::Bool(right)) => {
-                if left != right {
+            (Value::Bool(a), Value::Bool(b)) => {
+                if a != b {
                     return Ok(false);
                 }
             }
-            (Value::String(left), Value::String(right)) => {
-                if left != right {
+            (Value::String(a), Value::String(b)) => {
+                if a != b {
                     return Ok(false);
                 }
             }
-            (Value::Array(left), Value::Array(right)) => {
-                if left.len() != right.len() {
+            (Value::Array(a), Value::Array(b)) => {
+                if a.len() != b.len() {
                     return Ok(false);
                 }
-                pending.push(Frame::Array {
-                    left,
-                    right,
-                    index: 0,
-                });
+                if !a.is_empty() {
+                    stack.push(Frame::Array(a.iter().zip(b)));
+                }
             }
-            (Value::Object(left), Value::Object(right)) => {
-                if left.len() != right.len() || left.keys().any(|key| !right.contains_key(key)) {
+            (Value::Object(a), Value::Object(b)) => {
+                if a.len() != b.len() || a.keys().any(|key| !b.contains_key(key)) {
                     return Ok(false);
                 }
-                pending.push(Frame::Object {
-                    left: left.iter(),
-                    right,
-                });
+                if !a.is_empty() {
+                    stack.push(Frame::Object(a.iter(), b));
+                }
             }
             _ => {
                 return Err(eval_error(format!(
@@ -127,32 +85,16 @@ pub(super) fn equal_values(left: &Value, right: &Value) -> Result<bool, Error> {
                 )));
             }
         }
-    }
 
-    Ok(true)
-}
-
-fn compare_ordered(
-    left: &Value,
-    right: &Value,
-    check: impl FnOnce(std::cmp::Ordering) -> bool,
-) -> Result<bool, Error> {
-    match (left, right) {
-        (Value::Number(left), Value::Number(right)) => {
-            let ordering = compare_numbers(left, right)?;
-            Ok(check(ordering))
+        loop {
+            let Some(frame) = stack.last_mut() else {
+                return Ok(true);
+            };
+            if let Some(pair) = frame.next() {
+                (left, right) = pair;
+                break;
+            }
+            stack.pop();
         }
-        (Value::String(left), Value::String(right)) => Ok(check(left.cmp(right))),
-        _ => Err(eval_error(format!(
-            "cannot compare {} and {}",
-            type_name(left),
-            type_name(right)
-        ))),
     }
 }
-use serde_json::Value;
-
-use super::ast::BinaryOp;
-use super::number::compare_numbers;
-use super::value::{eval_error, type_name};
-use crate::Error;

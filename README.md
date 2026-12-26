@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.8.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.9.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.8.0" }
+rules = { package = "halo-rules", version = "=0.9.0" }
 serde_json = "1"
 ```
 
@@ -154,12 +154,17 @@ See [the explanation example](examples/explain.rs). Both views borrow the
 engine and support JSON serialization. Only `explain` collects the extra
 execution rows.
 
-In the 0.4 checkout, a failed explanation returns `rules::explain::Failure`.
+A failed explanation returns `rules::explain::Failure`.
 Its `error` contains the original boxed `rules::Error`. Its `steps` contain
 zero-based rule and pattern indexes, candidate totals and binding counts.
 An interrupted pattern has `bindings: None`. A completed empty match has
 `Some(0)`. The log is bounded by the plan's pattern declarations and never
 contains facts or a partial decision. `execute` still returns `rules::Error`.
+
+Definition errors preserve the original field and array
+positions. For example, an invalid rank points to `rules[0].rank` in
+`error.path()`, the compile location and `error.info().path()`. Text, JSON
+values and cached compilation use the same paths.
 
 Template errors include keys and array indexes in `error.path()`, for example
 `rules[0].then[0].payload.detail[0].price`. Keys containing punctuation use
@@ -269,17 +274,36 @@ matching rules or running actions.
 | `run.max_value_bytes` | 8 MiB | One runtime expression result, including a temporary value |
 | `run.max_value_depth` | 64 | Nested arrays and objects in a runtime value |
 | `compile.max_args_bytes`, `run.max_args_bytes` | 8 MiB | One argument array during compilation or execution |
+| `run.max_updates`, `run.max_events`, `run.max_commands` | 100,000 each | Independent counts across selected hits in one execution |
 | `run.max_decision_bytes` | 32 MiB | Complete decision, including final facts and stats |
 
 ### Results and actions
+
+Before each `assign`, `event` or `invoke`, the engine checks the corresponding
+update, event or command count. An exhausted limit stops the run before
+that action evaluates expressions, calls registered functions or renders
+a template. Only committed items count. Each batch item starts with fresh
+limits.
 
 Each event includes `rule_id` (JSON `ruleId`), `name` and `payload`. The rule
 ID distinguishes same-name events and counts toward the output limit before
 template evaluation.
 
+In the current source, each `Fact.data` is limited to 127 nested containers,
+including the root object. Admission and assignment enforce this limit.
+Expression values and host results respect the smaller of their phase limit
+and 127. Reading a field applies the expression limit only to the value read.
+See the [depth rules](https://github.com/halo-space/rules/blob/main/docs/api.md#规则数据深度).
+
 Templates check remaining output space as they append text and build containers.
 If a fragment exceeds the budget, later expressions are skipped. The engine
 checks the full decision after the last action and returns no partial result.
+
+An equality join applies `run.max_value_bytes` to both operands and the
+boolean result, even for a non-match. If an index cannot safely skip a
+comparison, the matcher scans in order and preserves short-circuiting.
+`stats.visits` and `run.max_visits` include candidates inspected while
+building the index and any subsequent scan.
 
 `stats.patterns` counts every pattern declared by enabled rules, including
 stages skipped after an earlier empty match.

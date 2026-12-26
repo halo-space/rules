@@ -2,14 +2,14 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.8.0. Both text compilers use `rules::json::decode`
+depends on `halo-rules` 0.9.0. Both text compilers use `rules::json::decode`
 to reject duplicate keys, including keys written with JSON escapes.
 
 See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.6.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.7.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -62,7 +62,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.6.0" }
+flows = { package = "halo-flows", version = "=0.7.0" }
 pollster = "0.4"
 ```
 
@@ -120,9 +120,23 @@ A decision node uses its own `rules::Compiler` for rule limits.
 
 ## Execution
 
+`Runner::build` and `Runner::build_with` check graph structure, limits and
+joins before looking up component kinds. If a kind is missing, the first
+such node in the `nodes` array gets `UnknownComponent` and no factory runs.
+
+Once all kinds resolve, the compiler calls each node's factory in declaration
+order, even when multiple nodes use the same kind. It checks each component's
+routes before building the next node. A configuration or route error stops
+further construction. Earlier factory calls are not rolled back.
+
+`error.path()` and `error.info().path()` identify the
+original definition field, such as `edges[2].route` or `nodes[1].join[0]`.
+An invalid rank in an inline rule points to `nodes[1].config.rules.rules[0].rank`.
+Its nested rule error keeps `rules[0].rank`. Execution errors use the node
+and step, and omit the definition path from the JSON snapshot.
+
 The runner assigns logical steps and dispatches results in FIFO order.
 
-- `Runner::build` validates each component configuration once per node;
 - `runner.id()` reads the graph id. Clones share the graph and components even after the registry is dropped;
 - components return `Outcome` and never call downstream nodes;
 - `Runner` runs one component at a time by default;
@@ -209,7 +223,7 @@ Keep them short. The observer receives no messages or context values.
 - `Call.step` starts at one. `Call.item` identifies a zero-based batch input.
   Individual runs and rejected batch configurations use `None`.
 
-Use `runner.explain(vars, message, options).await` to retain started calls
+Use `runner.explain((vars, message), options).await` to retain started calls
 in logical order, including any admitted peers of a failed branch. The
 success type `explain::Report` contains `output` and `steps`. The error type
 `explain::Failure` contains the original `error` and `steps` only. A rejected
@@ -290,14 +304,27 @@ component with no declared routes needs no list.
 
 ## Run limits and errors
 
-`limits.run.max_message_bytes` measures the serialized `Message`, including its
-payload and metadata, before entry and before a component result is queued or
-recorded as a completion.
+`runner.check(&message)` checks one pending slot, JSON depth, serialized
+message size and the initial buffer reservation, in that order. A message
+can fit its own byte limit and still exceed the buffer.
 
-`runner.check(&message)` checks one pending slot, the serialized message size
-and the initial buffer reservation, in that order. A message can fit its own
-limit and still exceed the buffer. Later fan-out and completions are checked
-during execution.
+The payload and **each metadata value** may contain up to 127 nested arrays
+or objects. Scalars add no levels. Empty containers count. The message
+envelope and the metadata key map do not count toward depth. A join adds
+one array level to its deepest payload and keeps the original metadata.
+For example, a payload of depth 127 can enter a component, but cannot be
+wrapped in a join array. An excessive value fails with `ResourceLimitExceeded`.
+
+The runner checks depth before measuring `limits.run.max_message_bytes`
+on the complete serialized message, including metadata. This applies at
+entry, during concurrent staging, before fan-out or completion, and after
+assembling a join. Parsers may have their own limits on the full envelope.
+
+Construction preserves the input. Preflight borrows it. Dropping a `Message`
+safely releases even unchecked values, including unread batch items.
+Check untrusted messages before cloning, formatting or serializing them
+yourself. After `into_parts()` the caller owns both raw JSON parts and
+their disposal.
 
 `limits.run.max_buffer_bytes` defaults to 32 MiB per run. It counts compact JSON
 bytes for queued and admitted inputs, waiting join parts and completions,
@@ -358,7 +385,7 @@ decision, including its output limits, before the node chooses `matched` or
 | Omit `config.output` or set it to `"decision"` | Full `rules::Decision` |
 | Set `config.output` to `"facts"` | Final Fact array, ready for another decision node |
 
-In the 0.4 source checkout, a full decision includes the ordered `commands`
+A full decision includes the ordered `commands`
 array. `stats.commands` counts those commands and `stats.selected` counts
 matches selected by the rule policy. Use `flows::error::Code` to inspect the
 Flow error. A rule failure also exposes the underlying `rules::Error` via

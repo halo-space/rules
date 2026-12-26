@@ -25,13 +25,14 @@ impl Runner {
     /// Checks whether the initial message can be admitted before a component
     /// is called.
     ///
-    /// This checks the message size, one pending branch and its buffer bytes.
+    /// This borrows the message and checks payload and metadata depth,
+    /// serialized size, one pending branch and its buffer bytes.
     /// It does not inspect component behavior, routes, joins, steps or
     /// completions.
     ///
     /// # Errors
     ///
-    /// Returns an error when the message exceeds its size limit or the plan
+    /// Returns an error when a depth or size limit is exceeded or the plan
     /// cannot reserve the initial branch and its buffer space.
     pub fn check(&self, message: &Message) -> Result<(), Error> {
         Buffer::admit(&self.plan, message).map(drop)
