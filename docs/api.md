@@ -7,7 +7,7 @@
 | 用途 | 入口 |
 |---|---|
 | 编译和执行 | `Engine`, `Compiler` |
-| 执行前预检 | `Engine::check`, `Engine::check_batch`, `Engine::limits` |
+| 执行前预检 | `Engine::check`, `Engine::check_batch`, `Engine::limits`, `fact::Check` |
 | 输入事实 | `Fact`, `fact::Input` |
 | 决策结果 | `Decision`, `Matched`, `Event`, `Update`, `Command`, `FactRef`, `Stats` |
 | 策略和模式 | `Policy`, `Mode` |
@@ -20,10 +20,17 @@
 
 `Compiler` 持有 `Limits` 和宿主函数，`Engine` 持有只读计划与生效限制，`Cache` 只管理可复用的计划。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
 
+### JSON 文本准入
+
+`json::decode`、`Engine::build`、`Compiler` 的校验与编译入口以及 `Runner::build`、`Runner::build_with` 共用 `json::Source<'a>`。传 `&str` 或 `&String` 时只在调用期间借用原文，传 `String` 时移交原缓冲区。解码后的值、编译结果、缓存计划和错误均可在原文释放后使用。显式构造 `Source` 的改动见[迁移说明](release.md#halo-rules-0110-与-halo-flows-090)。
+
 `json::decode(input, max_bytes)` 接受文本或 `serde_json::Value`，按键递归排序。规则与 Flow 定义最多嵌套 127 层对象或数组。规则字段和输出格式见[规则 JSON](rule-ir-schema.md)。
 
-- 文本先检查原始字节数和解码后的重复键。已有值无法恢复被覆盖的键。
+- 文本先按 UTF-8 字节数检查完整原文，含空白和转义写法。超过上限时直接拒绝，不复制整份文档，也不查询计划缓存或调用工厂。恰好等于上限时继续解析，按解码后的键判重。
+- 已有 `Value` 直接进入结构与紧凑编码检查，无法恢复被覆盖的键。
 - 两种输入都检查紧凑 JSON 字节数。数字展开后可能比原文更长。规则的 `max_rule_bytes` 和 Flow 的 `max_definition_bytes` 分别约束对应定义的原文与紧凑编码。
+
+即使启用了 `serde_json/arbitrary_precision`，`json::decode` 也会把 `{"$serde_json::private::Number":"21"}` 保留为只有一个字段的对象。真正的数字 `21` 仍是数字。规则和 Flow 构建入口遵守相同约定。若业务数据可能包含此类键，请直接传原始文本，或先用 `rules::json::decode` 构造 `Value`。其他解码器提前转换过的值无法还原。
 
 错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 `error::Info` 快照。规则和 Flow 均可通过 `Error::path()` 和 `error::Info::path()` 读取[定义路径](error-contract.md#定义路径)。Flow 的执行错误还可指向[决策节点输入](error-contract.md#决策节点输入)，例如 `payload[1].id`。
 
@@ -81,10 +88,31 @@
 
 | 接口 | 检查内容 | 执行时才知道的结果 |
 |---|---|---|
-| `Engine::check(facts)` | 输入转换、数量、身份、数据形状、结构深度和字节预算 | 条件、变量、动作、命中数量和完整决策大小 |
+| `Engine::check(&fact)` 或 `Engine::check(&facts)` | 数量、数据形状、身份、深度和字节预算 | 条件、变量、动作、命中数量和完整决策大小 |
+| `Engine::check_batch(inputs)` | 按需对每个事实或每组事实调用 `check` | 与单条预检相同 |
 | `Runner::check(&message)` | 借用消息，检查待处理名额、结构深度、消息字节和缓冲字节 | 组件结果、路由、汇聚、后续缓冲和完成数 |
 | `Runner::check(&input)` | 借用完整输入，消息检查通过后再检查各变量的深度和整表字节 | 与单条消息相同 |
 | `Runner::check_batch(inputs)` | 按需消费每一项，对该项调用 `check` | 与单条预检相同 |
+
+### 规则输入
+
+`fact::Check` 是预检的泛型约束。可以直接传 `&Fact`、`&[Fact]`、`&Vec<Fact>` 或 `&[Fact; N]`。预检只借用这些事实，不复制 JSON。检查成功与失败都保留原值。执行仍接管输入并重新校验，预检后改动的字段也会生效。
+
+```rust
+engine.check(&facts)?;                // 整个 Vec<Fact> 作为一组，组内检查重复身份
+let decision = engine.execute(facts)?; // 直接移交原来的向量
+```
+
+`engine.check_batch(&facts)` 逐条预检，`engine.check_batch(facts.chunks(32))` 每个切片作为一组。不同组可以重复使用相同身份，每组从 `facts[0]` 开始定位，独立计算额度。空切片作为一组仍需计量 `[]` 的两字节，空迭代器则不做检查。
+
+```rust
+engine.check_batch(&groups).collect::<Result<(), _>>()?; // groups 为 Vec<Vec<Fact>>
+let decisions = engine.batch(groups).collect::<Result<Vec<_>, _>>()?;
+```
+
+直接传 `Fact`、`Vec<Fact>` 或实现 `fact::Input` 的宿主类型会消费输入。宿主只需实现 `Input`，转换失败时保留[自定义字段路径](error-contract.md#规则事实预检)。无论采用哪种形式，预检都不执行规则。执行本身会校验输入，只在宿主需要提前判断时单独预检。
+
+### Flow 输入
 
 当 `vars` 和 `message` 分开持有时，直接传两个引用。已有 `run::Input` 或 `(Vars, Message)` 元组时，传 `&input` 即可。单条预检同步返回，成功和失败都保留原值，无需复制或创建流。
 
@@ -95,13 +123,17 @@ let output = runner.run((vars, message)).await?;
 
 两种预检按相同顺序返回首个错误。先检查待处理名额，再检查 payload 深度、metadata 深度、消息字节、缓冲字节、各变量深度和整表字节。预检不处理并发、取消或截止时间。入口错误保留节点和第 1 步。
 
+### 执行边界
+
 预检成功仅表示可以开始处理。决策节点在收到消息时才校验事实数组，入口预检不会提前执行节点。实际执行仍会检查输入。`check_batch` 延迟到请求元素时逐项检查，规则返回迭代器，Flow 返回流。两者均不预取下一项。`Engine::batch` 逐项执行，`Runner::batch` 可在有界窗口内预取，详见[批量执行](../flows/README.md#concurrency-and-batches)。
 
 ### 规则数据深度
 
 当前源码对每个 `Fact.data` 单独检查 127 层结构上限。根对象计一层，嵌套的数组与对象各加一层，标量不增加层数。外部事实数组和 `Fact` 包装不计入。`assign` 把目标所在的容器层数与新值的深度相加，超过上限时拒绝写入。`i.x` 与 `i.data.x` 都只包含一层父对象。
 
-结构上限独立于 `run.max_value_depth`。例如把求值深度设为 2 后，一份包含 3 层业务数据的事实仍可通过预检。读取其中的标量可以成功，读取超过求值深度的完整对象才会失败。超限时的来源路径见[错误与控制](error-contract.md#规则数据深度)。此项只覆盖规则引擎已经接管的数据，未拉取的批次元素和自定义输入转换过程仍由宿主管理。
+每个 `event.payload` 和 `invoke.args` 也各自最多 127 层，根对象计一层。嵌入[完整表达式](expression-language.md#模板)时，包含该字段的对象和数组都要计入。外层事件、命令、集合和 `Decision` 不计入这个上限。宿主读取完整信封时还要为外层结构预留深度。决策节点把完整决策作为消息传递时，仍对整个消息的 payload 执行 [Flow 消息深度](#flow-消息深度)检查。
+
+结构上限独立于 `run.max_value_depth`。例如把求值深度设为 2 后，一份包含 3 层业务数据的事实仍可通过预检。读取其中的标量可以成功，读取超过求值深度的完整对象才会失败。超限时的来源路径见[错误与控制](error-contract.md#规则数据深度)。引擎只负责释放已经接管的数据。借用预检发现超深数据后，原值仍由宿主负责安全释放。宿主也负责未拉取的批次元素和自定义输入转换过程。
 
 ### Flow 消息深度
 

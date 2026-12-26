@@ -70,7 +70,7 @@ impl Compiler {
     /// # Errors
     ///
     /// Returns the same first compilation error as [`Self::compile`].
-    pub fn validate(&self, input: impl Into<Source>) -> Result<(), Error> {
+    pub fn validate<'a>(&self, input: impl Into<Source<'a>>) -> Result<(), Error> {
         self.plan(input.into()).map(drop)
     }
 
@@ -79,7 +79,7 @@ impl Compiler {
     /// # Errors
     ///
     /// Returns an error for invalid definitions or exceeded compilation limits.
-    pub fn compile(&self, input: impl Into<Source>) -> Result<Engine, Error> {
+    pub fn compile<'a>(&self, input: impl Into<Source<'a>>) -> Result<Engine, Error> {
         let plan = self.plan(input.into())?;
         Ok(Engine::from_plan(Arc::new(plan), self.limits.run))
     }
@@ -93,7 +93,11 @@ impl Compiler {
     /// # Errors
     ///
     /// Returns the same errors as [`Self::compile`]. Failed plans are not cached.
-    pub fn compile_cached(&self, input: impl Into<Source>, cache: &Cache) -> Result<Engine, Error> {
+    pub fn compile_cached<'a>(
+        &self,
+        input: impl Into<Source<'a>>,
+        cache: &Cache,
+    ) -> Result<Engine, Error> {
         if !self.functions.is_empty() {
             return self.compile(input);
         }
@@ -104,7 +108,7 @@ impl Compiler {
         Ok(Engine::from_plan(plan, self.limits.run))
     }
 
-    pub(crate) fn plan(&self, input: Source) -> Result<Plan, Error> {
+    pub(crate) fn plan(&self, input: Source<'_>) -> Result<Plan, Error> {
         compile::from_value(self.source(input)?, self)
     }
 

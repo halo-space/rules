@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, de::IgnoredAny};
-use serde_json::Value;
 
 use crate::Error;
 use crate::error::{Code, Phase};
+use crate::json::Data;
 use crate::limits::{Compile, resource_limit_error};
 use crate::model::Raw;
 
@@ -168,7 +168,7 @@ pub(super) struct Event {
     #[serde(rename = "event")]
     pub name: String,
     #[serde(default, deserialize_with = "crate::model::raw::non_null")]
-    pub payload: Option<Value>,
+    pub payload: Option<Data>,
 }
 
 #[derive(Deserialize)]
@@ -178,5 +178,5 @@ pub(super) struct Invoke {
     _tag: IgnoredAny,
     pub name: String,
     #[serde(default, deserialize_with = "crate::model::raw::non_null")]
-    pub args: Option<Value>,
+    pub args: Option<Data>,
 }

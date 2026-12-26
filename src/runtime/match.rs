@@ -82,12 +82,9 @@ pub(super) fn r#match<'a>(
         reserve_bounded(&mut hits, rule_bindings.len(), limits.max_hits, "hits")
             .map_err(|error| error.with_rule_id(rule.id.clone()))?;
 
-        for (binding_sequence, bindings) in rule_bindings.into_iter().enumerate() {
-            hits.push(Hit {
-                rule,
-                binding_sequence,
-                bindings,
-            });
+        // Selection relies on declaration order, then binding generation order.
+        for bindings in rule_bindings {
+            hits.push(Hit { rule, bindings });
         }
     }
 

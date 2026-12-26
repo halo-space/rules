@@ -327,3 +327,41 @@ source locations and SHALL fail on unexpected panics.
 - **WHEN** an expression contains a decimal literal without a finite floating point representation
 - **THEN** compilation fails with ExpressionParse at the expression path even when arbitrary precision JSON is enabled
 - **AND** raw JSON values retain the host's number representation
+
+### Requirement: Rule definitions require named records
+
+The compiler SHALL require a JSON object at the definition root and for each entry of `payloads`, `rules`, `vars`, `when` and `then`. It SHALL reject a positional array even when all values match Rust field order. This check SHALL precede static payload evaluation and SHALL NOT restrict arrays in business values.
+
+#### Scenario: Invalid rule record
+
+- **WHEN** the root or any record is a non-object
+- **THEN** compilation and validation fail with `InvalidSchema` at `$` or the exact record path in the compile phase
+- **AND** text, owned values, cached compilation and serialized errors preserve that path and the enclosing named rule ID when available
+- **AND** no failed plan is cached
+
+#### Scenario: Disabled rule with a positional pattern
+
+- **WHEN** a disabled rule contains an array in place of its second pattern
+- **THEN** the error identifies `rules[i].when[1]` using the original rule index and no positional field suffix
+
+#### Scenario: Nested business arrays
+
+- **WHEN** a valid declaration contains an array as its value or a template contains nested arrays
+- **THEN** those values retain their existing semantics
+- **AND** an unknown tag in an action object still reports the action type field
+
+### Requirement: Definition consumers retain opaque JSON data
+
+Rule compilation and Flow construction SHALL preserve the type and content of JSON data in declarations, templates, node configuration and embedded rules after normalization. They SHALL NOT reinterpret an object based on a special member name.
+
+#### Scenario: Cached rule uses a literal key
+
+- **WHEN** text, differently ordered text and a structured definition contain the same literal object
+- **THEN** direct and cached execution return the same object and use one normalized cache entry
+- **AND** replacing the object with the corresponding numeric token produces a distinct entry and result
+
+#### Scenario: A Flow passes configuration to a factory
+
+- **WHEN** a component config contains a literal number-like object or an inline rule uses such an object
+- **THEN** the component or embedded rule receives the intact object for both text and value inputs
+- **AND** the original schema diagnostics for invalid fields are preserved

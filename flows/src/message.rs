@@ -7,6 +7,8 @@ use serde_json::Value;
 
 use crate::{Error, depth, size};
 
+mod count;
+
 /// A payload and its transport metadata.
 ///
 /// Construction preserves the supplied values. [`Runner::check`](crate::Runner::check)

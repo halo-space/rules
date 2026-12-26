@@ -88,3 +88,28 @@ fn per_item_limits_are_reset() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn borrowed_batches_preserve_group_boundaries_and_stop_on_demand() -> Result<(), Error> {
+    let mut limits = Limits::default();
+    limits.run.max_facts = 2;
+    let engine = Compiler::with_limits(limits).compile(SOURCE)?;
+    let other = || Fact::new("order", "other", json!({"active":true}));
+    let facts = [order(true), other(), order(false), order(true), other()];
+    engine.check_batch(&facts).collect::<Result<(), _>>()?;
+    let duplicate = engine.check(&facts[2..4]).unwrap_err();
+    assert_eq!(duplicate.path(), Some("facts[1].id"));
+    let pulled = Cell::new(0);
+    let groups = facts.chunks(2).inspect(|_| pulled.set(pulled.get() + 1));
+    let mut checks = engine.check_batch(groups);
+    assert_eq!(pulled.get(), 0);
+    assert_eq!(checks.next(), Some(Ok(())));
+    assert_eq!(checks.next(), Some(Err(duplicate.clone())));
+    drop(checks);
+    assert_eq!(pulled.get(), 2);
+
+    let results: Vec<_> = engine.check_batch(facts.chunks(2)).collect();
+    assert_eq!(results, [Ok(()), Err(duplicate), Ok(())]);
+    assert_eq!(engine.batch(facts).collect::<Result<Vec<_>, _>>()?.len(), 5);
+    Ok(())
+}

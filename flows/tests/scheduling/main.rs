@@ -9,6 +9,7 @@ mod batch;
 mod branches;
 mod bytes;
 mod observation;
+mod stage;
 
 fn options(width: usize) -> Options {
     Options::new().with_concurrency(width.try_into().expect("positive width"))

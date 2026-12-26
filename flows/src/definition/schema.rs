@@ -7,7 +7,10 @@ use super::Definition;
 use crate::Error;
 use crate::error::{Code, path};
 
+mod records;
+
 pub(crate) fn read(value: &Value) -> Result<Definition, Error> {
+    records::check(value)?;
     serde_path_to_error::deserialize(value).map_err(|source| {
         let path = source.path();
         let mut error = Error::new(

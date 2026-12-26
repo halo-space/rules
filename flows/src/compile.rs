@@ -13,7 +13,7 @@ mod nodes;
 mod routes;
 
 pub(crate) fn from_source(
-    input: Source,
+    input: Source<'_>,
     registry: &Registry,
     limits: Limits,
 ) -> Result<Plan, Error> {
@@ -22,7 +22,7 @@ pub(crate) fn from_source(
         check("definition bytes", max, text.len()).map_err(|error| error.at("$"))?;
     }
     let value = rules::json::decode(input, max).map_err(|error| invalid_json(&error))?;
-    compile(value, registry, limits)
+    compile(&value, registry, limits)
 }
 
 fn invalid_json(error: &rules::Error) -> Error {
@@ -38,11 +38,16 @@ fn invalid_json(error: &rules::Error) -> Error {
     Error::new(code, format!("invalid flow JSON: {message}")).at("$")
 }
 
-fn compile(value: Value, registry: &Registry, limits: Limits) -> Result<Plan, Error> {
-    let definition = schema::read(&value)?;
-    drop(value);
+fn compile(value: &Value, registry: &Registry, limits: Limits) -> Result<Plan, Error> {
+    let definition = schema::read(value)?;
     let graph = graph::validate(&definition, limits.compile)?;
-    let nodes = nodes::build(definition.nodes, graph.edges, definition.strict, registry)?;
+    let nodes = nodes::build(
+        definition.nodes,
+        &value["nodes"],
+        graph.edges,
+        definition.strict,
+        registry,
+    )?;
     Ok(Plan {
         id: definition.id,
         entry: graph.entry,

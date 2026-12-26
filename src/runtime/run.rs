@@ -1,6 +1,4 @@
-use super::{
-    Context, Hooks, admit, executor, r#match::r#match, output::Output, policy::apply_policy,
-};
+use super::{Context, Hooks, admit, executor, r#match::r#match, output::Output, policy};
 use crate::fact::Input;
 use crate::limits::Run;
 use crate::model::Plan;
@@ -28,7 +26,7 @@ fn execute<'a>(
     let mut ctx = Context::new(facts, limits, plan.payloads());
     let (hits, scan) = r#match(plan.rules(), &ctx, limits, hooks.trace())?;
     let count = hits.len();
-    let selected = apply_policy(hits, plan.policy())?;
+    let selected = policy::select(hits, plan.policy())?;
     hooks.selected(&selected);
     let mut output = Output::new(limits);
     executor::execute(&selected, &mut ctx, &mut output, hooks)?;

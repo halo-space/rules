@@ -3,6 +3,8 @@ mod depth;
 mod json;
 mod numbers;
 mod parser;
+mod template;
+mod text;
 
 use rules::{Cache, Compiler, Error};
 use serde_json::{Value, json};

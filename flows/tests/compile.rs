@@ -177,6 +177,55 @@ fn definition_byte_limit_is_checked_before_factories_build() {
 }
 
 #[test]
+fn raw_utf8_limit_precedes_duplicates_and_factory_calls() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let registry = registry(Arc::clone(&count));
+    let mut limits = Limits::default();
+    let text = String::from(
+        r#"{"id":"flow","entry":"a","nodes":[{"id":"a","kind":"test","config":{"label":"订单📦"}}]}"#,
+    );
+    let duplicate = text.replace(r#""label":"#, r#""l\u0061bel":0,"label":"#);
+    for input in [&text, &duplicate] {
+        let max = input.len() - 1;
+        limits.compile.max_definition_bytes = max;
+        assert!(input.chars().count() < max);
+        let error = Runner::build_with(input, &registry, limits).unwrap_err();
+        assert_eq!(error.code(), Code::ResourceLimitExceeded);
+        assert_eq!(error.info().path(), Some("$"));
+        assert_eq!((error.node(), error.step()), (None, None));
+        assert_eq!(
+            error.message(),
+            format!(
+                "resource limit 'definition bytes' exceeded: maximum {max}, actual {}",
+                input.len()
+            )
+        );
+        assert_eq!(
+            Runner::build_with(input.as_str(), &registry, limits).unwrap_err(),
+            error
+        );
+        assert_eq!(
+            Runner::build_with(input.clone(), &registry, limits).unwrap_err(),
+            error
+        );
+    }
+    limits.compile.max_definition_bytes = duplicate.len();
+    let error = Runner::build_with(&duplicate, &registry, limits).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidJson);
+    assert_eq!(error.path(), Some("$"));
+    assert!(error.message().contains("duplicate JSON object key"));
+    assert_eq!(
+        Runner::build_with(duplicate, &registry, limits).unwrap_err(),
+        error
+    );
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+
+    limits.compile.max_definition_bytes = text.len();
+    Runner::build_with(&text, &registry, limits).expect("exact byte limit");
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn duplicate_json_keys_are_rejected_before_factories_build() {
     let count = Arc::new(AtomicUsize::new(0));
     let registry = registry(Arc::clone(&count));

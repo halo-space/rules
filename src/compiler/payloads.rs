@@ -28,7 +28,7 @@ pub(super) fn prepare(declarations: Vec<Payload>, compiler: &Compiler) -> Result
             .at(Phase::Compile, format!("payloads[{index}].name")));
         }
         let (value, field, deps) = match (value, expression) {
-            (Some(value), None) => (value, "value", Deps::default()),
+            (Some(value), None) => (value.0, "value", Deps::default()),
             (None, Some(source)) => {
                 let (value, deps) = eval(&source, &scope, compiler).map_err(|error| {
                     error.at(Phase::Compile, format!("payloads[{index}].expression"))

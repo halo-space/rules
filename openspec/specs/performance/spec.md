@@ -312,3 +312,37 @@ repeat the depth check. Storage SHALL remain bounded per message.
 - **WHEN** an admitted message is fanned out, staged and forwarded unchanged to completion
 - **THEN** all branches can use the original measurement while preserving their separate charges
 - **AND** a host workload compares different message sizes, fan-out counts, concurrency widths and newly rebuilt outputs
+
+### Requirement: Join memory measurements use fixed visits
+The host benchmark SHALL measure mixed joins with fixed candidate counts and
+vary prefix and predicate counts. It SHALL check visits and hits, exclude input
+preparation and compilation, and separate peak allocation from latency.
+
+#### Scenario: Predicate count changes
+- GIVEN identical candidates and a fixed number of prefixes with no final matches
+- WHEN the host varies the number of passing Alpha predicates before a false Join
+- THEN visits and hits stay fixed for that prefix count and the report identifies the workload
+
+### Requirement: Measure selection separately from execution
+
+Policy comparisons SHALL distinguish selection time on complete hit vectors
+from execution time and peak allocation. They SHALL cover mixed ranks, partial
+ties and equal ranks, and verify selected results or the exact unique conflict.
+
+#### Scenario: A large tied set
+
+- **WHEN** all four policies are measured on the same hit count
+- **THEN** the result identifies the rank distribution and the measured window
+- **AND** the selection window excludes matching, output construction and test validation
+
+### Requirement: Measure work after parallel staging overflow
+
+Staging measurements SHALL isolate prebuilt component replies from the cost
+of constructing their values and distinguish a single large emission from
+multiple returning peers. They SHALL verify exact diagnostics and settlement.
+
+#### Scenario: Mixed overflow samples
+
+- **WHEN** a staging optimization is measured
+- **THEN** the report includes early overflow, an exact fit, cached and fresh data and a late rejection
+- **AND** it distinguishes necessary diagnostic work from avoidable work

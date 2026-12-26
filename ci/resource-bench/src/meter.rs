@@ -71,10 +71,14 @@ fn record_alloc(size: usize) {
     }
 }
 
+pub(super) fn live() -> usize {
+    CURRENT.load(Ordering::Relaxed)
+}
+
 pub(super) fn reset() {
     ALLOCS.store(0, Ordering::Relaxed);
     DEALLOCS.store(0, Ordering::Relaxed);
-    let current = CURRENT.load(Ordering::Relaxed);
+    let current = live();
     BASE.store(current, Ordering::Relaxed);
     PEAK.store(current, Ordering::Relaxed);
 }

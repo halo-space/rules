@@ -2,6 +2,22 @@
 
 ## 版本迁移
 
+### halo-rules 0.11.0 与 halo-flows 0.9.0
+
+从 `halo-rules 0.10.0` 和 `halo-flows 0.8.0` 升级时，请检查显式使用的 `json::Source` 类型、定义中的位置数组和深层模板。两个包的最低 Rust 版本仍为 1.97.0。
+
+规则与 Flow 在解析前[直接检查借用原文](api.md#json-文本准入)。直接传 `&str`、`&String`、`String` 或 `serde_json::Value` 的调用方式不变。显式使用 `rules::json::Source` 时，类型新增生命周期参数，`Text` 的内容改为 `Cow<'a, str>`。构造时可用 `Source::from(text)`。在结构体字段中保存借用文本时使用 `Source<'a>`，只保存移交的字符串或值时可用 `Source<'static>`。外层封装的输入约束可写为 `impl Into<Source<'a>>`。
+
+`halo-rules` 的[规则预检](api.md#规则输入)新增借用支持。已有 `Fact` 或 `Vec<Fact>` 时可将 `engine.check(facts.clone())` 改为 `engine.check(&facts)`，批量预检可直接传 `&groups` 或 `facts.chunks(n)`。预检泛型约束为 `fact::Check`，已有 `fact::Input` 实现自动满足。执行入口仍接管输入，借用预检后的原值由宿主管理。
+
+启用 `serde_json/arbitrary_precision` 时，[JSON 解码](api.md#halo-rules)保留与数字标记同名的业务键。以前可能被读成数字的 `{"$serde_json::private::Number":"21"}` 现在保持对象类型，并与数值 `21` 分别缓存。若要提供数字，请直接传 JSON 数字。此修复覆盖规则与 Flow 的定义入口，不改变外部解码器的行为。
+
+[规则声明](rule-ir-schema.md#规则集)与 [Flow 图](../flows/README.md#structured-definitions)要求具名对象。升级前将按 Rust 字段顺序拼出的记录改为对象，例如把 `"when":[["order","o"]]` 改为 `"when":[{"type":"order","as":"o"}]`。非对象动作现在返回 `InvalidSchema`，动作对象的未知标签仍返回 `UnknownActionType`。见[错误定位](error-contract.md#定义路径)。
+
+`halo-rules` 将每个事件的 `payload` 和命令的 `args` 限制为[最多 127 层](api.md#规则数据深度)。升级前请检查把深层业务对象直接嵌入模板的动作。过去可能返回无法单独解码的对象，现在会在插入位置报告 `ResourceLimitExceeded`，限额名为 `template depth`。Flow 决策节点通过 `source` 保留该错误。默认限额和信封格式保持不变。
+
+[关联缓存](history/benchmarks.md#26-p14-关联缓存)减少候选记录占用，[命中策略](history/benchmarks.md#29-p31-策略选择)只对 `all` 做完整排序。Flow [并发暂存](history/benchmarks.md#30-p32-flow-并发暂存)合并深度与字节检查，仍报告完整有效回复的总字节数。无需调整配置。
+
 ### halo-rules 0.10.0 与 halo-flows 0.8.0
 
 从 `halo-rules 0.9.0` 和 `halo-flows 0.7.0` 升级时，请先检查表达式深度、变量大小和决策节点的输入格式。最低 Rust 版本仍为 1.97.0。
@@ -108,10 +124,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.10.0](https://crates.io/crates/halo-rules/0.10.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.8.0](https://crates.io/crates/halo-flows/0.8.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.11.0](https://crates.io/crates/halo-rules/0.11.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.9.0](https://crates.io/crates/halo-flows/0.9.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.10.0"`。两个包分别包含源码、示例、测试、基准和 README。
+上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.11.0"`。两个包分别包含源码、示例、测试、基准和 README。
 
 - [能力矩阵](capabilities.md)说明可用功能与宿主职责。
 - [计划生命周期](plan-lifecycle.md)说明切换、失效和旧请求排空。

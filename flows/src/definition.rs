@@ -1,7 +1,6 @@
 pub(crate) mod schema;
 
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, de::IgnoredAny};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,8 +19,9 @@ pub(crate) struct Definition {
 pub(crate) struct Node {
     pub id: String,
     pub kind: String,
-    #[serde(default)]
-    pub config: Value,
+    // The factory borrows its normalized config directly from the graph.
+    #[serde(default, rename = "config")]
+    _config: IgnoredAny,
     #[serde(default)]
     pub unhandled: Vec<String>,
     #[serde(default, deserialize_with = "sources")]

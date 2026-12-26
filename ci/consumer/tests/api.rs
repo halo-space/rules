@@ -144,6 +144,8 @@ fn custom_input_matches_builtin_inputs() -> Result<(), rules::Error> {
     }
 
     let engine = Engine::build(definition("{{o.qty}}"))?;
+    engine.check(Order)?;
+    engine.check_batch([Order]).collect::<Result<(), _>>()?;
     let expected = engine.execute(order())?;
     assert_eq!(engine.execute(vec![order()])?, expected);
     assert_eq!(engine.execute(Order)?, expected);
@@ -166,6 +168,10 @@ fn custom_inputs_supply_a_path_while_the_engine_owns_the_phase() -> Result<(), r
 
     let engine = Engine::build(definition("{{o.qty}}"))?;
     let error = engine.check(Invalid).expect_err("invalid order");
+    assert_eq!(
+        engine.check_batch([Invalid]).next(),
+        Some(Err(error.clone()))
+    );
     assert_eq!(error, engine.execute(Invalid).expect_err("invalid order"));
     assert_eq!(error.path(), Some("orders[2].id"));
     assert_eq!(error.rule_id(), None);

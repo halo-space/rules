@@ -129,3 +129,24 @@ fn raw_bytes_are_checked_before_syntax() {
         Code::InvalidJson
     );
 }
+
+#[test]
+fn literal_number_keys_count_as_containers() {
+    let leaf = r#"{"$serde_json::private::Number":"21"}"#;
+    let value = decode(leaf, leaf.len()).unwrap();
+    assert_eq!(value["$serde_json::private::Number"], "21");
+    let at_limit = (0..126).fold(value, |v, _| Value::Array(vec![v]));
+    let text = at_limit.to_string();
+    assert_eq!(decode(&text, usize::MAX).unwrap(), at_limit);
+    let error = decode(format!("[{text}]"), usize::MAX).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidJson);
+}
+
+#[test]
+fn reserved_looking_fields_keep_their_schema_paths() {
+    let text =
+        r#"{"$serde_json::private::Number":"21","schemaVersion":"1.0","id":"shop","rules":[]}"#;
+    let error = rejected(&Compiler::new(), text);
+    assert_eq!(error.code(), Code::InvalidSchema);
+    assert_eq!(error.path(), Some(r#"["$serde_json::private::Number"]"#));
+}

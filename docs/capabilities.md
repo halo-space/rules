@@ -8,11 +8,11 @@
 
 | 能力 | 所属 | 公开入口 | 边界 |
 | --- | --- | --- | --- |
-| JSON Rule IR 文本和结构化值 | `halo-rules` | `Engine::build`、`Compiler::compile` | 编译、排序、重复键、深度和字节检查 |
-| 规则校验、检查和计划查看 | `halo-rules` | `Compiler::validate`、`Engine::check`、`Engine::inspect` | 检查不会执行规则动作 |
+| JSON 定义准入 | 两个库 | `json::decode`、`Engine::build`、`Compiler::compile`、`Runner::build` | [借用原文](api.md#json-文本准入)先检查字节再解析。已有值共用结构、紧凑字节检查与排序 |
+| 规则校验、检查和计划查看 | `halo-rules` | `Compiler::validate`、`Engine::check`、`Engine::inspect` | [规则预检](api.md#规则输入)可借用单条事实或整组切片，不执行规则动作 |
 | 无状态规则执行 | `halo-rules` | `Engine::execute` | 每次执行独立创建 Memory 和预算 |
 | policy、assign、event、invoke | `halo-rules` | Rule IR 和 `Decision` | invoke 只生成 `commands`，不执行副作用 |
-| 规则批量执行和惰性预检 | `halo-rules` | `Engine::batch`、`Engine::check_batch` | 每项独立计费，结果按输入顺序返回 |
+| 规则批量执行和惰性预检 | `halo-rules` | `Engine::batch`、`Engine::check_batch` | 预检可逐项借用事实或切片，每项独立计费，结果按输入顺序返回 |
 | 编译限制与计划缓存 | `halo-rules` | `Compiler::with_limits`、`Compiler::compile_cached` | 缓存只按编译配置区分，注册宿主函数后跳过缓存 |
 | 错误信封 | `halo-rules` | `Error::info` | 由宿主决定传输与记录方式 |
 | 观察和解释 | `halo-rules` | `Observer`、`Engine::explain` | 详细链路交给宿主观察器或 `tracing` |

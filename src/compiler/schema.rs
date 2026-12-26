@@ -9,7 +9,10 @@ use crate::error::{Code, Phase};
 use crate::model::Raw;
 use crate::{Error, expression};
 
+mod records;
+
 pub(super) fn read(value: &Value) -> Result<Raw, Error> {
+    records::check(value)?;
     serde_path_to_error::deserialize(value).map_err(|source| {
         let path = source.path();
         let mut error = Error::new(

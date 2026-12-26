@@ -6,7 +6,7 @@ use crate::{Error, json::depth, size};
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Bounds {
     pub(super) bytes: size::Budget,
-    depth: usize,
+    pub(super) depth: usize,
     depth_name: &'static str,
 }
 

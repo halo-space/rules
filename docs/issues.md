@@ -1,5 +1,26 @@
 # Rules 与 Flow 问题清单
 
+## 已完成 · 0.10.0 与 0.8.0 发布后复查
+
+基线 `8c8d14b`。从宿主接入、规则编译与执行、Flow 调度和资源使用四方面检查。先处理会让成功结果无法读回、输入被误解或内存显著放大的问题，再改善预检和执行成本。本轮未复现需要列为 P0 的进程退出问题。本轮 8 项改动纳入 [`halo-rules 0.11.0` 和 `halo-flows 0.9.0`](release.md#halo-rules-0110-与-halo-flows-090)。
+
+### P1 · 数据正确性与资源边界
+
+- [x] **P1.1 模板输出深度**　原复现中，`payload` 或 `args` 根对象内有 63 层数组，再嵌入 64 层表达式结果，引擎会成功返回无法单独解码的 128 层对象。现在[渲染器](../src/runtime/template.rs)对[每个业务对象](api.md#规则数据深度)单独计数。127 层能读回，第 128 层在嵌入处报 `template depth`，保留规则 ID、字段及下标，停止后续求值。已验证[两种动作、嵌套对象、插值、限额顺序、批次恢复](../tests/input/template.rs)和 [Flow 错误信封](../flows/tests/decision/errors.rs)。
+- [x] **P1.2 具名记录**　[规则](../src/compiler/schema/records.rs)和 [Flow](../flows/src/definition/schema/records.rs) 在解码字段前检查具名对象。位置数组在根 `$` 或记录下标报错，规则保留具名父规则 ID，决策节点分别保留图路径和 `source.path`。已验证[文本、值、缓存、禁用规则和静态函数](../tests/definition.rs)、[错误信封](../flows/tests/definition.rs)及[工厂调用](../flows/tests/factories.rs)。非法图记录不会触发工厂。业务数组、模板数组与组件允许的数组配置均可用，见[迁移说明](release.md#halo-rules-0110-与-halo-flows-090)。
+- [x] **P1.3 特殊键解码**　[键识别](../src/json/key.rs)区分真实字段与数字令牌，[读取器](../src/json/reader.rs)在构造对象时按解码后的键判重。开启高精度后，`{"$serde_json::private::Number":"21"}` 仍为对象，与数字 `21` 分别缓存。已覆盖[转义键、键顺序、嵌套对象、重复键、超大整数、缓存与内嵌决策](../ci/consumer/tests/precision/keys.rs)、[深度与错误路径](../tests/input/json.rs)和 [Flow 工厂配置](../flows/tests/factories.rs)。宿主应提供[原文或完整值](api.md#halo-rules)。
+- [x] **P1.4 关联缓存占用**　[关联匹配](../src/runtime/match/join.rs)保留前缀遍历和访问计费，[单侧谓词缓存](../src/runtime/match/join/memo.rs)只保存每个实际到达的候选最后一次求值的位置与结果。单前缀不建表。10,000 个候选、48 个单侧谓词时，首个前缀的存活分配增量从约 25 MiB 降至单前缀 0 字节、四前缀约 400 KiB。四前缀、单谓词的耗时中位数增加约 1.5%。已核对[记录数量](../src/runtime/match/join/memo/tests.rs)、[短路、首错、调用顺序与预算](../tests/functions/join.rs)和[九组测量及 3,456 组差异对照](history/benchmarks.md#26-p14-关联缓存)。
+
+### P2 · 接入和预检
+
+- [x] **P2.1 借用事实预检**　[单条与批量预检](api.md#规则输入)支持 `&Fact`、`&[Fact]`、`&Vec<Fact>` 和数组引用。`fact::Check` 负责[输入分派](../src/fact/check.rs)，已有 `fact::Input` 自动适用。预检和执行复用[同一切片校验](../src/runtime/input.rs)，借用数据由宿主释放。已验证[首错与输入复用](../tests/preflight.rs)、[批次惰性与组内下标](../tests/batch.rs)、[超深数据](../tests/input/depth.rs)和[宿主转换路径](../ci/consumer/tests/api.rs)。[分配实测](history/benchmarks.md#27-p21-借用事实预检)中，单条 1 MiB 字符串借用预检无堆分配，128 条整组预检从 648 次降到 7 次。
+- [x] **P2.2 文本准入**　[Source](../src/json/source.rs) 借用 `&str` 和 `&String`，移交 `String` 时复用原缓冲区。规则和 Flow 先检查 UTF-8 原文字节，再解析。已覆盖[等于上限、多字节、空白、重复键与热缓存](../tests/input/text.rs)、[Flow 根路径与工厂调用](../flows/tests/compile.rs)以及[原文释放后的计划复用](../ci/consumer/tests/json/text.rs)。[8 MiB 拒绝样本](history/benchmarks.md#28-p22-json-文本准入)的峰值新增分配降至规则 84 字节、Flow 91 字节。显式使用 `Source` 的调用方见[迁移说明](release.md#halo-rules-0110-与-halo-flows-090)。
+
+### P3 · 执行开销
+
+- [x] **P3.1 策略选择**　[策略模块](../src/runtime/policy.rs)复用匹配器的声明与绑定顺序。仅 `all` 稳定排序，`first` 和 `priority` 线性选择，`unique` 依据完整命中数判断冲突。[回归测试](../tests/policy.rs)核对并列、统计、解释、观察与动作顺序，以及匹配错误和限额优先级。[65,536 次命中对照](history/benchmarks.md#29-p31-策略选择)中，1,024 档时后三种策略的完整执行缩短约 78% 至 79%。全部同级时 `all` 和 `priority` 完整执行分别增加 1.2% 和 0.5%。
+- [x] **P3.2 并发暂存**　[调度组](../flows/src/run/group.rs)负责收尾，[暂存](../flows/src/run/group/stage.rs)按完整回复计费。超限后释放已留存回复，省去排序与分发，继续核算有效回复以保留准确的 `actual`。[消息计数](../flows/src/message/count.rs)合并深度与字节检查，分发复用长度。[11 轮对照](history/benchmarks.md#30-p32-flow-并发暂存)中，8 路提前超限、单批 256 条、恰好达限的耗时分别降低 38.4%、39.4%、37.6%，已预检样本增加 0.2%。[回归测试](../flows/tests/scheduling/stage.rs)覆盖非法尾项、错误优先级、取消与深层释放，4,096 次差异对照一致。
+
 ## 已完成 · 0.9.0 与 0.7.0 发布后复查
 
 基线为 `8fb609d`。本轮 8 项改动纳入 [`halo-rules 0.10.0` 和 `halo-flows 0.8.0`](release.md#版本迁移)。通过公开 API 检查规则编译、条件匹配、Flow 预检、调度和错误信封。以下进程退出结果来自本机 Rust 1.101.0 的独立调试程序，工作线程栈为 2 MiB。复现层数用于定位问题，不能推断其他平台的安全上限。

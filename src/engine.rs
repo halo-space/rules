@@ -22,7 +22,7 @@ impl Engine {
     /// # Errors
     ///
     /// Returns the first definition or compilation error.
-    pub fn build(input: impl Into<Source>) -> Result<Self, Error> {
+    pub fn build<'a>(input: impl Into<Source<'a>>) -> Result<Self, Error> {
         Compiler::new().compile(input)
     }
 

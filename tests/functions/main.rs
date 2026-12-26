@@ -1,4 +1,5 @@
 mod calls;
+mod join;
 mod phases;
 
 use rules::{Cache, Compiler, Engine, Error, Fact, error::Code, error::Phase};

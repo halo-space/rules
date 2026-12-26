@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 use crate::Error;
 use crate::error::{Path, Phase};
 use crate::expression::{Scope, evaluate};
+use crate::json::depth;
 use crate::model::compiled::Template;
 use crate::size::Budget;
 
@@ -17,7 +18,7 @@ pub(super) fn object(
     path: &Path<'_>,
 ) -> Result<Value, Error> {
     match template {
-        Some(Template::Object(items)) => fields(items, scope, &mut budget, path)
+        Some(Template::Object(items)) => fields(items, scope, &mut budget, path, 1)
             .map_err(|error| path.locate(error, Phase::Action)),
         None => Ok(Value::Object(Map::new())),
         Some(_) => unreachable!("action templates are validated as objects"),
@@ -29,6 +30,7 @@ fn fields(
     scope: &Scope<'_>,
     budget: &mut Budget,
     path: &Path<'_>,
+    parents: usize,
 ) -> Result<Value, Error> {
     budget.reserve(items.len().saturating_sub(1))?;
     budget.reserve(items.len())?;
@@ -38,7 +40,7 @@ fn fields(
         budget
             .charge(key)
             .map_err(|error| field.locate(error, Phase::Action))?;
-        let value = render(item, scope, budget, &field)
+        let value = render(item, scope, budget, &field, parents)
             .map_err(|error| field.locate(error, Phase::Action))?;
         object.insert(key.clone(), value);
     }
@@ -50,6 +52,7 @@ fn render(
     scope: &Scope<'_>,
     budget: &mut Budget,
     path: &Path<'_>,
+    parents: usize,
 ) -> Result<Value, Error> {
     match template {
         Template::Value(value) => {
@@ -58,6 +61,11 @@ fn render(
         }
         Template::Expression(expr) => {
             let value = evaluate(expr, scope)?;
+            // Only whole expressions insert subtrees. Avoid walking the result
+            // again when even the deepest permitted value would fit.
+            if parents + scope.max_depth() > depth::MAX {
+                depth::check(&value, parents, depth::MAX, "template depth")?;
+            }
             budget.charge(&value)?;
             Ok(value)
         }
@@ -68,7 +76,7 @@ fn render(
             for (index, item) in items.iter().enumerate() {
                 let child = Path::Index(path, index);
                 values.push(
-                    render(item, scope, budget, &child)
+                    render(item, scope, budget, &child, parents + 1)
                         .map_err(|error| child.locate(error, Phase::Action))?,
                 );
             }
@@ -76,7 +84,7 @@ fn render(
         }
         Template::Object(items) => {
             budget.reserve(2)?;
-            fields(items, scope, budget, path)
+            fields(items, scope, budget, path, parents + 1)
         }
     }
 }

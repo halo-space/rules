@@ -117,3 +117,37 @@ fn malformed_config_and_messages_have_no_rule_cause() -> Result<(), Error> {
     assert!(std::error::Error::source(&error).is_none());
     Ok(())
 }
+
+#[test]
+fn decision_preserves_template_depth_in_the_rule_cause() -> Result<(), Error> {
+    let mut registry = Registry::new();
+    decision::register(&mut registry)?;
+    let field = (0..63).fold(json!("{{o.lines}}"), |v, _| {
+        serde_json::Value::Array(vec![v])
+    });
+    let graph = json!({"id":"orders","entry":"check","nodes":[{
+        "id":"check","kind":"decision","config":{"rules":{
+            "schemaVersion":"1.0","id":"shop","rules":[{
+                "id":"save","when":[{"type":"order","as":"o"}],
+                "then":[{"type":"invoke","name":"save","args":{"items":field}}]
+            }]
+        }}
+    }]});
+    let runner = Runner::build(graph, &registry)?;
+    let lines = (0..64).fold(json!(0), |v, _| serde_json::Value::Array(vec![v]));
+    let message = Message::new(json!([{"type":"order","id":"a","data":{"lines":lines}}]));
+    let error = pollster::block_on(runner.run(message)).expect_err("deep arguments");
+    assert_eq!(error.code(), flows::error::Code::ComponentExecution);
+    assert_eq!((error.node(), error.step()), (Some("check"), Some(1)));
+    let source = cause(&error);
+    assert_eq!(source.code(), rules::error::Code::ResourceLimitExceeded);
+    assert_eq!(source.rule_id(), Some("save"));
+    let path = format!("rules[0].then[0].args.items{}", "[0]".repeat(63));
+    assert_eq!(source.path(), Some(path.as_str()));
+    assert_eq!(source.location().unwrap().path(), "template depth");
+    let wire = serde_json::to_string(&error.info()).unwrap();
+    let decoded: flows::error::Info = serde_json::from_str(&wire).unwrap();
+    assert_eq!(decoded.path(), None);
+    assert_eq!(decoded.source(), Some(&source.info()));
+    Ok(())
+}

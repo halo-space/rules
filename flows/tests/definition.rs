@@ -163,3 +163,53 @@ fn malformed_text_and_limits_use_the_available_position() {
     assert_eq!(error.path(), Some("edges[2]"));
     assert_eq!(error.info().path(), error.path());
 }
+
+#[test]
+fn positional_graph_records_do_not_supply_ids_or_fields() {
+    let input = graph();
+    let root = json!(["load", "a", false, input["nodes"], input["edges"]]);
+    let error = check(&root, "$", Code::InvalidJson);
+    assert_eq!(error.node(), None);
+    for (pointer, record, path) in [
+        ("/nodes/1", json!(["b", "task"]), "nodes[1]"),
+        ("/edges/2", json!(["b", "c", "next"]), "edges[2]"),
+    ] {
+        for bad in [record, json!([]), json!(false), Value::Null] {
+            let mut value = graph();
+            *value.pointer_mut(pointer).unwrap() = bad;
+            let error = check(&value, path, Code::InvalidJson);
+            assert_eq!(error.node(), None);
+            assert_eq!(error.info().source(), None);
+        }
+    }
+}
+
+#[test]
+fn decision_preserves_root_and_nested_record_errors() {
+    let mut value = graph();
+    for (rules, path, relative, id) in [
+        (json!([]), "nodes[1].config.rules", "$", None),
+        (
+            json!({"id":"orders","schemaVersion":"1.0","rules":[{
+                "id":"price","when":[{"type":"order","as":"o"},["user","u"]],"then":[]
+            }]}),
+            "nodes[1].config.rules.rules[0].when[1]",
+            "rules[0].when[1]",
+            Some("price"),
+        ),
+    ] {
+        value["nodes"][1] = json!({"id":"b","kind":"decision","config":{"rules":rules}});
+        let error = check(&value, path, Code::InvalidConfiguration);
+        assert_eq!(error.node(), Some("b"));
+        let info = error.info();
+        let source = info.source().expect("embedded rule cause");
+        assert_eq!(source.code(), rules::error::Code::InvalidSchema);
+        assert_eq!(source.rule_id(), id);
+        assert_eq!(source.path(), Some(relative));
+        assert_eq!(
+            source.location().unwrap().phase(),
+            rules::error::Phase::Compile
+        );
+        assert_eq!(source.location().unwrap().path(), relative);
+    }
+}

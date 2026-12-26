@@ -52,6 +52,8 @@ fn rejected_inputs_do_not_start_observation() -> Result<(), Error> {
         .execute_with_observer(Invalid, &mut observer)
         .expect_err("conversion");
     assert_eq!(error.path(), Some("facts"));
+    assert_eq!(engine.check(Invalid), Err(error.clone()));
+    assert_eq!(engine.check_batch([Invalid]).next(), Some(Err(error)));
     let error = engine
         .execute_with_observer(vec![order(), order()], &mut observer)
         .expect_err("count before duplicate");

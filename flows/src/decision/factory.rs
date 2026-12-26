@@ -40,8 +40,8 @@ impl Factory {
 
 impl crate::Factory for Factory {
     fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error> {
-        let Config { rules, output } = Config::parse(config)?;
-        let engine = self.compiler.compile(rules).map_err(error::build)?;
+        let (rules, output) = Config::parse(config)?;
+        let engine = self.compiler.compile(rules.clone()).map_err(error::build)?;
         Ok(Arc::new(Run::new(engine, output, self.observe.clone())?))
     }
 }

@@ -572,3 +572,49 @@ the wire representation.
 - **WHEN** a host enables Serde in-place deserialization and replaces a measured message
 - **THEN** a successful decode starts with no previous measurement
 - **AND** a failed decode cannot leave partially replaced data with a stale measurement
+
+### Requirement: Flow definitions require named records
+
+The runner SHALL require a JSON object for the graph and each node and edge before graph validation and component creation. It SHALL leave the schema of each config to its component.
+
+#### Scenario: Positional graph record
+
+- **WHEN** a graph, node or edge is supplied as an array via text or a structured value
+- **THEN** both build paths fail with `InvalidJson` at `$`, `nodes[i]` or `edges[i]` without inferring a node ID or execution step
+- **AND** no component factory runs and the error snapshot preserves the path
+
+#### Scenario: Embedded rule record
+
+- **WHEN** a decision component receives a positional record inside its rule definition
+- **THEN** Flow reports `InvalidConfiguration` under the node's `config.rules` with the node ID and no step
+- **AND** the serialized cause retains the relative rule path, compile phase and original rule code
+
+#### Scenario: Valid arrays in a graph
+
+- **WHEN** a component accepts an array config or the graph includes valid join or unhandled lists
+- **THEN** the graph record checks preserve those lists and pass config through to the factory
+
+### Requirement: Parallel staging accounts for whole replies
+
+The runner SHALL settle admitted calls before returning a group staging
+failure. It SHALL count each wholly valid reply once, including all messages
+in an emission, independently of completion order. A rejected message SHALL
+exclude the entire reply. A confirmed group overflow SHALL prevent dispatch
+and take precedence at the group's first node and step with the configured
+maximum and the full valid total, capped at the largest representable count.
+
+#### Scenario: A later message invalidates a large emission
+
+- **WHEN** a valid prefix exceeds the group allowance but a later message in that reply violates a message limit
+- **THEN** the prefix contributes no staged bytes and the original individual error participates in normal logical order
+
+#### Scenario: A confirmed failure still drains the group
+
+- **WHEN** valid replies exceed the group allowance and further peers complete or fail
+- **THEN** remaining valid replies contribute to the exact diagnostic and invalid replies contribute nothing
+- **AND** no result is dispatched and unchecked payloads and metadata are released safely
+
+#### Scenario: Exact fit
+
+- **WHEN** the staged bytes equal the maximum
+- **THEN** dispatch proceeds in logical order under the independent retained budget

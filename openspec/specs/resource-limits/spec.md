@@ -435,3 +435,62 @@ allocation overhead, concurrency across runs and total process memory.
 - **WHEN** the limit is zero
 - **THEN** a message alone or with an empty map passes the variable check
 - **AND** even one key with a null value exceeds the limit
+
+### Requirement: Rendered action data has a structural ceiling
+
+The engine SHALL bound each rendered event payload and command argument object to 127 JSON containers along any path. The root object and every nested array or object count once. Scalars, including interpolated strings, and the surrounding decision records SHALL add no depth to that object.
+
+#### Scenario: A whole expression fits exactly
+
+- **WHEN** the root object and 62 nested containers enclose a permitted 64-container expression result
+- **THEN** the 127-container object is accepted if the other budgets permit it
+- **AND** the expression value budget applies only to the expression result
+
+#### Scenario: A whole expression exceeds the structural ceiling
+
+- **WHEN** an evaluated value fits its own limits but would create a 128th container in the rendered object
+- **THEN** rendering fails before charging that value's output bytes or evaluating later fields or actions
+- **AND** the error reports ResourceLimitExceeded, the template depth limit, the rule ID and the template insertion path
+- **AND** a Flow decision node retains the rule error as its source
+
+#### Scenario: An earlier limit fails
+
+- **WHEN** the action quota is exhausted or the expression itself violates a limit
+- **THEN** that earlier error retains its existing precedence and diagnostics
+- **AND** later executions receive fresh budgets
+
+### Requirement: Borrowed admission preserves validation priority and ownership
+
+Borrowed preflight SHALL reuse the owned slice validator with identical first
+errors, paths and limit locations. It SHALL leave the original values and their
+destruction to the owner, even on rejection. Rejected owned inputs SHALL still
+be released safely, including unchecked siblings.
+
+#### Scenario: Multiple faults compete
+
+- **WHEN** a group contains both an invalid identity and a value over budget
+- **THEN** count is checked first, identities and shapes precede byte accounting, and borrowed and owned checks agree with execution
+
+#### Scenario: A borrowed input exceeds depth
+
+- **WHEN** a borrowed data object exceeds the structural depth ceiling
+- **THEN** preflight reports the indexed data path and fact depth limit without cloning or dropping the object
+- **AND** a later owned rejection safely releases the same input
+
+### Requirement: Definition byte checks preserve boundary diagnostics
+
+Text admission SHALL enforce the caller's raw byte limit before cache access,
+static evaluation or graph factories. The public JSON utility and rule compiler
+SHALL retain their respective `JSON bytes` and `rule bytes` limit locations.
+Flow SHALL retain `definition bytes` and the root path `$`. The attempted
+size SHALL count all original bytes including whitespace.
+
+#### Scenario: A padded rule has a warm cache entry
+
+- **WHEN** a valid rule is cached and an equivalent padded text exceeds the same configured byte limit
+- **THEN** cached compilation returns the same error as validation and direct compilation without changing the cache
+
+#### Scenario: An invalid graph is too long
+
+- **WHEN** the raw definition exceeds its limit and also fails decoding or graph validation
+- **THEN** Flow returns the root byte error without calling a factory

@@ -6,6 +6,5 @@ pub(super) type Bindings<'a> = crate::model::Bindings<'a, FactHandle>;
 #[derive(Debug)]
 pub(super) struct Hit<'a> {
     pub rule: &'a crate::model::compiled::Rule,
-    pub binding_sequence: usize,
     pub bindings: Bindings<'a>,
 }

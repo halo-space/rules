@@ -21,7 +21,7 @@ pub(crate) fn admit(input: impl Input, limits: &Run) -> Result<Vec<Fact>, Error>
     Ok(facts)
 }
 
-fn check(facts: &[Fact], limits: &Run) -> Result<(), Error> {
+pub(crate) fn check(facts: &[Fact], limits: &Run) -> Result<(), Error> {
     if facts.len() > limits.max_facts {
         return Err(
             crate::limits::resource_limit_error("facts", limits.max_facts, facts.len())
@@ -45,6 +45,9 @@ fn check(facts: &[Fact], limits: &Run) -> Result<(), Error> {
 }
 
 fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
+    if let [fact] = facts {
+        return validate(fact, 0);
+    }
     let mut seen = HashSet::new();
     for (index, fact) in facts.iter().enumerate() {
         validate(fact, index)?;

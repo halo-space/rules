@@ -49,3 +49,65 @@ fn in_place_decode_replaces_the_whole_message() {
     assert!(message.size(old).is_err());
     assert_eq!(message, Message::new("longer"));
 }
+
+fn compare(message: &Message) {
+    let bytes = serde_json::to_vec(message).unwrap().len();
+    assert_eq!(message.count(bytes - 1), None);
+    assert_eq!(message.bytes.get(), None);
+    assert_eq!(message.count(bytes), Some(bytes));
+    assert_eq!(message.clone().count(usize::MAX), Some(bytes));
+    assert_eq!(message.count(bytes - 1), None);
+}
+
+#[test]
+fn staged_sizes_match_compact_json() {
+    let controls = (0..=31).map(char::from).collect::<String>();
+    for value in [
+        json!(null),
+        json!({}),
+        json!([]),
+        json!({"$serde_json::private::Number":"000"}),
+        json!({"":true,"quote\"\\":[-42, false, 0.01, null, -0.0],"界":"\n"}),
+        json!([0, 9, 10, 99, 100, u64::MAX, i64::MIN, 1.23e100]),
+        json!([controls, "[]{}:,", "🌍", "\u{2028}"]),
+    ] {
+        compare(&Message::new(value.clone()));
+        compare(&Message::with_metadata(
+            value.clone(),
+            [(String::new(), json!([{}, []])), (controls.clone(), value)].into(),
+        ));
+    }
+
+    for text in [
+        "-0",
+        "1e0",
+        "1.2300",
+        "184467440737095516169999",
+        "-0.001e-90",
+    ] {
+        compare(&Message::new(
+            serde_json::from_str::<serde_json::Value>(text).unwrap(),
+        ));
+    }
+}
+
+#[test]
+fn staged_sizes_respect_both_depth_boundaries() {
+    let nested = |n| {
+        (0..n).fold(json!(null), |child, i| {
+            if i % 2 == 0 {
+                serde_json::Value::Array(vec![child])
+            } else {
+                serde_json::Value::Object([("x".into(), child)].into_iter().collect())
+            }
+        })
+    };
+    let message = |payload, meta| {
+        Message::with_metadata(nested(payload), [("m".into(), nested(meta))].into())
+    };
+    compare(&message(127, 127));
+    for invalid in [message(128, 0), message(0, 128)] {
+        assert_eq!(invalid.count(usize::MAX), None);
+        assert_eq!(invalid.bytes.get(), None);
+    }
+}

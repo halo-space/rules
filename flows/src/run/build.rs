@@ -15,7 +15,7 @@ impl Runner {
     ///
     /// Returns an error for invalid JSON, graph, configuration or routes,
     /// missing registrations, or exceeded limits.
-    pub fn build(input: impl Into<Source>, registry: &Registry) -> Result<Self, Error> {
+    pub fn build<'a>(input: impl Into<Source<'a>>, registry: &Registry) -> Result<Self, Error> {
         Self::build_with(input, registry, Limits::default())
     }
 
@@ -26,8 +26,8 @@ impl Runner {
     ///
     /// Returns an error for invalid JSON, graph, configuration or routes,
     /// missing registrations, or exceeded limits.
-    pub fn build_with(
-        input: impl Into<Source>,
+    pub fn build_with<'a>(
+        input: impl Into<Source<'a>>,
         registry: &Registry,
         limits: Limits,
     ) -> Result<Self, Error> {

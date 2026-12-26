@@ -71,6 +71,59 @@ cargo run --manifest-path "$manifest" --release --example equality --features al
 
 做配对对照时，两边使用相同的宿主工程、依赖锁文件和工具链。默认产物路径是 `ci/resource-bench/target/release/examples/equality`。每次构建后先复制该文件以免被下一次构建覆盖。交替运行前后两版的计时程序，单独核对计数结果。比较同一行的改动前后值，首项命中与未命中的输出成本不同。具体数据见[等值与成员比较](history/benchmarks.md#21-p31-等值与成员比较)和[长列表首项命中](history/benchmarks.md#24-p31-长列表首项命中)。
 
+## JSON 文本准入
+
+[独立样本](../ci/resource-bench/examples/text.rs)将上限设为 256 字节，分别传入 1 KiB 和 8 MiB 的空白文本。输入本身无法解析，样本逐次断言优先报告原文字节超限，并核对实际字节数和空缓存。`decode`、`cache` 传 `&String`，`rules`、`flow` 传 `&str`。
+
+```bash
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example text
+```
+
+输入、配置、缓存、注册表和预期字节数字符串均在测量前准备。每组预热一次，随后运行 9 次，输出中位样本的分配次数及窗口内峰值新增存活字节。窗口只包含拒绝请求、断言和释放错误。见[文本准入对照](history/benchmarks.md#28-p22-json-文本准入)。
+
+## 事实预检
+
+[独立样本](../ci/resource-bench/examples/preflight.rs)比较为了保留原值而复制后预检与直接借用预检。单条数据有一个 1 MiB 字符串，分组样本含 128 条事实，每条有一个 8 KiB 字符串。分别整组检查、逐条检查、按 16 条一组检查。
+
+```bash
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example preflight
+```
+
+构造输入和编译在测量前完成。每组预热 1 次，随后测量 9 次。每次从保留原值所需的复制或借用开始，至所有检查完成，包含复制品释放。输出分配调用次数和相对开始时的峰值新增存活字节。记录见[事实预检对照](history/benchmarks.md#27-p21-借用事实预检)。
+
+## 关联缓存
+
+[宿主样本](../ci/resource-bench/examples/join.rs)固定 10,000 个候选和零命中。在不成立的 `a.id == b.a` 前放 1、16 或 48 个均为真的 `b.ok`。`one` 和 `four` 分别扫描 1 个和 4 个前缀。`bucket` 先按 `a.group == b.group` 建 100 个桶，4 个前缀都选中同一桶的 100 条记录。每次检查总访问数分别为 10,001、40,004、10,404，最后一项包括建桶。
+
+```bash
+manifest=ci/resource-bench/Cargo.toml
+for name in one four bucket; do
+  for n in 1 16 48; do
+    cargo run --quiet --release --manifest-path "$manifest" --example join -- "$name" "$n"
+    cargo run --quiet --release --manifest-path "$manifest" --example join --features alloc -- "$name" "$n"
+  done
+done
+```
+
+每行先输出场景、谓词数和访问数。预热 2 次，取随后 9 次的中位数。计时版的末列是纳秒。计量版依次输出分配与重新分配次数、相对进入 `execute` 前的峰值新增存活字节、第一轮前缀扫描的存活字节净增量。计时和峰值都含输入校验、匹配、结果检查和释放，排除编译与输入构造。
+
+净增量来自[另一次执行](../ci/resource-bench/examples/join/probe.rs)。两个短路保护条件只在首个前缀的首个候选进入 Alpha 前、最后一个候选离开 Alpha 后各调用一次宿主采样函数。保护条件属于 Join，采样数组预留两个位置。两次读取之间没有命中输出，前缀和索引桶均已建立。差值反映该场景的缓存留存，未包含扩容时新旧表短暂共存的峰值。对照时交替运行两版独立进程，进程 RSS 使用计时版二进制单独读取，见[关联缓存记录](history/benchmarks.md#26-p14-关联缓存)。
+
+## 策略选择
+
+用 1,024 条规则分别匹配 64 条事实，每次产生 65,536 次命中。每条规则只有一个模式，无条件和动作。第 `i` 条规则从零开始，`rank = (i × 641) % ranks`。`ranks` 分别为 1,024、4、1，覆盖等级打散、四档交错和全部并列。每组分别运行 `all`、`first`、`priority` 和 `unique`。
+
+```bash
+cargo test --release -p halo-rules --lib policy::cost::selection -- --nocapture
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example policy
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example policy --features alloc
+```
+
+- [选择计时](../src/runtime/policy/cost.rs)每次重新匹配，只计从传入完整命中向量到返回选择结果或冲突的时间，包含释放未选中项。计时后按独立计算的规则顺序逐个检查绑定或核对冲突数量。预热 2 次后，`select` 行输出 15 次计时的中位数，单位为纳秒。调试构建自动缩小数据集。
+- [宿主样本](../ci/resource-bench/examples/policy.rs)排除编译与输入构造，包含 `execute`、完整统计或冲突检查及释放。预热 2 次后取 9 次的中位样本。`run` 行默认输出纳秒，启用 `alloc` 后分别输出分配与重新分配次数、相对执行前的峰值新增存活字节。
+
+比较时分别保存两个版本的可执行文件，交替运行，计时与分配分开测量。不同策略的输出规模不同，按同等级分布、同策略比较。见[策略选择对照](history/benchmarks.md#29-p31-策略选择)。
+
 ## 缓存并发等待
 
 [宿主样本](../ci/resource-bench/examples/cache.rs)测量大计划失去最后一个引用时的并发请求。[共享计划对照](../src/cache/tests/cost.rs)保留计划引用，单独统计查找与写入时获取锁的等待时间。
@@ -115,6 +168,28 @@ cargo run --manifest-path "$manifest" --release --example message --features all
 消息用 128、4,096 或 32,768 个零构造。四分之三放在 payload 数组，四分之一放在 `metadata.tags` 数组。每条消息的上限恰好等于编码长度，缓冲上限恰好等于扇出数乘以编码长度。预热 3 次，再取 21 次运行的中位数。在计时前编译图和复制未测量的输入。测量包括准入、调度、扇出复制、暂存、计费、步数与完成数校验和释放输出。
 
 默认构建记录耗时（ns）。开启 `alloc` 的独立构建记录分配与重新分配次数及相对起点的峰值存活分配（字节），无法据此推断进程 RSS。对照时分别保存两版相同构建参数的二进制，交替调整运行先后顺序，详见[实测数据](history/benchmarks.md#25-p32-flow-消息计费)。
+
+## Flow 并发暂存
+
+```bash
+manifest=ci/resource-bench/Cargo.toml
+cargo run --manifest-path "$manifest" --release --example stage
+cargo run --manifest-path "$manifest" --release --example stage --features alloc
+```
+
+[宿主样本](../ci/resource-bench/examples/stage.rs)把一条输入扇出给 8 个并发节点。默认每个节点返回 32 条 `Emit` 消息，`payload` 和 `metadata.tags` 分别为含 192 和 64 个零的数组。默认暂存上限为一份 32 条回复的一半。
+
+| 样本 | 变化与预期 |
+|---|---|
+| `complete` | 每路返回一个含 8,192 个零的数组，上限恰好容纳一条完整消息 |
+| `peers` | 默认配置，第一份回复已超限，余下 7 份仍贡献诊断总数 |
+| `batch` | 第一路一次发出 256 条，其余各完成一条标量消息 |
+| `text`、`small` | 每路 32 条 4 KiB 纯文本或 512 条整数消息，上限均为一路的一半 |
+| `warm` | 预检默认消息后复制，已有长度仍逐条计费 |
+| `invalid` | 在 `batch` 第一路追加第 257 条消息，128 层数组使整份回复无效，返回单条深度错误 |
+| `late`、`fit` | 上限分别比 256 条消息的总量少 1 字节或恰好相等，后者分发并完成全部消息 |
+
+计时前编译图、准备输入和所有回复。计时包括 `run_with`、从宿主槽位移出回复、调度、计量、结果检查和释放。计时后核对所有槽位已取空。失败检查错误码、节点、步号和完整诊断，成功检查步数和完成数。预热 2 次，随后取 15 次的中位样本。默认输出纳秒，开启 `alloc` 时输出分配与重新分配次数、相对开始时的峰值新增存活字节。组件生成回复的开销和原有消息占用不计入窗口。见[并发暂存对照](history/benchmarks.md#30-p32-flow-并发暂存)。
 
 ## Flow 长序列回归
 

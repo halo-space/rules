@@ -139,3 +139,59 @@ fn construction_stops_at_the_first_bad_node() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn positional_nodes_and_edges_fail_before_any_factory() -> Result<(), Error> {
+    let calls = Calls::default();
+    let mut registry = Registry::new();
+    register(&mut registry, "task", &calls)?;
+    register(&mut registry, "sink", &calls)?;
+    for (pointer, bad, path) in [
+        ("/nodes/2", json!(["start", "task", "parse"]), "nodes[2]"),
+        ("/edges/1", json!(["middle", "end", "save"]), "edges[1]"),
+    ] {
+        let mut value = graph();
+        *value.pointer_mut(pointer).unwrap() = bad;
+        let error = Runner::build(value.to_string(), &registry).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidJson);
+        assert_eq!(error.path(), Some(path));
+        assert_eq!(
+            Runner::build_with(value, &registry, Limits::default()).unwrap_err(),
+            error
+        );
+        assert!(calls.lock().unwrap().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn the_factory_owns_the_shape_of_its_config() -> Result<(), Error> {
+    let mut registry = Registry::new();
+    registry.register("task", |config: &Value| {
+        assert_eq!(config, &json!([["a","task"],{"nodes":[["b","task"]]}]));
+        Ok(Forward(Route::new("done")?))
+    })?;
+    Runner::build(
+        json!({"id":"load","entry":"a","strict":true,"nodes":[{
+            "id":"a","kind":"task","unhandled":["done"],
+            "config":[["a","task"],{"nodes":[["b","task"]]}]
+        }]}),
+        &registry,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn factory_receives_literal_config_keys_in_both_forms() -> Result<(), Error> {
+    let mut registry = Registry::new();
+    registry.register("task", |config: &Value| {
+        assert_eq!(config["$serde_json::private::Number"], "21");
+        Ok(Forward(Route::new("done")?))
+    })?;
+    let graph = json!({"id":"demo","entry":"a","nodes":[
+        {"id":"a","kind":"task","config":{"$serde_json::private::Number":"21"}}
+    ]});
+    Runner::build(graph.to_string(), &registry)?;
+    Runner::build(graph, &registry)?;
+    Ok(())
+}

@@ -1,21 +1,15 @@
-use std::collections::HashMap;
+mod memo;
 
 use super::{
-    Bindings, FactHandle, Stage,
+    Bindings, Stage,
     budget::{Budget, push_bounded},
-    condition,
     lookup::Index,
 };
 use crate::Error;
 use crate::error::Code;
-use crate::expression::Scope;
-use crate::model::{
-    Mode,
-    compiled::{Condition, Predicate},
-};
+use crate::model::Mode;
 use crate::runtime::bindings;
-
-type Cache = HashMap<(usize, FactHandle), bool>;
+use memo::Memo;
 
 pub(super) fn run<'rule>(
     stage: &Stage<'_, 'rule>,
@@ -32,7 +26,7 @@ pub(super) fn run<'rule>(
         )?,
         _ => None,
     };
-    let mut cache = Cache::new();
+    let mut memo = Memo::new(stage.bindings.len());
     let mut output = Vec::new();
     for prefix in stage.bindings {
         let candidates = index
@@ -62,7 +56,7 @@ pub(super) fn run<'rule>(
                     .fact(handle)
                     .ok_or_else(|| Error::new(Code::InvalidFact, "unknown candidate"))?;
                 scope.insert_fact(&pattern.binding, fact);
-                if !matches(condition, scope, handle, &mut cache)? {
+                if !memo.matches(handle, &condition.predicates, scope)? {
                     continue;
                 }
             }
@@ -90,27 +84,4 @@ pub(super) fn run<'rule>(
         }
     }
     Ok(output)
-}
-
-fn matches(
-    condition: &Condition,
-    scope: &Scope<'_>,
-    handle: FactHandle,
-    cache: &mut Cache,
-) -> Result<bool, Error> {
-    for (index, predicate) in condition.predicates.iter().enumerate() {
-        let matched = match predicate {
-            Predicate::Alpha(expr) => match cache.entry((index, handle)) {
-                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    *entry.insert(condition::evaluate(expr, scope)?)
-                }
-            },
-            Predicate::Join(expr) => condition::evaluate(expr, scope)?,
-        };
-        if !matched {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }

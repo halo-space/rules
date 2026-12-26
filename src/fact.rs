@@ -1,6 +1,10 @@
-//! Conversion of caller inputs to facts.
+//! Owned execution inputs and borrowed preflight checks.
+
+mod check;
 
 use crate::{Error, Fact};
+
+pub use check::Check;
 
 /// Converts a single fact, a vector of facts or a host input into runtime facts.
 pub trait Input {

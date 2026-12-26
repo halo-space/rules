@@ -62,7 +62,7 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         .iter()
         .enumerate()
         .map(|(index, pattern)| {
-            normalize_pattern(pattern, &id)
+            normalize_pattern(&pattern.0, &id)
                 .map_err(|error| schema::at(error, format!("rules[{sequence}].when[{index}]")))
         })
         .collect::<Result<Vec<_>, Error>>()?;
@@ -77,7 +77,7 @@ fn normalize_rule(rule: raw::Rule, sequence: usize) -> Result<typed::Rule, Error
         .iter()
         .enumerate()
         .map(|(index, action)| {
-            normalize_action(action, &id)
+            normalize_action(&action.0, &id)
                 .map_err(|error| schema::at(error, format!("rules[{sequence}].then[{index}]")))
         })
         .collect::<Result<Vec<_>, Error>>()?;
@@ -140,6 +140,7 @@ fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error
         Some("event") => {
             let input::Event { name, payload, .. } =
                 schema::record(value, "action", rule_id, &["event"])?;
+            let payload = payload.map(|data| data.0);
             validation::name(&name, "event", rule_id).map_err(|error| error.with_path("event"))?;
             validation::object(payload.as_ref(), "event payload", rule_id)
                 .map_err(|error| error.with_path("payload"))?;
@@ -148,6 +149,7 @@ fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error
         Some("invoke") => {
             let input::Invoke { name, args, .. } =
                 schema::record(value, "action", rule_id, &["name"])?;
+            let args = args.map(|data| data.0);
             validation::name(&name, "invoke", rule_id).map_err(|error| error.with_path("name"))?;
             validation::object(args.as_ref(), "invoke args", rule_id)
                 .map_err(|error| error.with_path("args"))?;
@@ -158,12 +160,9 @@ fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error
                 Some(tag) => format!("unknown action type `{tag}`"),
                 None => "action is missing `type`".to_owned(),
             };
-            let error = Error::new(Code::UnknownActionType, message).with_rule_id(rule_id);
-            Err(if value.is_object() {
-                error.with_path("type")
-            } else {
-                error
-            })
+            Err(Error::new(Code::UnknownActionType, message)
+                .with_rule_id(rule_id)
+                .with_path("type"))
         }
     }
 }

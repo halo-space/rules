@@ -66,7 +66,12 @@ fn fact_bytes_include_escapes_and_input_framing() {
             (size, total - 1, "input bytes", "facts[1]"),
         ] {
             let engine = build(fact, input);
-            let error = engine.check(facts.clone()).unwrap_err();
+            let error = engine.check(&facts).unwrap_err();
+            assert_eq!(engine.check(facts.as_slice()), Err(error.clone()));
+            assert_eq!(
+                engine.check_batch([facts.as_slice()]).next(),
+                Some(Err(error.clone()))
+            );
             assert_eq!(error.code(), Code::ResourceLimitExceeded);
             assert_eq!(error.location().unwrap().path(), resource);
             assert_eq!(error.path(), Some(path));
@@ -75,7 +80,7 @@ fn fact_bytes_include_escapes_and_input_framing() {
         }
         for extra in 0..=1 {
             let engine = build(size + extra, total + extra);
-            engine.check(facts.clone()).unwrap();
+            engine.check(facts.as_slice()).unwrap();
             assert_eq!(engine.execute(facts.clone()).unwrap().matched.len(), 2);
         }
     }

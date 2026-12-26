@@ -205,4 +205,6 @@ let engine = compiler.compile(source)?;
 
 输入 `order.amount` 为数字 12000，`order.id` 为字符串 `o1` 时，输出是 `{"amount":12000,"message":"order o1"}`。渲染按剩余决策预算逐段检查，超限后不会继续求值后面的表达式。
 
+例如，`payload` 根对象中有 62 层数组，最里面的 `"{{order.lines}}"` 返回 64 层数组，合计 127 层，可以嵌入。再多包一层数组会触发 `template depth`。换成 `"lines={{order.lines}}"` 时结果为字符串，只有表达式求值时检查 `order.lines` 自身的深度。两种写法都要检查输出字节数，见[规则数据深度](api.md#规则数据深度)。
+
 模板错误路径保留字段与下标，如 `rules[0].then[1].args.lines[2]["unit.price"]`。变量内部错误指向变量声明。预算名和来源定位见[错误与控制](error-contract.md)。可运行示例见 [expression](../examples/expression.rs) 和 [presence](../examples/presence.rs)。

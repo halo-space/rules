@@ -7,7 +7,7 @@ use crate::json::Source;
 use super::Compiler;
 
 impl Compiler {
-    pub(super) fn source(&self, input: Source) -> Result<Value, Error> {
+    pub(super) fn source(&self, input: Source<'_>) -> Result<Value, Error> {
         input.read("rule bytes", self.limits.compile.max_rule_bytes, invalid)
     }
 }

@@ -2,6 +2,7 @@ use rules::{Cache, Compiler, Engine, Fact};
 use serde_json::json;
 
 #[cfg(feature = "precision")]
+#[path = "precision"]
 mod precision {
     mod compare;
     mod flow;
@@ -11,6 +12,11 @@ mod precision {
         rules::json::decode(text, usize::MAX).expect("numeric input")
     }
 }
+
+#[path = "precision/keys.rs"]
+mod keys;
+#[path = "json/text.rs"]
+mod text;
 
 const SOURCE: &str = r#"{"id":"prices","schemaVersion":"1.0","payloads":[
     {"name":"obj","value":{"z":1,"a":2}},{"name":"min","type":"number","value":1.25}],
@@ -168,4 +174,37 @@ fn raw_numbers_respect_precision_and_byte_limits() {
         assert_eq!(error.code(), rules::error::Code::ResourceLimitExceeded);
         assert_eq!(error.location().unwrap().path(), "JSON bytes");
     }
+}
+
+#[test]
+fn named_records_preserve_the_first_bad_declaration() {
+    let definition = json!({"schemaVersion":"1.0","id":"orders","rules":[
+        {"id":"first","then":[["event","ok"]],"when":[{"type":"order","as":"o"},["user","u"]]},
+        ["ignored"]
+    ]});
+    let error = Engine::build(definition.clone()).unwrap_err();
+    assert_eq!(error, Engine::build(definition.to_string()).unwrap_err());
+    assert_eq!(error.code(), rules::error::Code::InvalidSchema);
+    assert_eq!(error.rule_id(), Some("first"));
+    assert_eq!(error.path(), Some("rules[0].when[1]"));
+
+    let mut registry = flows::Registry::new();
+    flows::decision::register(&mut registry).unwrap();
+    let mut graph = json!({"id":"shop","entry":"check","nodes":[
+        {"id":"check","kind":"decision","config":{"rules":definition}},["tail","stop"]
+    ],"edges":[["check","tail","matched"]]});
+    let outer = flows::Runner::build(graph.to_string(), &registry).unwrap_err();
+    assert_eq!(
+        outer,
+        flows::Runner::build(graph.clone(), &registry).unwrap_err()
+    );
+    assert_eq!(outer.code(), flows::error::Code::InvalidJson);
+    assert_eq!(outer.path(), Some("nodes[1]"));
+    assert!(outer.info().source().is_none());
+
+    graph["nodes"].as_array_mut().unwrap().pop();
+    graph["edges"] = json!([]);
+    let inner = flows::Runner::build(graph, &registry).unwrap_err();
+    assert_eq!(inner.path(), Some("nodes[0].config.rules.rules[0].when[1]"));
+    assert_eq!(inner.info().source(), Some(&error.info()));
 }

@@ -21,17 +21,19 @@ fn item(depth: usize) -> Fact {
 #[test]
 fn admission_counts_data_once_and_precedes_observation() {
     let engine = Engine::build(rule("true")).unwrap();
-    engine.check(item(127)).unwrap();
-    assert_eq!(engine.execute(item(127)).unwrap().matched.len(), 1);
+    let valid = item(127);
+    engine.check(&valid).unwrap();
+    assert_eq!(engine.execute(valid).unwrap().matched.len(), 1);
 
     let input = || vec![Fact::new("other", "a", json!({})), item(128)];
-    let error = engine.check(input()).unwrap_err();
+    let facts = input();
+    let error = engine.check(&facts).unwrap_err();
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(error.path(), Some("facts[1].data"));
     let location = error.location().unwrap();
     assert_eq!(location.phase(), Phase::Limit);
     assert_eq!(location.path(), "fact depth");
-    assert_eq!(engine.execute(input()).unwrap_err(), error);
+    assert_eq!(engine.execute(facts).unwrap_err(), error);
     let failure = engine.explain(input()).unwrap_err();
     assert_eq!(*failure.error, error);
     assert_eq!(failure.steps, []);
@@ -46,14 +48,18 @@ fn admission_counts_data_once_and_precedes_observation() {
 fn deep_rejections_release_unchecked_siblings_and_keep_the_first_error() {
     let engine = Engine::build(rule("true")).unwrap();
     let invalid = Fact::new("item", "", json!({}));
-    let error = engine.execute(vec![invalid, item(20_000)]).unwrap_err();
+    let group = vec![invalid, item(20_000)];
+    let error = engine.check(group.as_slice()).unwrap_err();
+    assert_eq!(engine.execute(group).unwrap_err(), error);
     assert_eq!(error.code(), Code::InvalidFact);
     assert_eq!(error.path(), Some("facts[0].id"));
 
     let mut limits = Limits::default();
     limits.run.max_facts = 0;
     let engine = Compiler::with_limits(limits).compile(rule("true")).unwrap();
-    let error = engine.check(item(20_000)).unwrap_err();
+    let deep = item(20_000);
+    let error = engine.check(&deep).unwrap_err();
+    assert_eq!(engine.check(deep).unwrap_err(), error);
     assert_eq!(error.location().unwrap().path(), "facts");
 }
 
@@ -69,12 +75,20 @@ fn batch_items_recover_after_a_deep_object() {
         }
         [Fact::new("item", "a", data), item(1)]
     };
-    let mut checks = engine.check_batch(inputs());
-    let mut runs = engine.batch(inputs());
-    let error = checks.next().unwrap().unwrap_err();
+    let facts = inputs();
+    let error = engine.check(&facts[0]).unwrap_err();
+    let mut checks = engine.check_batch(&facts);
+    assert_eq!(checks.next(), Some(Err(error.clone())));
+    assert_eq!(checks.next(), Some(Ok(())));
+    drop(checks);
+
+    // Owned checks and execution both take over disposal, even on rejection.
+    let mut owned = engine.check_batch(inputs());
+    assert_eq!(owned.next(), Some(Err(error.clone())));
+    assert_eq!(owned.next(), Some(Ok(())));
+    let mut runs = engine.batch(facts);
     assert_eq!(error.location().unwrap().path(), "fact depth");
     assert_eq!(runs.next().unwrap().unwrap_err(), error);
-    assert_eq!(checks.next(), Some(Ok(())));
     assert_eq!(runs.next().unwrap().unwrap().matched.len(), 1);
 }
 

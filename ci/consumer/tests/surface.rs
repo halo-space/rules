@@ -6,8 +6,14 @@ use flows::{
 };
 use rules::{
     Cache, Command, Compiler, Decision, Engine, Event, Fact, FactRef, Limits, Matched, Mode,
-    Policy, Stats, Update, error::Code, error::Location, error::Phase, explain::Reason,
-    fact::Input, inspect::Plan as InspectPlan, observer::Event as ObserverEvent,
+    Policy, Stats, Update,
+    error::Code,
+    error::Location,
+    error::Phase,
+    explain::Reason,
+    fact::{Check, Input},
+    inspect::Plan as InspectPlan,
+    observer::Event as ObserverEvent,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -64,6 +70,34 @@ fn documented_rules_surface_compiles() {
 }
 
 #[test]
+fn preflight_borrows_facts_and_groups() -> Result<(), rules::Error> {
+    fn check(engine: &Engine, input: impl Check) -> Result<(), rules::Error> {
+        engine.check(input)
+    }
+
+    let engine = Engine::build(json!({"schemaVersion":"1.0","id":"items","rules":[]}))?;
+    let items = [
+        Fact::new("item", "1", json!({})),
+        Fact::new("item", "2", json!({})),
+    ];
+    check(&engine, &items[0])?;
+    check(&engine, &items)?;
+    check(&engine, &items[..])?;
+    check(&engine, &[])?;
+    engine.check_batch([&items]).collect::<Result<(), _>>()?;
+    engine.check_batch(&items).collect::<Result<(), _>>()?;
+    let groups = [Vec::from(items), Vec::new()];
+    engine.check_batch(&groups).collect::<Result<(), _>>()?;
+    engine
+        .check_batch(groups.iter().map(Vec::as_slice))
+        .collect::<Result<(), _>>()?;
+    let results = engine.batch(groups).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(results[0].facts.len(), 2);
+    assert_eq!(results[1].facts.len(), 0);
+    Ok(())
+}
+
+#[test]
 fn compiler_owns_definition_checks_and_limits() -> Result<(), rules::Error> {
     let input = json!({"schemaVersion":"1.0","id":"orders","rules":[]});
     let cache = Cache::new(1)?;
@@ -84,11 +118,11 @@ fn compiler_owns_definition_checks_and_limits() -> Result<(), rules::Error> {
         Fact::new("item", "1", json!({})),
         Fact::new("item", "2", json!({})),
     ];
-    let error = warm.check(facts.clone()).unwrap_err();
+    let error = warm.check(&facts).unwrap_err();
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
     assert_eq!(
         error,
-        strict.compile(input)?.check(facts.clone()).unwrap_err()
+        strict.compile(input)?.check(facts.as_slice()).unwrap_err()
     );
     assert_eq!(direct.execute(facts.clone())?, cached.execute(facts)?);
     Ok(())

@@ -78,3 +78,70 @@ fn engine_check_rejects_fact_and_total_input_bytes() {
     assert_eq!(total_error.code(), Code::ResourceLimitExceeded);
     assert!(total_error.message().contains("input bytes"));
 }
+
+#[test]
+fn borrowed_checks_preserve_the_first_error_for_competing_failures() {
+    let mut limits = Limits::default();
+    limits.run.max_input_bytes = 1;
+    limits.run.max_fact_bytes = 1;
+    let valid = || Fact::new("order", "one", json!({}));
+    let invalid = || Fact::new("order", "", json!(null));
+    let mut counted = limits;
+    counted.run.max_facts = 1;
+    for (config, facts, code, path) in [
+        (
+            counted,
+            vec![invalid(), valid()],
+            Code::ResourceLimitExceeded,
+            "facts[1]",
+        ),
+        (
+            limits,
+            vec![valid(), invalid()],
+            Code::InvalidFact,
+            "facts[1].id",
+        ),
+        (
+            limits,
+            vec![valid(), valid()],
+            Code::DuplicateFactId,
+            "facts[1].id",
+        ),
+        (
+            limits,
+            vec![valid(), Fact::new("order", "one", json!(null))],
+            Code::InvalidFact,
+            "facts[1].data",
+        ),
+        (limits, vec![valid()], Code::ResourceLimitExceeded, "facts"),
+        (limits, vec![], Code::ResourceLimitExceeded, "facts"),
+    ] {
+        let engine = engine(config);
+        let error = engine.check(facts.as_slice()).expect_err("invalid group");
+        assert_eq!(error.code(), code);
+        assert_eq!(error.path(), Some(path));
+        assert_eq!(engine.check(&facts).unwrap_err().info(), error.info());
+        assert_eq!(
+            engine.check_batch([&facts]).next(),
+            Some(Err(error.clone()))
+        );
+        assert_eq!(engine.check(facts.clone()).unwrap_err(), error);
+        assert_eq!(engine.execute(facts).unwrap_err(), error);
+    }
+}
+
+#[test]
+fn borrowed_checks_leave_inputs_available_for_fresh_validation() {
+    let engine = engine(Limits::default());
+    let mut fact = Fact::new("order", "one", json!({}));
+    engine.check(&fact).expect("valid fact");
+    fact.id.clear();
+    let error = engine.check(&fact).unwrap_err();
+    assert_eq!(error.path(), Some("facts[0].id"));
+    assert_eq!(engine.execute(fact).unwrap_err(), error);
+
+    let mut facts = vec![Fact::new("order", "", json!({}))];
+    assert!(engine.check(&facts).is_err());
+    facts[0].id = "repaired".into();
+    assert_eq!(engine.execute(facts).unwrap().matched.len(), 1);
+}

@@ -2,14 +2,14 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.10.0. Both text compilers use `rules::json::decode`
+depends on `halo-rules` 0.11.0. Both text compilers use `rules::json::decode`
 to reject duplicate keys, including keys written with JSON escapes.
 
 See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.8.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.9.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -62,7 +62,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.8.0" }
+flows = { package = "halo-flows", version = "=0.9.0" }
 pollster = "0.4"
 ```
 
@@ -98,8 +98,17 @@ as in [the document example](examples/document/plan.rs).
 `Runner::build_with(graph, &registry, limits)?` checks compact JSON
 bytes against `limits.compile.max_definition_bytes` before building any component. Both
 forms use the same graph and component validation as the text constructors.
-Only the text constructors can reject duplicate source keys and count
-original whitespace. Both forms preserve array order and sort object keys.
+Only text input preserves duplicate source keys and original whitespace.
+In the workspace version, `&str` and `&String` are borrowed during construction.
+The runner checks the raw UTF-8 length before parsing or copying the document.
+The graph stays usable after the caller drops the text. Both forms preserve
+array order and sort object keys.
+
+The graph and each entry in `nodes` and `edges` must be JSON objects. Use
+`{"id":"read","kind":"file"}` for a node. A positional array such as
+`["read","file"]` fails at that node's index before any factory runs.
+`join` and `unhandled` remain lists. Each factory defines which values it
+accepts in `config`, including arrays for components that support them.
 
 ## Limits
 
@@ -217,9 +226,9 @@ Components must cooperate during long waits. A failed run returns no
 partial output. Host effects already performed are never rolled back.
 
 Within a group, the first error in logical step order wins. A group-wide
-staging overflow is reported first at the group's initial step. No further
-group starts after failure. Use serial execution when host effects require
-strict ordering.
+staging overflow takes priority at the group's first node and step. The
+runner settles admitted calls without dispatching their replies or starting
+another group. Use serial execution when host effects require strict ordering.
 
 ## Observation and explanations
 
@@ -373,8 +382,12 @@ cloning and releases each input at its turn in dispatch order. A waiting
 part occupies a pending slot. The assembled message is checked again.
 
 A concurrent group has a separate staging allowance of up to another
-`max_buffer_bytes` for returned messages. A batch can hold up to one run
-budget per item in its window. Component allocations, Rust value overhead
+`max_buffer_bytes` for returned messages. Each valid reply counts once. An
+invalid message rejects its entire `Emit` list, including the valid prefix.
+The `staged bytes` diagnostic reports the full sum of valid replies, even
+when the group exceeds its limit early. An exact fit still goes through
+the separate dispatch checks. A batch can hold up to one run budget per item
+in its window. Component allocations, Rust value overhead
 and results retained by the caller are outside these limits.
 
 Runtime errors expose structured `node()` and one-based `step()` accessors

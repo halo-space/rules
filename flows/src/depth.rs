@@ -3,7 +3,7 @@ use serde_json::Value;
 use crate::{Error, error::limit};
 
 // Match the structural ceiling for rule data. Each value is its own root.
-const MAX: usize = 127;
+pub(super) const MAX: usize = 127;
 
 pub(super) fn check(value: &Value, resource: &str) -> Result<(), Error> {
     if exceeds(value, MAX) {
