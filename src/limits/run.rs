@@ -28,6 +28,9 @@ pub struct Run {
     pub max_visits: usize,
     /// Maximum partial bindings materialized after one Pattern.
     pub max_bindings: usize,
+    /// Maximum sum of pattern output rows across all rules, before policy selection.
+    /// Counts the same rows as [`crate::Stats::bindings`]. Defaults to 1,000,000.
+    pub max_total_bindings: usize,
     /// Maximum aggregate hits materialized before hit policy runs.
     pub max_hits: usize,
     /// Maximum bytes in one input Fact data value.
@@ -56,6 +59,7 @@ impl Default for Run {
             max_facts: 1_000_000,
             max_visits: 10_000_000,
             max_bindings: 100_000,
+            max_total_bindings: 1_000_000,
             max_hits: 100_000,
             max_fact_bytes: 4 * 1024 * 1024,
             max_events: 100_000,

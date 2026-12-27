@@ -280,3 +280,53 @@ SHALL be preserved.
 - **THEN** local depth is checked per value before charging the compact map
 - **AND** the empty map costs zero bytes and the outer envelope is excluded from local billing
 - **AND** the text transport limit still counts both outer containers
+
+### Requirement: Flow outputs and counters require named fields
+
+Flow Output SHALL decode only from an object with id, stats and completions. Flow Stats SHALL decode only from an object with steps, emits and completions, both alone and inside Output. Each name SHALL occur exactly once. Input fields MAY be reordered. Positional records and unknown fields SHALL fail. The completions array and its nested message data SHALL retain their existing contracts.
+
+#### Scenario: Invalid record at a host boundary
+
+- **WHEN** an output or its counters are supplied as an array
+- **THEN** a path-aware reader reports the containing record, including the host field or array index
+- **AND** a valid array at the completions field of Output remains accepted
+
+#### Scenario: A misspelled or invalid counter
+
+- **WHEN** a record contains an unknown name or a counter has an incompatible value
+- **THEN** the reader identifies the decoded field at its nested path
+- **AND** an unknown name fails before reading its value and an earlier error keeps precedence
+
+#### Scenario: Missing and repeated names
+
+- **WHEN** an output or its counters omit a required field or repeat a name after unescaping
+- **THEN** decoding fails with the containing path and the field name
+- **AND** original text positions remain available
+
+#### Scenario: Output round trip
+
+- **WHEN** a valid output arrives with fields out of order and business keys matching record names
+- **THEN** encoding writes id, stats, completions and the counters in steps, emits, completions order
+- **AND** completion order, nested diagnostic paths, business values and supported JSON precision are preserved
+
+### Requirement: Duplicate document keys retain their source paths
+
+The JSON decoder, rule compiler and Flow builder SHALL locate the second occurrence of a decoded key in the same object when reading text. Paths SHALL use decoded names, zero-based array indexes and JSON-quoted brackets for ambiguous keys. Diagnostics SHALL retain the original parser line and column in the message and the path in the error snapshot.
+
+#### Scenario: Escaped action member repeats
+
+- **WHEN** the second spelling of a rule action payload field decodes to an existing name
+- **THEN** validation, direct and cached compilation fail with InvalidSchema and the exact compile path before consuming the duplicate value
+- **AND** direct JSON decoding reports InvalidJson with the same path and source coordinates
+
+#### Scenario: Flow configuration contains a duplicate
+
+- **WHEN** nested objects and arrays below a node configuration contain a repeated key, including a literal number marker
+- **THEN** Flow returns InvalidJson with the full document path before invoking any factory
+- **AND** the snapshot preserves the path without inventing a node, step or rule source
+
+#### Scenario: Other document errors compete
+
+- **WHEN** raw byte admission fails or malformed syntax precedes the second key
+- **THEN** the existing first error, classification and location are preserved
+- **AND** identical keys in distinct objects remain valid and an already collapsed value acquires no artificial source position

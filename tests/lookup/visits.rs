@@ -60,7 +60,7 @@ fn binding_growth_after_a_true_predicate_still_belongs_to_the_pattern() {
     limits.run.max_bindings = 1;
     for condition in ["b.group > 0", INDEX, SCAN] {
         let facts = vec![user("a", 1), order("x", "a", 1), order("y", "a", 1)];
-        let error = build(condition, limits).execute(facts).unwrap_err();
+        let error = build(condition, &limits).execute(facts).unwrap_err();
         limit_at(&error, "partial bindings", PATTERN);
     }
 }

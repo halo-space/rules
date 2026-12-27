@@ -15,8 +15,8 @@ pub(super) fn evaluate(
     let result = match op {
         BinaryOp::In => membership(&right, &left)?,
         BinaryOp::NotIn => !membership(&right, &left)?,
-        BinaryOp::Eq => equality::equal(&left.resolve(), &right.resolve())?,
-        BinaryOp::Ne => !equality::equal(&left.resolve(), &right.resolve())?,
+        BinaryOp::Eq => equality::equal(&left, &right)?,
+        BinaryOp::Ne => !equality::equal(&left, &right)?,
         BinaryOp::Gt => ordered(left, right, std::cmp::Ordering::is_gt)?,
         BinaryOp::Gte => ordered(left, right, std::cmp::Ordering::is_ge)?,
         BinaryOp::Lt => ordered(left, right, std::cmp::Ordering::is_lt)?,

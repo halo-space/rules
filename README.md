@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.15.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.16.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.15.0" }
+rules = { package = "halo-rules", version = "=0.16.0" }
 serde_json = "1"
 ```
 
@@ -103,7 +103,10 @@ validating definitions, setting limits, registering functions or sharing plans.
 Each entry accepts JSON text or an owned `serde_json::Value`.
 `&str` and `&String` borrow the document for the call. The compiler
 checks its UTF-8 byte length, including whitespace, before parsing or copying
-the text. Parsing checks for duplicate keys. The engine and cache own their plans.
+the text. A repeated key reports `InvalidSchema` with the decoded path in
+`error.path()`, for example `rules[0].then[0].payload.qty`. The message
+keeps the original line and column of the second key.
+The engine and cache own their plans.
 Owned values are checked against compact JSON bytes and cannot recover
 overwritten keys. Both forms sort object keys recursively, retain array order
 and reject a 128th nested container. See the [order batch](examples/batch.rs).
@@ -152,6 +155,11 @@ Positional records are rejected. For an intact owned `serde_json::Value`,
 `Fact::try_from(value)` moves the fields and returns `rules::fact::Shape`
 on a malformed record. The engine checks nonblank identity, uniqueness,
 object data and limits during preflight or execution.
+
+Invalid-data and duplicate-identity diagnostics display
+`<omitted>` in place of each `type` or `id` longer than 64 UTF-8 bytes.
+Use the error code and `error.path()` to locate the rejected fact.
+Validation, matching and byte accounting use the complete identity.
 
 When reading a decision or a standalone result record, use named objects
 with only the declared fields. This also applies to fact references inside
@@ -390,13 +398,21 @@ stages skipped after an earlier empty match.
 `stats.bindings` sums the outputs of all reached patterns, including bindings
 retained by `exists` and `not`. If two orders match and neither has a payment,
 a two-pattern join records two bindings and zero hits. `max_bindings` applies
-to each individual pattern's output. `stats.hits` counts hits before the policy
-runs and `stats.selected` counts those selected for execution.
+to each individual pattern's output. `run.max_total_bindings` limits the sum
+across enabled rules to 1,000,000 by default.
+A batch starts a fresh counter for each input. Even `first` applies after
+matching. `stats.hits` counts hits before the policy runs and `stats.selected`
+counts those selected for execution.
 
 Expression source, tokens, parser/AST depth, and AST nodes are checked during
 construction. Fact count, matcher candidate visits, partial bindings, and
 aggregate hits are checked during execution. An excess returns
 `rules::error::Code::ResourceLimitExceeded` without a partial decision.
+
+`==`, `!=`, `in`, `not in` and `list.contains` check object
+key sets first, then compare values in ascending order of decoded key names.
+An earlier mismatch skips later type errors even with `serde_json/preserve_order`.
+Arrays and search candidates keep their original order.
 
 Integer comparisons, membership and equality joins preserve all digits of
 JSON integers. For inputs outside `i64::MIN` through `u64::MAX`, enable

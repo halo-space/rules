@@ -1,5 +1,5 @@
 use crate::Error;
-use crate::error::{Code, Phase};
+use crate::error::Code;
 use crate::json::{Document, Source};
 
 use super::Compiler;
@@ -11,13 +11,12 @@ impl Compiler {
 }
 
 fn invalid(source: &serde_json::Error) -> Error {
-    let error = if source.classify() == serde_json::error::Category::Data {
+    if source.classify() == serde_json::error::Category::Data {
         Error::new(
             Code::InvalidSchema,
             format!("invalid JSON Rule IR schema: {source}"),
         )
     } else {
         Error::new(Code::InvalidJson, format!("invalid JSON Rule IR: {source}"))
-    };
-    error.at(Phase::Compile, "$")
+    }
 }

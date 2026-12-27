@@ -50,7 +50,11 @@ fn validate_facts(facts: &[Fact]) -> Result<(), Error> {
         if !seen.insert((fact.fact_type.as_str(), fact.id.as_str())) {
             return Err(Error::new(
                 Code::DuplicateFactId,
-                format!("duplicate fact identity: {}:{}", fact.fact_type, fact.id),
+                format!(
+                    "duplicate fact identity: {}:{}",
+                    label(&fact.fact_type),
+                    label(&fact.id)
+                ),
             )
             .at(Phase::Fact, format!("facts[{index}].id")));
         }
@@ -72,13 +76,23 @@ fn validate(fact: &Fact, index: usize) -> Result<(), Error> {
             Code::InvalidFact,
             format!(
                 "fact `{}` data must be a JSON object, found {}",
-                fact.id,
+                label(&fact.id),
                 json_type_name(&fact.data)
             ),
         )
         .at(Phase::Fact, format!("facts[{index}].data")));
     }
     Ok(())
+}
+
+// Admission errors precede input byte checks. Bound each field before formatting.
+fn label(value: &str) -> &str {
+    const MAX_BYTES: usize = 64;
+    if value.len() > MAX_BYTES {
+        "<omitted>"
+    } else {
+        value
+    }
 }
 
 fn json_type_name(value: &Value) -> &'static str {

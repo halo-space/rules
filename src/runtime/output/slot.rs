@@ -34,10 +34,9 @@ impl<'a, T> Slot<'a, T> {
 
     /// Borrowed records serialize exactly like their owned form. Convert
     /// only after the entire record fits, without charging it twice.
-    pub(in crate::runtime) fn commit(self, item: impl Serialize + Into<T>) -> Result<(), Error> {
+    pub(in crate::runtime) fn commit(self, item: impl Serialize + Into<T>) -> Result<&'a T, Error> {
         self.staged.charge(&item)?;
-        self.items.push(item.into());
-        Ok(())
+        Ok(self.items.push_mut(item.into()))
     }
 }
 

@@ -9,7 +9,7 @@ use super::{actions, build, denied, item, limits};
 fn zero_slots_skip_direct_and_lazy_callbacks_in_every_mode() {
     for expr in ["touch()", "amount"] {
         for (name, action) in actions(expr) {
-            let (engine, calls) = build(limits(0), &[action]);
+            let (engine, calls) = build(&limits(0), &[action]);
             engine.check(item("a")).expect("admission only");
             let mut log = Collector::new();
             let error = engine
@@ -30,7 +30,7 @@ fn zero_slots_skip_direct_and_lazy_callbacks_in_every_mode() {
 #[test]
 fn only_the_first_hit_can_use_the_last_slot() {
     for (name, action) in actions("touch()") {
-        let (engine, calls) = build(limits(1), &[action]);
+        let (engine, calls) = build(&limits(1), &[action]);
         let mut log = Collector::new();
         let error = engine
             .execute_with_observer(vec![item("a"), item("b")], &mut log)
@@ -65,7 +65,7 @@ fn only_the_first_hit_can_use_the_last_slot() {
 #[test]
 fn each_kind_has_its_own_slot_and_each_batch_item_starts_fresh() {
     let (engine, calls) = build(
-        limits(1),
+        &limits(1),
         &[
             json!({"type":"assign","target":"o.total","value":"amount"}),
             json!({"type":"event","event":"priced","payload":{"total":"{{o.total}}"}}),
@@ -96,7 +96,7 @@ fn a_full_command_list_only_stops_work_at_the_command() {
     let mut config = limits(2);
     config.run.max_commands = 0;
     let [assign, event, invoke] = actions("touch()").map(|(_, action)| action);
-    let (engine, calls) = build(config, &[assign, event.clone(), invoke, event]);
+    let (engine, calls) = build(&config, &[assign, event.clone(), invoke, event]);
     let error = engine.execute(item("a")).expect_err("command denied");
     assert_eq!(error.location().expect("limit").path(), "commands");
     assert_eq!(error.path(), Some("rules[0].then[2]"));

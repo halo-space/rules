@@ -51,7 +51,7 @@ impl<'a> Scope<'a> {
 
     /// Upper bound on the container depth of a successfully evaluated value.
     pub(crate) fn max_depth(&self) -> usize {
-        self.budget.values.depth.min(crate::json::depth::MAX)
+        self.budget.values.depth.max()
     }
 
     pub(crate) fn contains(&self, name: &str) -> bool {

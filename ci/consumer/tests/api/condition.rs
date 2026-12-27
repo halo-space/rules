@@ -125,3 +125,27 @@ fn pending_operands_report_the_active_source() -> Result<(), Box<dyn std::error:
     assert_eq!(error.location().unwrap().path(), "pending bytes");
     check_flow(compiler, &rules, &error)
 }
+
+#[test]
+fn total_bindings_keep_the_rule_path_inside_flow_errors() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut limits = Limits::default();
+    assert_eq!(limits.run.max_total_bindings, 1_000_000);
+    limits.run.max_total_bindings = 1;
+    let compiler = Compiler::with_limits(limits);
+    let rules = json!({"schemaVersion":"1.0","id":"orders","rules":[{
+        "id":"price","when":[{"type":"order","as":"a"},
+            {"type":"order","as":"o","mode":"exists","where":"true"}],"then":[]
+    }]});
+    let engine = compiler.compile(rules.clone())?;
+    let error = engine.execute(order()).unwrap_err();
+    assert_eq!(error.code(), rules::error::Code::ResourceLimitExceeded);
+    assert_eq!(error.rule_id(), Some("price"));
+    assert_eq!(error.path(), Some("rules[0].when[1]"));
+    let location = error.location().unwrap();
+    assert_eq!(
+        (location.phase(), location.path()),
+        (Phase::Limit, "bindings")
+    );
+    check_flow(compiler, &rules, &error)
+}

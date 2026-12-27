@@ -10,19 +10,29 @@ mod precision {
     mod flow;
     mod join;
 
-    fn number(text: &str) -> serde_json::Value {
+    pub(super) fn number(text: &str) -> serde_json::Value {
         rules::json::decode(text, usize::MAX).expect("numeric input")
     }
 }
 
+#[path = "json/actions.rs"]
+mod actions;
+#[path = "json/arrays.rs"]
+mod arrays;
 #[path = "json/bindings.rs"]
 mod bindings;
 #[path = "json/cache.rs"]
 mod cache;
 #[path = "json/completion.rs"]
 mod completion;
+#[path = "json/duplicates.rs"]
+mod duplicates;
+#[path = "json/equality.rs"]
+mod equality;
 #[path = "precision/keys.rs"]
 mod keys;
+#[path = "json/output.rs"]
+mod output;
 #[path = "json/records.rs"]
 mod records;
 #[path = "json/runtime.rs"]

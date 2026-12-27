@@ -21,7 +21,7 @@ fn sparse_and_dense_candidates_keep_source_order() -> Result<(), Error> {
     let calls = Calls::default();
     let mut limits = Limits::default();
     limits.run.max_vars_bytes = 27;
-    let engine = calls.compiler(limits)?.compile(rule())?;
+    let engine = calls.compiler(&limits)?.compile(rule())?;
     let result = engine.execute(vec![
         order("many", 2),
         order("none", 0),
@@ -45,7 +45,7 @@ fn a_failure_on_the_ninth_source_preserves_its_path_and_the_next_item() -> Resul
     let calls = Calls::default();
     let mut limits = Limits::default();
     limits.run.max_vars_bytes = 24;
-    let engine = calls.compiler(limits)?.compile(rule())?;
+    let engine = calls.compiler(&limits)?.compile(rule())?;
     let mut results = engine.batch([order("full", 2), order("fresh", 1)]);
     let error = results.next().unwrap().unwrap_err();
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
@@ -68,7 +68,7 @@ fn writes_keep_earlier_operands_live_and_the_next_action_reads_fresh_data() -> R
         {"type":"assign","target":"o.qty","value":"list.length([alias,v1,v2,v3,v4,v5,v6,v7,v8,v11])"},
         {"type":"event","event":"seen","payload":{"value":"{{alias}}"}}
     ]);
-    let engine = calls.compiler(Limits::default())?.compile(input)?;
+    let engine = calls.compiler(&Limits::default())?.compile(input)?;
     let decision = engine.execute(order("a", 1))?;
     assert_eq!(decision.events[0].payload["value"], 1011);
     assert_eq!(

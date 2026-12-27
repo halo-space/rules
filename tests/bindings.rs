@@ -1,6 +1,9 @@
 use rules::{Compiler, Engine, Error, Fact, Limits, Policy, Stats, error::Code};
 use serde_json::{Value, json};
 
+#[path = "bindings/total.rs"]
+mod total;
+
 fn prefix() -> Vec<Value> {
     let mut patterns = vec![json!({"type":"root","as":"z"})];
     patterns.extend(

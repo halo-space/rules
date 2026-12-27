@@ -53,7 +53,7 @@ fn decoded_duplicates_and_limits_apply_to_real_members() {
         r#"{"$serde_json::private::Number":"1","\u0024serde_json::private::Number":"2"}"#;
     let error = decode(duplicate, duplicate.len()).unwrap_err();
     assert!(error.message().contains("duplicate JSON object key"));
-    assert_eq!(error.path(), Some("$"));
+    assert_eq!(error.path(), Some(r#"["$serde_json::private::Number"]"#));
     let obj = object(json!("21"));
     let text = obj.to_string();
     let max = text.len() - 1;

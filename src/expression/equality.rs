@@ -1,21 +1,20 @@
 use std::iter::Zip;
 use std::slice;
 
-use serde_json::{Map, Value, map};
+use serde_json::Value;
 
 use super::number;
 use super::value::{eval_error, type_name};
 use crate::Error;
 
 mod list;
-pub(super) use list::List;
+mod object;
 
-pub(super) fn equal(left: &Value, right: &Value) -> Result<bool, Error> {
-    compare(left, right, &mut Vec::new())
-}
+pub(super) use list::{List, equal};
+use object::Fields;
 
 fn contains(values: &[Value], expected: &Value) -> Result<bool, Error> {
-    let mut stack = Vec::new();
+    let mut stack = Stack::default();
     for value in values {
         if compare(value, expected, &mut stack)? {
             return Ok(true);
@@ -24,28 +23,41 @@ fn contains(values: &[Value], expected: &Value) -> Result<bool, Error> {
     Ok(false)
 }
 
-enum Frame<'a> {
-    Array(Zip<slice::Iter<'a, Value>, slice::Iter<'a, Value>>),
-    Object(map::Iter<'a>, &'a Map<String, Value>),
+#[derive(Default)]
+struct Stack<'a> {
+    frames: Vec<Frame<'a>>,
+    keys: Vec<&'a String>,
 }
 
-impl<'a> Frame<'a> {
+enum Frame<'a> {
+    Array(Zip<slice::Iter<'a, Value>, slice::Iter<'a, Value>>),
+    Object(Fields<'a>),
+}
+
+impl<'a> Stack<'a> {
     fn next(&mut self) -> Option<(&'a Value, &'a Value)> {
-        match self {
-            Self::Array(items) => items.next(),
-            // Both key sets were checked before comparing any values.
-            Self::Object(fields, right) => fields.next().map(|(key, value)| (value, &right[key])),
+        while let Some(frame) = self.frames.last_mut() {
+            let pair = match frame {
+                Frame::Array(items) => items.next(),
+                Frame::Object(fields) => fields.next(&mut self.keys),
+            };
+            if pair.is_some() {
+                return pair;
+            }
+            self.frames.pop();
         }
+        None
     }
 }
 
 fn compare<'a>(
     mut left: &'a Value,
     mut right: &'a Value,
-    stack: &mut Vec<Frame<'a>>,
+    stack: &mut Stack<'a>,
 ) -> Result<bool, Error> {
     // An earlier mismatch can leave siblings pending. Keep only the capacity.
-    stack.clear();
+    stack.frames.clear();
+    stack.keys.clear();
     loop {
         match (left, right) {
             (Value::Number(a), Value::Number(b)) => {
@@ -69,15 +81,15 @@ fn compare<'a>(
                     return Ok(false);
                 }
                 if !a.is_empty() {
-                    stack.push(Frame::Array(a.iter().zip(b)));
+                    stack.frames.push(Frame::Array(a.iter().zip(b)));
                 }
             }
             (Value::Object(a), Value::Object(b)) => {
-                if a.len() != b.len() || a.keys().any(|key| !b.contains_key(key)) {
+                let Some(fields) = Fields::pair(a, b, &mut stack.keys) else {
                     return Ok(false);
-                }
+                };
                 if !a.is_empty() {
-                    stack.push(Frame::Object(a.iter(), b));
+                    stack.frames.push(Frame::Object(fields));
                 }
             }
             _ => {
@@ -85,16 +97,10 @@ fn compare<'a>(
             }
         }
 
-        loop {
-            let Some(frame) = stack.last_mut() else {
-                return Ok(true);
-            };
-            if let Some(pair) = frame.next() {
-                (left, right) = pair;
-                break;
-            }
-            stack.pop();
-        }
+        let Some(pair) = stack.next() else {
+            return Ok(true);
+        };
+        (left, right) = pair;
     }
 }
 

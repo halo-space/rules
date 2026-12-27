@@ -551,3 +551,72 @@ An event with omitted payload or an empty payload object SHALL use the same empt
 
 - **WHEN** measuring complete executions with varied binding widths, event counts and name lengths
 - **THEN** the host SHALL measure allocations and peak extra live bytes separately from latency and include count rejection, byte rejection and populated controls
+
+### Requirement: Object key ordering borrows input names
+
+The evaluator SHALL keep traversal frames bounded by active nesting depth. It SHALL consume an already sorted key order from either side directly. When neither object supplies that order, it MAY use separate scratch space proportional to the keys of active unordered objects. Ordering SHALL NOT clone names or JSON values or mutate inputs.
+
+#### Scenario: A search compares many unordered objects
+
+- **WHEN** a candidate differs with some field names still pending
+- **THEN** the next candidate starts with no pending fields from the previous comparison
+- **AND** the same key storage capacity is reusable until the search ends
+
+#### Scenario: Inputs are already ordered
+
+- **WHEN** either object presents its keys in ascending string order or the key sets differ
+- **THEN** no key sorting buffer is required
+
+### Requirement: Equality borrows completed literal arrays
+
+Equality and inequality SHALL compare fully evaluated array operands without cloning borrowed elements into temporary JSON arrays. They SHALL preserve expression evaluation order, logical budgets, strict type errors and ordered comparison. Existing JSON pairs SHALL retain their direct iterative comparison.
+
+#### Scenario: Large borrowed elements appear repeatedly
+
+- **WHEN** a literal array references a large field multiple times and is compared with another literal or a JSON array
+- **THEN** each occurrence still consumes its logical value budget
+- **AND** comparison uses borrowed elements with traversal storage determined by nesting rather than field size
+
+#### Scenario: Evaluation precedes comparison
+
+- **WHEN** operands differ at the first element or in length and a later reached expression fails evaluation or a limit
+- **THEN** the evaluation failure retains its original priority, location and callback order
+- **AND** an outer boolean short-circuit still skips an unreachable comparison
+
+#### Scenario: A type mismatch is conditional
+
+- **WHEN** both operands have been evaluated
+- **THEN** unequal lengths or an earlier unequal element skip later type mismatches
+- **AND** a reached mismatch retains its original left and right types for both operators
+
+#### Scenario: A maintainer measures the change
+
+- **WHEN** comparing implementations on the same complete execution workloads
+- **THEN** allocation calls and peak additional bytes are measured separately from latency, with existing JSON arrays and scalar controls
+
+### Requirement: Actions borrow evaluated values through staged checks
+
+Assignments and expression fields in event and command templates SHALL avoid copying borrowed value data for the destination until the corresponding staged charge succeeds. They SHALL preserve quotas, target and depth validation, original compact write order, error locations, update visibility and callback order.
+
+#### Scenario: Assignment errors compete
+
+- **WHEN** an assignment would exceed the staged decision budget
+- **THEN** quota, expression, target and composed depth errors retain priority in that order
+- **AND** a rejected update does not write the fact, emit a successful action callback or rerun the expression
+
+#### Scenario: A template field would not fit
+
+- **WHEN** a borrowed value or completed array exceeds the remaining field budget
+- **THEN** the first excessive write and nested path are preserved without materializing that field
+- **AND** later expressions are skipped and previously completed action callbacks are preserved
+
+#### Scenario: Successful assignments feed later actions
+
+- **WHEN** a staged update fits
+- **THEN** later actions see the updated fact, earlier records retain their independent values and each committed action is observed exactly once
+- **AND** complete decision admission still occurs after the final action and may fail separately
+
+#### Scenario: A maintainer compares copy costs
+
+- **WHEN** a host measures assignments and templates
+- **THEN** separate allocation and latency runs include success, staged rejection and final decision rejection controls

@@ -30,7 +30,7 @@ impl<'eval, 'input: 'eval> Node<'eval, 'input> {
         match node {
             Some(Self::Fact(fact)) => {
                 // The envelope is a lower bound on the expanded root projection.
-                bounds.nested(&fact.data, 1)?;
+                bounds.depth.check(&fact.data, 1)?;
                 let mut envelope = bounds.bytes;
                 envelope.charge(fact)?;
                 bounds.checked(project_fact(fact)).map(Operand::Owned)

@@ -24,7 +24,7 @@ use crate::size::Budget;
 /// Decodes and normalizes JSON text or an owned JSON value.
 ///
 /// Borrowed text is checked for raw UTF-8 size in place before parsing.
-/// Duplicate keys are rejected during parsing.
+/// Duplicate keys report the decoded member path and original parser position.
 /// Literal keys remain members even when they match a numeric marker.
 /// Both input forms are sorted recursively and checked for compact byte size
 /// and nesting depth.
@@ -52,9 +52,8 @@ impl Source<'_> {
                 if text.len() > max {
                     return Err(resource_limit_error(resource, max, text.len()));
                 }
-                serde_json::from_str::<Data>(&text)
-                    .map_err(|error| invalid(&error))?
-                    .0
+                reader::parse(&text)
+                    .map_err(|(error, path)| invalid(&error).at(Phase::Compile, path))?
             }
             Self::Value(value) => value,
         };
@@ -63,5 +62,5 @@ impl Source<'_> {
 }
 
 fn invalid_json(source: &serde_json::Error) -> Error {
-    Error::new(Code::InvalidJson, format!("invalid JSON: {source}")).at(Phase::Compile, "$")
+    Error::new(Code::InvalidJson, format!("invalid JSON: {source}"))
 }

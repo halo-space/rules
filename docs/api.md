@@ -28,7 +28,7 @@
 
 `json::decode(input, max_bytes)` 接受文本或 `serde_json::Value`，按键递归排序。规则与 Flow 定义最多嵌套 127 层对象或数组。规则字段和输出格式见[规则 JSON](rule-ir-schema.md)。
 
-- 文本先按 UTF-8 字节数检查完整原文，含空白和转义写法。超过上限时直接拒绝，不复制整份文档，也不查询计划缓存或调用工厂。恰好等于上限时继续解析，按解码后的键判重。
+- 文本先按 UTF-8 字节数检查完整原文，含空白和转义写法。超过上限时直接拒绝，不复制整份文档，也不查询计划缓存或调用工厂。恰好等于上限时继续解析，在同一对象内按解码后的键判重。`Error::path()` 和快照保留[第二个键的完整路径](error-contract.md#重复键定位)。
 - 已有 `Value` 直接进入结构与紧凑编码检查，无法恢复被覆盖的键。
 - 两种输入都检查紧凑 JSON 字节数。数字展开后可能比原文更长。规则的 `max_rule_bytes` 和 Flow 的 `max_definition_bytes` 分别约束对应定义的原文与紧凑编码。
 
@@ -63,6 +63,27 @@ assert_eq!(fact.data["$serde_json::private::Number"], "21");
 宿主自定义结构体的 `serde_json::Value` 字段可以标注 `#[serde(deserialize_with = "rules::json::field")]`。该回调只读取当前字段，不对整份文档排序或计费。对象顺序遵循 `serde_json` 的 `preserve_order` 配置。需要限制文档字节和深度时用 `json::decode`。宿主应在反序列化前限制传输大小，执行时仍会检查各项资源预算。
 
 往返保证针对 JSON 数据类型与值。空白、转义写法和对象成员顺序可能变化。已有完整 `Value` 可以用 `serde_json::from_value` 转换。若中间步骤已将业务对象转成数字或丢失数位，后续无法还原。见[外部往返测试](../ci/consumer/tests/json/runtime.rs)。
+
+### Flow 输出结构
+
+工作区的 `flows::Output` 和 `flows::Stats` 只接受具名对象。下表列出的字段均必填、只能出现一次。接受任意输入字段顺序，拒绝位置数组和额外字段。单独读取 `Stats` 与读取 `Output.stats` 时使用相同的校验。
+
+| 类型 | 序列化字段顺序 | 字段类型 |
+|---|---|---|
+| `Output` | `id`、`stats`、`completions` | 流程 ID 字符串、统计对象、按原顺序排列的[完成记录](#flow-完成记录)数组 |
+| `Stats` | `steps`、`emits`、`completions` | 三个 `usize` 计数，依次表示组件执行次数、出口消息数和完成记录数 |
+
+```json
+{
+  "id": "job",
+  "stats": {"steps": 1, "emits": 0, "completions": 1},
+  "completions": [
+    {"type": "complete", "node": "end", "message": {"payload": {"stats": [1, 2]}, "metadata": {}}}
+  ]
+}
+```
+
+`stats.completions` 是数字，外层的 `completions` 是数组。解码只检查结构和字段类型，不重算运行计数。示例中的 `message.payload.stats` 属于业务数据，仍可用数组。传输扩展字段可放在宿主包装对象里。见[输出解码错误](error-contract.md#flow-输出解码)和[外部契约](../ci/consumer/tests/json/output.rs)。
 
 ### Flow 完成记录
 
@@ -278,6 +299,7 @@ let runner = flows::Runner::build_with(graph, &registry, limits)?;
 let mut limits = rules::Limits::default();
 limits.compile.max_rules = 500;
 limits.run.max_facts = 100;
+limits.run.max_total_bindings = 65_536;
 limits.run.max_vars_bytes = 4 * 1024 * 1024;
 let engine = rules::Compiler::with_limits(limits).compile(source)?;
 assert_eq!(engine.limits(), limits.run);
@@ -290,6 +312,14 @@ assert_eq!(engine.limits(), limits.run);
 两个分组的类型分别是各自 crate 下的 `limits::Compile` 和 `limits::Run`。`Engine::limits()` 与 `Runner::limits()` 只返回各自的运行配置。预检和执行使用同一份上限。`compile.max_expression_depth` 对[解析嵌套与表达式树](expression-language.md#解析深度)分别生效，两者各自最多 127 层。规则函数的参数、调用次数和返回字节可以按阶段分别配置，见[求值预算](expression-language.md#求值预算)。
 
 Flow 的 `run::Options` 控制单次请求，并发宽度不能超过 `limits.run.max_concurrency`。规则节点的限制由 `decision::Factory::new(compiler)` 接收的规则编译器提供。
+
+### 累计绑定
+
+工作区的 `rules::limits::Run` 对匹配行数设两层限制。`max_bindings` 默认允许一个模式输出 100,000 行。`max_total_bindings` 默认允许一次执行的全部启用规则累计输出 1,000,000 行，相当于十个模式各自达到默认上限。可按业务样本的 `decision.stats.bindings` 选取上限并留出余量。行数与进程内存的关系取决于绑定宽度和共享程度，见[测量方法](benchmarks.md#累计绑定)。
+
+例如两个订单各自关联三条明细，前一模式输出 2 行，后一模式输出 6 行，累计为 8。若再用 `exists` 保留其中 4 行，累计为 12。`not` 也按保留的行数计费。初始空绑定、未通过的候选和空输出不计费。上限允许设为 0，恰好达到上限时仍可继续处理无输出的模式。
+
+预检不执行匹配，无法预判累计行数。`first` 等策略在匹配结束后才生效。每次执行及每个批次项重新计数，复用同一个缓存计划的引擎可使用各自的运行限制。超限时返回[具体模式和资源名](error-contract.md#条件限额定位)，不执行动作。
 
 ## 诊断入口
 

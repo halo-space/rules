@@ -75,6 +75,20 @@ fn each_business_object_counts_its_root_once() {
 }
 
 #[test]
+fn constructed_arrays_count_their_own_depth_before_copying() {
+    let mut limits = Limits::default();
+    limits.run.max_value_depth = usize::MAX;
+    let engine = Compiler::with_limits(limits)
+        .compile(definition(
+            json!({"type":"event","event":"ok","payload":{"a":["{{[i.x]}}"]}}),
+        ))
+        .unwrap();
+    engine.execute(item(124)).unwrap();
+    let error = engine.execute(item(125)).unwrap_err();
+    check(&error, "rules[0].then[0].payload.a[0]");
+}
+
+#[test]
 fn object_parents_count_even_with_a_relaxed_value_limit() {
     let mut limits = Limits::default();
     limits.run.max_value_depth = usize::MAX;

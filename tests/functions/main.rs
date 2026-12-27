@@ -1,4 +1,5 @@
 mod aliases;
+mod arrays;
 mod calls;
 mod join;
 mod list;

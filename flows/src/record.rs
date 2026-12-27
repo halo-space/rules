@@ -27,3 +27,36 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
         T::deserialize(MapAccessDeserializer::new(map))
     }
 }
+
+// Required fields have one declaration for the public type, wire order and reader.
+macro_rules! named {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident {
+            $($(#[$doc:meta])* $vis:vis $field:ident: $ty:ty,)*
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct $name {
+            $($(#[$doc])* $vis $field: $ty,)*
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase", deny_unknown_fields)]
+                struct Fields {
+                    $($field: $ty,)*
+                }
+
+                let Fields { $($field,)* } =
+                    $crate::record::read(input, concat!("struct ", stringify!($name)))?;
+                Ok(Self { $($field,)* })
+            }
+        }
+    };
+}
+
+pub(crate) use named;

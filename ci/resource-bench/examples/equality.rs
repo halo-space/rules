@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 #[path = "../src/meter.rs"]
 mod meter;
 
+#[path = "equality/objects.rs"]
+mod objects;
+
 const FACTS: usize = 128;
 const SAMPLES: usize = 31;
 
@@ -66,6 +69,10 @@ fn main() {
         "ns"
     };
     println!("case\t{metric}");
+    if std::env::args().nth(1).as_deref() == Some("objects") {
+        objects::run();
+        return;
+    }
     for (name, key) in [
         ("null", Value::Null),
         ("bool", json!(true)),

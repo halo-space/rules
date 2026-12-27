@@ -1,13 +1,15 @@
-use serde::{Deserialize, Serialize};
+use crate::record;
 
-/// Deterministic counters collected during one Flow run.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Stats {
-    /// Number of component executions.
-    pub steps: usize,
-    /// Number of route emissions produced by components.
-    pub emits: usize,
-    /// Number of terminal branch completions.
-    pub completions: usize,
+record::named! {
+    /// Deterministic counters collected during one Flow run.
+    /// JSON requires exactly `steps`, `emits` and `completions`.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct Stats {
+        /// Number of component executions.
+        pub steps: usize,
+        /// Number of route emissions produced by components.
+        pub emits: usize,
+        /// Number of terminal branch completions.
+        pub completions: usize,
+    }
 }

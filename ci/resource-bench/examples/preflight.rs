@@ -4,6 +4,8 @@ use std::hint::black_box;
 use rules::{Engine, Error, Fact};
 use serde_json::json;
 
+#[path = "preflight/errors.rs"]
+mod errors;
 #[path = "preflight/flow.rs"]
 mod flow;
 #[path = "../src/meter.rs"]
@@ -52,6 +54,9 @@ fn facts() -> Result<(), Error> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("errors") {
+        return errors::run();
+    }
     println!("case\tcalls\tpeak_bytes");
     facts()?;
     flow::run()?;

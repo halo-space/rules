@@ -2,14 +2,16 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.15.0. Both text compilers use `rules::json::decode`
-to reject duplicate keys, including keys written with JSON escapes.
+depends on `halo-rules` 0.16.0. The graph reader rejects duplicate keys
+after JSON unescaping. For example, a second `qty` in the first node's
+configuration returns `InvalidJson` at `nodes[0].config.qty` before any factory
+runs. The message includes the second key's original line and column.
 
 See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.13.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.14.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -62,7 +64,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.13.0" }
+flows = { package = "halo-flows", version = "=0.14.0" }
 pollster = "0.4"
 ```
 
@@ -446,7 +448,7 @@ Read the invocation identity with `ctx.id()` and `ctx.step()`. For business
 variables, use `ctx.vars().get("tenant")` or `ctx.vars().values()`.
 The host supplies controls through `run::Options` and `run::Cancellation`.
 
-`Message`, `Vars`, `Route`, `Completion`, and `Output` provide Serde
+`Message`, `Vars`, `Route`, `Completion`, `Stats`, and `Output` provide Serde
 representations for host-owned transport. Route deserialization keeps the same
 non-empty, trimmed-label validation as `Route::new`. The framework preserves
 caller metadata and does not persist or deliver messages.
@@ -465,6 +467,19 @@ such as `[1,{}]` and extra fields such as `meta` or `bytes` are rejected.
 A payload can be any JSON value, including `null`. Metadata must be an
 object and may contain arbitrary JSON values. These rules also apply to
 messages inside completions and outputs.
+
+`Output` and `Stats` require named objects with exactly
+the fields shown below. Input fields may arrive in any order. Positional
+arrays, repeated names and unknown fields are rejected. The same rules
+apply to a standalone `Stats` object.
+
+```json
+{"id":"job","stats":{"steps":1,"emits":0,"completions":1},"completions":[{"type":"complete","node":"end","message":{"payload":1,"metadata":{}}}]}
+```
+
+`stats.completions` is a count. The outer `completions` is an ordered array.
+Keep transport extensions in a host wrapper. Business keys inside the
+payload or metadata remain unrestricted.
 
 A `Completion` is a named object, including when read from
 `Output.completions`. Fields may arrive in any order. The following objects

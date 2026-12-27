@@ -21,11 +21,11 @@ fn graph() -> Value {
 }
 
 fn compiler(
-    limits: Limits,
+    limits: &Limits,
     threshold: i64,
     calls: Arc<AtomicUsize>,
 ) -> Result<Compiler, rules::Error> {
-    let mut compiler = Compiler::with_limits(limits);
+    let mut compiler = Compiler::with_limits(*limits);
     compiler.register("threshold", 0, move |_| {
         calls.fetch_add(1, Ordering::Relaxed);
         Ok(json!(threshold))
@@ -47,7 +47,7 @@ fn compile(factory: decision::Factory) -> Result<Runner, Error> {
 #[test]
 fn missing_kind_skips_rule_preparation() -> Result<(), Box<dyn std::error::Error>> {
     let calls = Arc::new(AtomicUsize::new(0));
-    let compiler = compiler(Limits::default(), 10, calls.clone())?;
+    let compiler = compiler(&Limits::default(), 10, calls.clone())?;
     let mut registry = Registry::new();
     registry.register(decision::KIND, decision::Factory::new(compiler))?;
     let mut value = graph();
@@ -67,7 +67,7 @@ fn missing_kind_skips_rule_preparation() -> Result<(), Box<dyn std::error::Error
 fn each_factory_compiles_once_with_its_own_functions() -> Result<(), Box<dyn std::error::Error>> {
     let calls = Arc::new(AtomicUsize::new(0));
     let build = |min| -> Result<Runner, Box<dyn std::error::Error>> {
-        let compiler = compiler(Limits::default(), min, calls.clone())?;
+        let compiler = compiler(&Limits::default(), min, calls.clone())?;
         Ok(compile(decision::Factory::new(compiler))?)
     };
     let low = build(10)?;
@@ -89,7 +89,7 @@ fn rule_limits_preserve_the_source_at_build_and_run() -> Result<(), Box<dyn std:
     let build = |limits| compiler(limits, 10, calls.clone()).map(decision::Factory::new);
     let mut limit = Limits::default();
     limit.compile.max_rule_bytes = 1;
-    let error = compile(build(limit)?).unwrap_err();
+    let error = compile(build(&limit)?).unwrap_err();
     assert_eq!(
         (error.code(), error.node(), error.step()),
         (Code::InvalidConfiguration, Some("check"), None)
@@ -98,7 +98,7 @@ fn rule_limits_preserve_the_source_at_build_and_run() -> Result<(), Box<dyn std:
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let mut limit = Limits::default();
     limit.run.max_facts = 0;
-    let runner = compile(build(limit)?)?;
+    let runner = compile(build(&limit)?)?;
     let error = block_on(runner.run(facts(50))).unwrap_err();
     assert_eq!(
         (error.code(), error.node(), error.step()),
@@ -150,7 +150,7 @@ impl Observer for Audit {
 
 #[test]
 fn observer_state_is_local_to_each_invocation() -> Result<(), Box<dyn std::error::Error>> {
-    let compiler = compiler(Limits::default(), 10, Arc::default())?;
+    let compiler = compiler(&Limits::default(), 10, Arc::default())?;
     let log = Arc::new(Mutex::new(Vec::new()));
     let records = log.clone();
     let factory = decision::Factory::new(compiler).with_observer(move |ctx| {

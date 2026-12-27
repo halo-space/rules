@@ -43,9 +43,13 @@ fn utf8_and_whitespace_count_before_a_warm_cache_hit() {
 
 #[test]
 fn raw_limit_precedes_syntax_and_duplicate_diagnostics() {
-    for (input, code) in [
-        (r#"{"title":"例","t\u0069tle":0}"#, Code::InvalidSchema),
-        (r#"{"title":"例","x":}"#, Code::InvalidJson),
+    for (input, code, path) in [
+        (
+            r#"{"title":"例","t\u0069tle":0}"#,
+            Code::InvalidSchema,
+            "title",
+        ),
+        (r#"{"title":"例","x":}"#, Code::InvalidJson, "$"),
     ] {
         let text = input.to_owned();
         let max = text.len() - 1;
@@ -62,7 +66,7 @@ fn raw_limit_precedes_syntax_and_duplicate_diagnostics() {
         let error = rejected(&at_limit, &text);
         assert_eq!(error.code(), code);
         assert_eq!(error.location().unwrap().phase(), Phase::Compile);
-        assert_eq!(error.info().path(), Some("$"));
+        assert_eq!(error.info().path(), Some(path));
         assert_eq!(at_limit.validate(text).unwrap_err(), error);
     }
 }

@@ -88,8 +88,8 @@ fn nested_paths_check_the_leaf_only() {
     let mut limits = Limits::default();
     limits.run.max_value_depth = 0;
     limits.run.max_value_bytes = 5;
-    let index = build("b.data.info.owner == a.id", limits);
-    let scan = build("b.data.info['owner'] == a.id", limits);
+    let index = build("b.data.info.owner == a.id", &limits);
+    let scan = build("b.data.info['owner'] == a.id", &limits);
     for leaf in [json!("abc"), json!("abcd"), json!([]), json!({})] {
         let facts = vec![
             user("abc", 1),

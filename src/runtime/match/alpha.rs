@@ -1,8 +1,4 @@
-use super::{
-    Failure, Row, Stage,
-    budget::{Budget, expanded_count, push_bounded, reserve_bounded},
-    condition,
-};
+use super::{Failure, Row, Stage, budget::Budget, condition};
 use crate::Error;
 use crate::expression::Scope;
 use crate::model::{
@@ -34,22 +30,15 @@ pub(super) fn run<'rule>(
             }
         }
         match stage.pattern.mode {
-            Mode::Exists => return retain(stage),
+            Mode::Exists => return retain(stage, budget),
             Mode::Not => return Ok(Vec::new()),
-            Mode::One => push_bounded(
-                &mut selected,
-                handle,
-                stage.max_bindings,
-                "partial bindings",
-            )?,
+            Mode::One => budget.select(&mut selected, handle)?,
         }
     }
     if stage.pattern.mode == Mode::Not {
-        return retain(stage);
+        return retain(stage, budget);
     }
-    let count = expanded_count(stage.bindings.len(), selected.len(), stage.max_bindings)?;
-    let mut output = Vec::new();
-    reserve_bounded(&mut output, count, stage.max_bindings, "partial bindings")?;
+    let mut output = budget.expand(stage.bindings.len(), selected.len())?;
     for prefix in stage.bindings {
         output.extend(
             selected
@@ -61,14 +50,12 @@ pub(super) fn run<'rule>(
     Ok(output)
 }
 
-fn retain<'rule>(stage: &Stage<'_, 'rule>) -> Result<Vec<Row<'rule>>, Failure> {
+fn retain<'rule>(
+    stage: &Stage<'_, 'rule>,
+    budget: &mut Budget,
+) -> Result<Vec<Row<'rule>>, Failure> {
     let mut output = Vec::new();
-    reserve_bounded(
-        &mut output,
-        stage.bindings.len(),
-        stage.max_bindings,
-        "partial bindings",
-    )?;
+    budget.reserve(&mut output, stage.bindings.len())?;
     output.extend_from_slice(stage.bindings);
     Ok(output)
 }

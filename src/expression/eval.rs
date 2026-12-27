@@ -14,6 +14,14 @@ mod stack;
 use stack::{Frame, Stack};
 
 pub(crate) fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
+    operand(expr, scope).map(Operand::into_owned)
+}
+
+/// Finish evaluation once. The caller decides when the result needs ownership.
+pub(crate) fn operand<'a, 'input>(
+    expr: &'a Expr,
+    scope: &'a Scope<'input>,
+) -> Result<Operand<'a, 'input>, Error> {
     let mut stack = Stack::new(scope.budget.pending);
     run(expr, scope, &mut stack).map_err(|error| stack.locate(error))
 }
@@ -22,7 +30,7 @@ fn run<'a, 'input>(
     mut expr: &'a Expr,
     scope: &'a Scope<'input>,
     stack: &mut Stack<'a, 'input>,
-) -> Result<Value, Error> {
+) -> Result<Operand<'a, 'input>, Error> {
     'eval: loop {
         let mut value = match expr {
             Expr::Literal(value) => {
@@ -70,7 +78,7 @@ fn run<'a, 'input>(
         };
         loop {
             let Some(frame) = stack.pop() else {
-                return Ok(value.into_owned());
+                return Ok(value);
             };
             value = Operand::Owned(match frame {
                 Frame::Read(slot, origin) => {

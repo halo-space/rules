@@ -8,22 +8,25 @@ use serde_json::Value;
 use super::rejected;
 
 // The same seed builds the same container path around either leaf.
-fn wrap(mut seed: u32, depth: usize, leaf: &str) -> String {
+fn wrap(mut seed: u32, depth: usize, leaf: &str) -> (String, String) {
+    let mut path = String::new();
     let mut text = String::new();
     let mut end = String::new();
     for _ in 0..depth {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         if seed & (1 << 31) == 0 {
             text.push_str("[false,");
+            path.push_str("[1]");
             end.push(']');
         } else {
             text.push_str(r#"{"z":null,"a":"#);
+            path.push_str(".a");
             end.push('}');
         }
     }
     text.push_str(leaf);
     text.extend(end.chars().rev());
-    text
+    (text, path)
 }
 
 #[test]
@@ -45,33 +48,39 @@ fn corrupt_leaves_keep_the_first_error() {
         "\"\0\"",
     ];
     let repeats = [
-        r#"{"name":1,"n\u0061me":2}"#,
-        r#"{"\u0061":0,"a":[]}"#,
-        r#"{"\ud83d\ude00":0,"😀":1}"#,
-        r#"{"\/":0,"/":1}"#,
+        (r#"{"name":1,"n\u0061me":2}"#, ".name"),
+        (r#"{"\u0061":0,"a":[]}"#, ".a"),
+        (r#"{"\ud83d\ude00":0,"😀":1}"#, r#"["😀"]"#),
+        (r#"{"\/":0,"/":1}"#, r#"["/"]"#),
     ];
     for seed in 0..32 {
         let depth = seed as usize % 13;
         let source = |leaf| {
-            let body = wrap(seed, depth, leaf);
-            format!(r#"{{"id":"case","schemaVersion":"1.0","rules":[],"metadata":{{"v":{body}}}}}"#)
+            let (body, path) = wrap(seed, depth, leaf);
+            let text = format!(
+                r#"{{"id":"case","schemaVersion":"1.0","rules":[],"metadata":{{"v":{body}}}}}"#
+            );
+            (text, path)
         };
-        let control = source(r#"[{"a":1},{"\u0061":2}]"#);
+        let (control, path) = source(r#"[{"a":1},{"\u0061":2}]"#);
         compiler.validate(&control).unwrap();
-        for (leaf, code) in [
+        let (repeat, field) = repeats[seed as usize % repeats.len()];
+        let duplicate = format!("metadata.v{path}{field}");
+        for (leaf, code, expected) in [
             (
                 fragments[seed as usize % fragments.len()],
                 Code::InvalidJson,
+                "$",
             ),
-            (repeats[seed as usize % repeats.len()], Code::InvalidSchema),
+            (repeat, Code::InvalidSchema, duplicate.as_str()),
         ] {
-            let text = source(leaf);
+            let (text, _) = source(leaf);
             let error = decode(&text, usize::MAX).unwrap_err();
             assert_eq!(error.code(), Code::InvalidJson, "seed {seed}");
-            assert_eq!(error.path(), Some("$"));
+            assert_eq!(error.path(), Some(expected));
             let error = rejected(&compiler, &text);
             assert_eq!(error.code(), code, "seed {seed}");
-            assert_eq!(error.path(), Some("$"));
+            assert_eq!(error.path(), Some(expected));
             assert_eq!(error.location().unwrap().phase(), Phase::Compile);
         }
         compiler.compile(control).unwrap();
@@ -82,7 +91,7 @@ fn corrupt_leaves_keep_the_first_error() {
 fn mixed_containers_count_only_ancestors() {
     for seed in [3, 41, 912] {
         for depth in [126, 127, 128, 129] {
-            let prefix = wrap(seed, depth - 2, "null");
+            let (prefix, _) = wrap(seed, depth - 2, "null");
             let owned = decode(&prefix, usize::MAX).unwrap();
             let from_text = decode(format!("[[{prefix}]]"), usize::MAX);
             let from_value = decode(Value::Array(vec![Value::Array(vec![owned])]), usize::MAX);
@@ -108,7 +117,7 @@ fn extreme_depth_is_rejected_before_normalization() {
             Value::Array(vec![value]),
         )]));
     }
-    let text = wrap(17, 20_000, "0");
+    let (text, _) = wrap(17, 20_000, "0");
     for error in [
         decode(text, usize::MAX).unwrap_err(),
         decode(value, usize::MAX).unwrap_err(),
@@ -149,4 +158,17 @@ fn reserved_looking_fields_keep_their_schema_paths() {
     let error = rejected(&Compiler::new(), text);
     assert_eq!(error.code(), Code::InvalidSchema);
     assert_eq!(error.path(), Some(r#"["$serde_json::private::Number"]"#));
+}
+
+#[test]
+fn duplicate_at_the_last_allowed_object_keeps_the_full_path() {
+    let leaf = r#"{"a.b":1,"a\u002eb":@}"#;
+    let text = format!("{}{}{}", "[0,".repeat(126), leaf, "]".repeat(126));
+    let path = format!(r#"{}["a.b"]"#, "[1]".repeat(126));
+    let error = rejected(&Compiler::new(), &text);
+    assert_eq!(error.code(), Code::InvalidSchema);
+    assert_eq!(error.path(), Some(path.as_str()));
+    let error = rejected(&Compiler::new(), &format!("[{text}]"));
+    assert_eq!(error.code(), Code::InvalidJson);
+    assert_eq!(error.path(), Some("$"));
 }

@@ -9,8 +9,8 @@ use super::{cause, facts};
 
 const GRAPH: &str = include_str!("../../examples/orders/flow.json");
 
-fn registry(limits: Limits) -> Result<Registry, Box<dyn std::error::Error>> {
-    let mut compiler = Compiler::with_limits(limits);
+fn registry(limits: &Limits) -> Result<Registry, Box<dyn std::error::Error>> {
+    let mut compiler = Compiler::with_limits(*limits);
     compiler.register("risky", 1, |args| {
         Ok(json!(args[0].as_i64().unwrap() >= 1000))
     })?;
@@ -22,7 +22,7 @@ fn registry(limits: Limits) -> Result<Registry, Box<dyn std::error::Error>> {
 #[test]
 fn decisions_forward_updated_facts_and_preserve_routes_and_metadata()
 -> Result<(), Box<dyn std::error::Error>> {
-    let registry = registry(Limits::default())?;
+    let registry = registry(&Limits::default())?;
     let runner = Runner::build(GRAPH, &registry)?;
     let value: Value = serde_json::from_str(GRAPH)?;
     let value = Runner::build(value, &registry)?;
@@ -110,7 +110,7 @@ fn output_is_explicit_and_validated_before_execution() -> Result<(), Error> {
 fn projection_cannot_bypass_the_full_decision_limit() -> Result<(), Box<dyn std::error::Error>> {
     let mut limits = Limits::default();
     limits.run.max_decision_bytes = 150;
-    let registry = registry(limits)?;
+    let registry = registry(&limits)?;
     let runner = Runner::build(GRAPH, &registry)?;
     let error = block_on(runner.run(facts(20))).unwrap_err();
     assert_eq!((error.node(), error.step()), (Some("validate"), Some(1)));

@@ -12,6 +12,26 @@ use super::{build, item, limits};
 struct Writes(Vec<usize>);
 
 impl Writes {
+    fn records(&mut self, decision: &rules::Decision) -> (usize, usize) {
+        let record = &decision.matched[0];
+        serde_json::to_writer(&mut *self, record).unwrap();
+        let selected = *self.0.last().unwrap();
+        let first = match (
+            decision.commands.as_slice(),
+            decision.events.as_slice(),
+            decision.updates.as_slice(),
+        ) {
+            ([a, b], [], []) => {
+                assert_eq!(record.bindings, a.bindings);
+                self.pair(a, b)
+            }
+            ([], [a, b], []) => self.pair(a, b),
+            ([], [], [a, b]) => self.pair(a, b),
+            _ => panic!("expected two actions of the same kind"),
+        };
+        (selected, first)
+    }
+
     fn pair<T: serde::Serialize>(&mut self, first: &T, second: &T) -> usize {
         serde_json::to_writer(&mut *self, first).unwrap();
         let end = *self.0.last().unwrap();
@@ -45,6 +65,10 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
         {"type":"event","event":"send\n\""},
         {"type":"event","event":"next\\界","payload":{}}
     ]);
+    let updates = json!([
+        {"type":"assign","target":"only.copy","value":"[only.id,only.type,7]"},
+        {"type":"assign","target":"only.copy[2]","value":"only.copy[0]"}
+    ]);
     let one = json!([{"type":kind,"as":"only"}]);
     for (when, actions) in [
         (
@@ -56,6 +80,7 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
             json!([{"type":kind,"as":"z"},{"type":kind,"as":"a10"},{"type":kind,"as":"a1"}]),
             &commands,
         ),
+        (one.clone(), &updates),
         (one, &events),
     ] {
         let rule = json!({"schemaVersion":"1.0","id":"test","rules":[{
@@ -67,18 +92,8 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
             Compiler::with_limits(limits).compile(rule.clone()).unwrap()
         };
         let decision = engine(usize::MAX).execute(fact()).unwrap();
-        let record = &decision.matched[0];
         let mut writes = Writes::default();
-        serde_json::to_writer(&mut writes, record).unwrap();
-        let selected = *writes.0.last().unwrap();
-        let first = match (decision.commands.as_slice(), decision.events.as_slice()) {
-            ([a, b], []) => {
-                assert_eq!(record.bindings, a.bindings);
-                writes.pair(a, b)
-            }
-            ([], [a, b]) => writes.pair(a, b),
-            _ => panic!("expected two commands or two events"),
-        };
+        let (selected, first) = writes.records(&decision);
         let mut start = 0;
         for end in writes.0 {
             for limit in start..end {
@@ -175,7 +190,7 @@ fn later_identities_cannot_mask_an_earlier_action_error() {
     let mut limits = limits(1);
     limits.run.max_decision_bytes = 256;
     let (engine, _) = build(
-        limits,
+        &limits,
         &[json!({"type":"assign","target":"o.total","value":"1 / 0"})],
     );
     let mut log = Collector::new();
@@ -201,7 +216,7 @@ fn command_count_then_identity_precede_argument_evaluation() {
         let mut limits = limits(count);
         limits.run.max_decision_bytes = 1200;
         let (engine, calls) = build(
-            limits,
+            &limits,
             &[json!({
                 "type":"invoke","name":"save","args":{"v":"{{touch()}}"}
             })],
@@ -227,7 +242,7 @@ fn the_second_command_pays_for_its_identity_before_calling_the_host() {
         json!({"type":"invoke","name":"start"}),
         json!({"type":"invoke","name":"finish","args":{"qty":"{{touch()}}"}}),
     ];
-    let (engine, _) = build(limits(2), &actions);
+    let (engine, _) = build(&limits(2), &actions);
     let mut result = engine.execute(item("item")).unwrap();
     result.commands[1].args = json!({});
     let bytes = serde_json::to_vec(&result.matched[0]).unwrap().len()
@@ -240,7 +255,7 @@ fn the_second_command_pays_for_its_identity_before_calling_the_host() {
     for (count, resource) in [(1, "commands"), (2, "decision bytes")] {
         let mut limits = limits(count);
         limits.run.max_decision_bytes = bytes - 1;
-        let (engine, calls) = build(limits, &actions);
+        let (engine, calls) = build(&limits, &actions);
         let mut log = Collector::new();
         let error = engine
             .execute_with_observer(item("item"), &mut log)

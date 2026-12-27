@@ -112,8 +112,12 @@ fn duplicate_json_object_keys_are_rejected_before_overwrite() {
         "#,
     ];
 
-    for input in inputs {
+    for (input, path) in inputs
+        .into_iter()
+        .zip(["metadata.key", "id", "rules[0].then[0].event"])
+    {
         let error = Engine::build(input).expect_err("duplicate key must fail");
+        assert_eq!(error.path(), Some(path));
         assert_eq!(error.code(), Code::InvalidSchema);
         assert!(error.message().contains("duplicate JSON object key"));
     }

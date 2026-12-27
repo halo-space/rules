@@ -3,13 +3,13 @@ use std::borrow::Cow;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use super::bounds::Bounds;
+use super::bounds::Depth;
 use super::value::{as_bool, eval_error, type_name};
 use crate::{Error, size};
 
 /// Operands are fully evaluated. Only materializing owned JSON can wait.
 #[derive(Debug)]
-pub(super) enum Operand<'eval, 'input> {
+pub(crate) enum Operand<'eval, 'input> {
     Input(&'input Value),
     Local(&'eval Value),
     Text(&'eval str),
@@ -63,7 +63,7 @@ impl<'eval, 'input: 'eval> Operand<'eval, 'input> {
         }
     }
 
-    pub(super) fn into_owned(self) -> Value {
+    pub(crate) fn into_owned(self) -> Value {
         match self {
             Self::Local(value) | Self::Input(value) => value.clone(),
             Self::Text(text) => Value::String(text.to_owned()),
@@ -91,12 +91,17 @@ impl<'eval, 'input: 'eval> Operand<'eval, 'input> {
         }
     }
 
+    /// Check a completed expression inside a fact or template before copying it.
+    pub(crate) fn embedded(&self, parents: usize, name: &'static str) -> Result<(), Error> {
+        self.nested(Depth::new(crate::json::depth::MAX, name), parents)
+    }
+
     /// Constructed arrays are bounded by the expression and JSON depth limits.
-    pub(super) fn nested(&self, bounds: Bounds, parents: usize) -> Result<(), Error> {
+    pub(super) fn nested(&self, bounds: Depth, parents: usize) -> Result<(), Error> {
         match self {
-            Self::Local(value) | Self::Input(value) => bounds.nested(value, parents),
+            Self::Local(value) | Self::Input(value) => bounds.check(value, parents),
             Self::Text(_) => Ok(()),
-            Self::Owned(value) => bounds.nested(value, parents),
+            Self::Owned(value) => bounds.check(value, parents),
             Self::Array { items, .. } => {
                 bounds.container(parents)?;
                 for item in items {

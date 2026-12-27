@@ -1,9 +1,20 @@
 use serde_json::Value;
 
-use super::{Frame, compare, mismatch};
+use super::{Stack, compare, mismatch};
 use crate::Error;
 use crate::expression::operand::Operand;
 use crate::expression::value::type_name;
+
+/// Both sides have already been evaluated and charged in source order.
+pub(in crate::expression) fn equal(
+    left: &Operand<'_, '_>,
+    right: &Operand<'_, '_>,
+) -> Result<bool, Error> {
+    match (Member::from(left), Member::from(right)) {
+        (Member::Json(a), Member::Json(b)) => compare(a, b, &mut Stack::default()),
+        (a, b) => Pairs::default().equal(a, b),
+    }
+}
 
 /// The same logical list can come from input JSON or a completed literal.
 #[derive(Clone, Copy)]
@@ -40,9 +51,9 @@ impl<'a> List<'a> {
         if let (Self::Values(values), Member::Json(value)) = (self, expected) {
             return super::contains(values, value);
         }
-        let mut search = Search::default();
+        let mut pairs = Pairs::default();
         while let Some(item) = self.next() {
-            if search.equal(item, expected)? {
+            if pairs.equal(item, expected)? {
                 return Ok(true);
             }
         }
@@ -89,12 +100,12 @@ impl<'a> Member<'a> {
 // A JSON subtree cannot contain a literal. Reuse both stacks across members
 // and hand whole JSON pairs to the ordinary iterative equality check.
 #[derive(Default)]
-struct Search<'a> {
+struct Pairs<'a> {
     arrays: Vec<(List<'a>, List<'a>)>,
-    json: Vec<Frame<'a>>,
+    json: Stack<'a>,
 }
 
-impl<'a> Search<'a> {
+impl<'a> Pairs<'a> {
     fn equal(&mut self, mut left: Member<'a>, mut right: Member<'a>) -> Result<bool, Error> {
         self.arrays.clear();
         loop {

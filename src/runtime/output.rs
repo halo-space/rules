@@ -8,7 +8,7 @@ mod actions;
 mod record;
 mod slot;
 pub(super) use actions::Actions;
-pub(super) use record::Selection;
+pub(super) use record::{Change, Selection};
 
 /// Collect complete results. Counts are derived from committed items at finish.
 pub(super) struct Output<'a> {

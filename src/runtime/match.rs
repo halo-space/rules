@@ -34,7 +34,6 @@ struct Stage<'a, 'rule> {
     bindings: &'a [Row<'rule>],
     candidates: &'a [FactHandle],
     memory: &'a Memory,
-    max_bindings: usize,
     payloads: &'a HashMap<String, Value>,
     vars: Option<&'a compiled::Vars>,
     budget: &'a crate::expression::Budget,
@@ -61,20 +60,14 @@ pub(super) fn r#match<'a>(
     mut trace: Option<&mut explain::Trace<'a>>,
 ) -> Result<(Vec<Hit<'a>>, Stats), Error> {
     let mut hits = Vec::new();
-    let mut budget = Budget::new(limits.max_visits);
+    let mut budget = Budget::new(limits);
 
     for rule in rules {
         if let Some(trace) = &mut trace {
             trace.begin(rule);
         }
-        let rule_bindings = match_patterns(
-            rule,
-            ctx,
-            limits.max_bindings,
-            &mut budget,
-            trace.as_deref_mut(),
-        )
-        .map_err(|error| error.with_rule_id(rule.id.as_ref()))?;
+        let rule_bindings = match_patterns(rule, ctx, &mut budget, trace.as_deref_mut())
+            .map_err(|error| error.with_rule_id(rule.id.as_ref()))?;
 
         reserve_bounded(&mut hits, rule_bindings.len(), limits.max_hits, "hits")
             .map_err(|error| error.with_rule_id(rule.id.as_ref()))?;
@@ -97,7 +90,6 @@ pub(super) fn r#match<'a>(
 fn match_patterns<'a>(
     rule: &'a compiled::Rule,
     ctx: &Context<'_>,
-    max_bindings: usize,
     budget: &mut Budget,
     mut trace: Option<&mut explain::Trace<'a>>,
 ) -> Result<Vec<Row<'a>>, Error> {
@@ -111,23 +103,16 @@ fn match_patterns<'a>(
             bindings: &bindings,
             candidates,
             memory,
-            max_bindings,
             payloads: ctx.payloads,
             budget: &ctx.budget,
             vars: rule.vars.as_deref(),
         };
-        let next_bindings = stage
-            .run(budget)
-            .and_then(|next| {
-                budget.record(next.len())?;
-                Ok(next)
-            })
-            .map_err(|error| {
-                if let Some(trace) = &mut trace {
-                    trace.interrupt(rule.sequence, index, candidates.len());
-                }
-                error.locate(rule.sequence, index)
-            })?;
+        let next_bindings = stage.run(budget).map_err(|error| {
+            if let Some(trace) = &mut trace {
+                trace.interrupt(rule.sequence, index, candidates.len());
+            }
+            error.locate(rule.sequence, index)
+        })?;
         if let Some(trace) = &mut trace {
             trace
                 .rule(rule.sequence)

@@ -1,10 +1,6 @@
 use serde_json::json;
 
-use super::{
-    Row, Stage,
-    budget::{Budget, expanded_count},
-    lookup::Index,
-};
+use super::{Row, Stage, budget::Budget, lookup::Index};
 use crate::{
     Fact,
     error::Code,
@@ -19,10 +15,28 @@ use crate::{
 
 #[test]
 fn binding_growth_rejects_usize_overflow() {
-    let error =
-        expanded_count(usize::MAX, 2, usize::MAX).expect_err("overflowing growth must fail");
+    let error = Budget::new(&Run::default())
+        .expand(usize::MAX, 2)
+        .expect_err("overflowing growth must fail");
 
     assert_eq!(error.code(), Code::ResourceLimitExceeded);
+}
+
+#[test]
+fn cumulative_overflow_does_not_reserve_rows() {
+    let mut budget = Budget::new(&Run {
+        max_total_bindings: usize::MAX,
+        ..Run::default()
+    });
+    budget.bindings = usize::MAX - 1;
+    let mut rows = Vec::new();
+    let error = budget.reserve(&mut rows, 2).unwrap_err();
+    assert_eq!(error.code(), Code::ResourceLimitExceeded);
+    assert_eq!(error.location().unwrap().path(), "bindings");
+    assert_eq!(budget.bindings, usize::MAX - 1);
+    assert_eq!(rows.capacity(), 0);
+    budget.reserve(&mut rows, 1).expect("exactly at the limit");
+    assert_eq!(budget.bindings, usize::MAX);
 }
 
 #[test]
@@ -41,13 +55,15 @@ fn quantified_modes_preserve_only_the_expected_candidate_state() {
             bindings: &bindings,
             candidates: candidate_handles,
             memory: &memory,
-            max_bindings: 1,
             payloads: &std::collections::HashMap::new(),
             vars: None,
             budget: &expression::Budget::run(&Run::default()),
         };
         let matches = context
-            .run(&mut Budget::new(usize::MAX))
+            .run(&mut Budget::new(&Run {
+                max_bindings: 1,
+                ..Run::default()
+            }))
             .expect("quantified matching should succeed");
         assert!(matches.iter().all(|b| b.len() == 0));
         matches.len()
@@ -70,7 +86,7 @@ fn empty_join_lookup_does_not_probe_bindings() {
         binding: "missing".to_owned(),
         previous: vec!["id".to_owned()],
     }];
-    let mut budget = Budget::new(usize::MAX);
+    let mut budget = Budget::new(&Run::default());
     let memory = Memory::new(Vec::new());
     let mut lookup = Index::build(&descriptors, &[], &memory, bounds(), &mut budget)
         .expect("empty lookup construction should stay within budget")
@@ -95,7 +111,7 @@ fn join_lookup_preserves_bucket_candidate_order() {
     }];
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
-    let mut budget = Budget::new(usize::MAX);
+    let mut budget = Budget::new(&Run::default());
     let mut lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous string keys should build a lookup");
@@ -138,7 +154,7 @@ fn join_lookup_uses_numeric_equality_keys() {
     }];
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
-    let mut budget = Budget::new(usize::MAX);
+    let mut budget = Budget::new(&Run::default());
     let mut lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous numeric keys should build a lookup");
@@ -186,7 +202,7 @@ fn join_lookup_combines_components_from_different_bindings() {
     let account_handle = memory.candidate_handles("account")[0];
     let user_handle = memory.candidate_handles("user")[0];
     let order_handles = memory.candidate_handles("order");
-    let mut budget = Budget::new(usize::MAX);
+    let mut budget = Budget::new(&Run::default());
     let mut lookup = Index::build(&descriptors, order_handles, &memory, bounds(), &mut budget)
         .expect("lookup construction should stay within budget")
         .expect("homogeneous composite keys should build a lookup");
@@ -225,7 +241,7 @@ fn join_lookup_rejects_heterogeneous_composite_component() {
             previous: vec!["key".to_owned()],
         },
     ];
-    let mut budget = Budget::new(usize::MAX);
+    let mut budget = Budget::new(&Run::default());
 
     assert!(
         Index::build(
@@ -251,7 +267,7 @@ fn join_lookup_rejects_heterogeneous_candidate_keys() {
         binding: "user".to_owned(),
         previous: vec!["id".to_owned()],
     }];
-    let mut budget = Budget::new(usize::MAX);
+    let mut budget = Budget::new(&Run::default());
 
     assert!(
         Index::build(

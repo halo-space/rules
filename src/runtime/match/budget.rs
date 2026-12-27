@@ -1,69 +1,76 @@
+use super::{FactHandle, Row};
 use crate::Error;
 use crate::error::Code;
-use crate::limits::resource_limit_error;
+use crate::limits::{Run, resource_limit_error};
+
+const PARTIAL: &str = "partial bindings";
 
 pub(super) struct Budget {
     pub(super) visits: usize,
     pub(super) bindings: usize,
     max_visits: usize,
+    max_bindings: usize,
+    max_total_bindings: usize,
 }
 
 impl Budget {
-    pub(super) const fn new(max_visits: usize) -> Self {
+    pub(super) const fn new(limits: &Run) -> Self {
         Self {
             visits: 0,
             bindings: 0,
-            max_visits,
+            max_visits: limits.max_visits,
+            max_bindings: limits.max_bindings,
+            max_total_bindings: limits.max_total_bindings,
         }
-    }
-
-    pub(super) fn record(&mut self, count: usize) -> Result<(), Error> {
-        self.bindings = self
-            .bindings
-            .checked_add(count)
-            .ok_or_else(|| resource_limit_error("bindings", usize::MAX, usize::MAX))?;
-        Ok(())
     }
 
     pub(super) fn visit_candidate(&mut self) -> Result<(), Error> {
-        let attempted = self.visits.checked_add(1).ok_or_else(|| {
-            resource_limit_error("matcher candidate visits", self.max_visits, usize::MAX)
-        })?;
-        if attempted > self.max_visits {
-            return Err(resource_limit_error(
-                "matcher candidate visits",
-                self.max_visits,
-                attempted,
-            ));
-        }
-        self.visits = attempted;
+        self.visits = check("matcher candidate visits", self.visits, 1, self.max_visits)?;
+        Ok(())
+    }
+
+    /// Temporary handles are bounded by the pattern, but are not output rows.
+    pub(super) fn select(
+        &self,
+        selected: &mut Vec<FactHandle>,
+        handle: FactHandle,
+    ) -> Result<(), Error> {
+        reserve_bounded(selected, 1, self.max_bindings, PARTIAL)?;
+        selected.push(handle);
+        Ok(())
+    }
+
+    pub(super) fn expand<'a>(
+        &mut self,
+        prefixes: usize,
+        candidates: usize,
+    ) -> Result<Vec<Row<'a>>, Error> {
+        let count = prefixes
+            .checked_mul(candidates)
+            .ok_or_else(|| resource_limit_error(PARTIAL, self.max_bindings, usize::MAX))?;
+        let mut rows = Vec::new();
+        self.reserve(&mut rows, count)?;
+        Ok(rows)
+    }
+
+    /// Check both ceilings before allocating or sharing any more prefixes.
+    pub(super) fn reserve(&mut self, rows: &mut Vec<Row<'_>>, count: usize) -> Result<(), Error> {
+        check(PARTIAL, rows.len(), count, self.max_bindings)?;
+        let total = check("bindings", self.bindings, count, self.max_total_bindings)?;
+        allocate(rows, count, PARTIAL)?;
+        self.bindings = total;
         Ok(())
     }
 }
 
-pub(super) fn expanded_count(
-    bindings: usize,
-    candidates: usize,
-    maximum: usize,
-) -> Result<usize, Error> {
-    let count = bindings
-        .checked_mul(candidates)
-        .ok_or_else(|| resource_limit_error("partial bindings", maximum, usize::MAX))?;
-    if count > maximum {
-        return Err(resource_limit_error("partial bindings", maximum, count));
+fn check(resource: &str, current: usize, count: usize, maximum: usize) -> Result<usize, Error> {
+    let attempted = current
+        .checked_add(count)
+        .ok_or_else(|| resource_limit_error(resource, maximum, usize::MAX))?;
+    if attempted > maximum {
+        return Err(resource_limit_error(resource, maximum, attempted));
     }
-    Ok(count)
-}
-
-pub(super) fn push_bounded<T>(
-    values: &mut Vec<T>,
-    value: T,
-    maximum: usize,
-    resource: &str,
-) -> Result<(), Error> {
-    reserve_bounded(values, 1, maximum, resource)?;
-    values.push(value);
-    Ok(())
+    Ok(attempted)
 }
 
 pub(super) fn reserve_bounded<T>(
@@ -72,14 +79,11 @@ pub(super) fn reserve_bounded<T>(
     maximum: usize,
     resource: &str,
 ) -> Result<(), Error> {
-    let attempted = values
-        .len()
-        .checked_add(additional)
-        .ok_or_else(|| resource_limit_error(resource, maximum, usize::MAX))?;
-    if attempted > maximum {
-        return Err(resource_limit_error(resource, maximum, attempted));
-    }
+    check(resource, values.len(), additional, maximum)?;
+    allocate(values, additional, resource)
+}
 
+fn allocate<T>(values: &mut Vec<T>, additional: usize, resource: &str) -> Result<(), Error> {
     values.try_reserve(additional).map_err(|_| {
         Error::new(
             Code::ResourceLimitExceeded,

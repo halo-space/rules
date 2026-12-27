@@ -84,13 +84,40 @@ Flow 按[构建顺序](runtime-architecture.md#flow-构建与调度)报告首错
 
 内嵌规则路径中的 `config.rules` 指向整份规则集，后面的 `rules[0]` 指向其中的第一条规则。Flow 构建错误不填执行步号。执行期的 `path` 可指向[决策节点输入](#决策节点输入)。没有输入位置的执行错误会省略外层 `path`，内层规则错误仍可带自己的路径。
 
-无法形成有效 JSON 文档的语法错误、文本重复键和定义深度错误定位到 `$`。定义层面的问题可指向整条记录或列表，例如图中存在环时指向 `edges`。不要从 `message` 中提取路径。
+无法形成有效 JSON 文档的语法错误和定义深度错误定位到 `$`。定义层面的问题可指向整条记录或列表，例如图中存在环时指向 `edges`。不要从 `message` 中提取路径。
+
+### 重复键定位
+
+传入原文时，同一对象内的 `"qty"` 和 `"\u0071ty"` 解码成同一个键。读取器在第二个键的结束引号处报错，此时还未读取它的值。此前的语法错误仍优先。不同对象可以复用同一个键。传入已有的 `Value` 无法恢复先前被覆盖的键和原始行列。
+
+| 入口 | 错误码 | 示例路径 |
+|---|---|---|
+| `json::decode` | `InvalidJson` | `[1]["item.price"].qty` |
+| 规则校验、编译和缓存编译 | `InvalidSchema` | `rules[0].then[0].payload.qty` |
+| Flow 图构建 | `InvalidJson` | `nodes[0].config.qty` |
+
+`path` 使用解码后的键名。规则和通用 JSON 的 `location.path` 与其一致，阶段为 `compile`。Flow 配置内的重复键在构建组件前被发现，路径从图的根开始，即使键位于内嵌规则中，也没有节点 ID、执行步号或规则来源。快照的 `message` 保留原始解析器的行号和列号，行号从 1 开始，列号按原文行内 UTF-8 字节计，包含转义写法。见[跨包回归](../ci/consumer/tests/json/duplicates.rs)。
 
 回归检查覆盖[规则定义与缓存](../tests/definition.rs)、[Flow 定义与图校验](../flows/tests/definition.rs)和[外部消费端的信封往返](../ci/consumer/tests/api.rs)。
 
 ## 消息解码
 
 `Message` 的结构错误由 Serde 在解码时报告。使用 `serde_path_to_error` 读取 `Output` 时，第二条完成记录的位置数组会定位到 `completions[1].message`，额外字段 `meta` 会定位到 `completions[1].message.meta`，类型错误的元数据会定位到 `completions[1].message.metadata`。原文解码还可从 `serde_json::Error` 读取行列。此时尚未进入 Runner，不生成 Flow 运行错误信封。见[嵌套回归](../flows/tests/message.rs)。
+
+## Flow 输出解码
+
+使用 `serde_path_to_error` 读取宿主批次 `Vec<flows::Output>` 时，第二项的[结构错误](api.md#flow-输出结构)按下表定位。单独读取 `Output` 时去掉 `[1]` 前缀，根记录显示为 `.`。
+
+| 输入问题 | 路径 |
+|---|---|
+| 整项使用位置数组 | `[1]` |
+| 输出外层多出 `trace` | `[1].trace` |
+| 统计使用位置数组或缺少 `steps` | `[1].stats` |
+| 统计额外传入 `emit` | `[1].stats.emit` |
+| 统计的 `completions` 是数组 | `[1].stats.completions` |
+| 第二条完成记录的元数据是数组 | `[1].completions[1].message.metadata` |
+
+原文按读取顺序报告首错，未知键和解转义后重名的键在读取值之前被拒绝。缺失或重复字段保留所属记录的路径，诊断中给出字段名。直接读取原文还可获得行列。完整的结构化值保留嵌套路径，无法恢复上游已经覆盖的键。这些错误由 Serde 返回，解码阶段不生成运行错误信封。见[输出路径测试](../flows/tests/output.rs)。
 
 ## 完成记录解码
 
@@ -129,6 +156,10 @@ Flow 按[构建顺序](runtime-architecture.md#flow-构建与调度)报告首错
 1. 数量超过 `max_facts` 时指向首个超额位置 `facts[max_facts]`。
 2. 按输入顺序逐条检查 `type`、`id`、`data` 对象形状和 `(type, id)` 是否重复。重复指向后一条的 `.id`。所有事实都通过后才检查字节预算。
 3. 先为数组括号和分隔符计费，超限指向 `facts`。再逐条检查数据深度、单条数据字节和完整事实的累计字节。前两项指向 `facts[i].data`，最后一项指向 `facts[i]`。
+
+工作区在构造两类错误消息时限制身份回显。`InvalidFact` 的非对象数据错误显示 ID 和实际 JSON 类型，`DuplicateFactId` 显示类型和 ID。每个显示的字段按原始 UTF-8 字节数单独判断，最多 64 字节时保留原文，超过后整项显示为 `<omitted>`。例如重复的 `order` 事实有超长 ID 时，消息中的身份为 `order:<omitted>`。
+
+这只限制内置诊断文本。合法身份仍参与完整判重、匹配、返回和计费。消息中的短值仍可能含业务数据，宿主应按自身策略处理日志。用错误码和 `path` 回查原输入，不要解析消息中的身份。自定义输入转换错误不受此规则影响。见[身份边界测试](../tests/input/identity.rs)和[规则与 Flow 信封对照](benchmarks.md#事实错误回显)。
 
 限额错误的 `location.phase` 为 `limit`，`location.path` 仍是限额名，`path` 保留组内字段或下标。见[首错对照](../tests/preflight.rs)、[字节边界](../tests/input/budget.rs)和[宿主转换](../ci/consumer/tests/api.rs)。
 
@@ -173,7 +204,10 @@ Flow 按[构建顺序](runtime-architecture.md#flow-构建与调度)报告首错
 | 求值 `where` 引用的惰性变量时，变量内部超限 | `rules[i].vars[k].expression` | `value bytes` |
 | 条件或动作首次写入变量时，[自有结果合计超限](expression-language.md#变量留存) | `rules[i].vars[k].expression` | `variable bytes` |
 | [等待后续操作数](expression-language.md#等待中的操作数)时，当前栈的在用字节超过显式上限 | 当前 `where`、`vars[k].expression`、模板字段或 `payloads[k].expression` 的完整路径 | `pending bytes` |
-| 匹配过程中扩展绑定 | `rules[i].when[j]` | `partial bindings` |
+| 单个模式的候选暂存或输出行数超限 | `rules[i].when[j]` | `partial bindings` |
+| 本次执行的累计输出行数超限 | `rules[i].when[j]` | `bindings` |
+
+对同一次输出申请，先检查单模式上限，再检查[累计绑定上限](api.md#累计绑定)。独立条件按整批输出检查，错误中的 `attempted` 会包含整批行数。关联条件按顺序逐行检查，首个超限行即停止。此前已经触发的访问或求值错误优先。
 
 匹配器先检查[候选访问额度](../tests/lookup/visits.rs)，再求值该候选的条件。若两项额度都不足，先报告候选访问超限，跳过该候选的[宿主函数调用](../tests/error_info.rs)。增加访问额度后才可能看到 `.where` 上的错误。
 
@@ -203,6 +237,10 @@ Flow 按[构建顺序](runtime-architecture.md#flow-构建与调度)报告首错
 [动作名额](rule-ir-schema.md#动作名额)用完时返回 `ResourceLimitExceeded`。`location().phase()` 为 `Phase::Limit`，`location().path()` 分别为 `updates`、`events` 或 `commands`。`rule_id()` 和 `error.path()` 指向原始规则与动作，例如 `rules[0].then[1]`。此时还没有进入表达式或模板字段。
 
 先前发生的匹配、策略、命中记录或动作错误仍优先返回。当前动作的数量限制优先于其内部的函数调用、目标查找和模板字节检查。观察器保留已选命中和已成功动作的通知，拒绝的动作不触发 `on_action`，执行以一次 `on_error` 结束。见[首错顺序测试](../tests/quota/order.rs)。
+
+名额检查通过后，赋值依次检查右值表达式、目标路径、组合后的事实深度和更新记录字节。目标缺失仍返回 `ActionTargetNotFound`，即便记录也会超限。非空事件和命令先检查包含空对象的记录，再逐字段处理。整字段表达式依次检查求值、组合深度和字段字节，插值按片段检查转义后的字节。
+
+记录或字段超限时，`location.path` 为 `decision bytes`。`error.path()` 指向动作或首个超限的模板位置，`attempted` 保留首次超限写入的累计字节数。若仅完整决策超限，已成功动作的通知仍在，错误不归属单条规则或动作。见[逐字节对照](../tests/quota/identity.rs)和[动作回归](../tests/quota/values.rs)。
 
 ## Flow 并发暂存
 

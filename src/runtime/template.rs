@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use crate::Error;
 use crate::error::{Path, Phase};
-use crate::expression::{Scope, evaluate};
+use crate::expression::{Scope, operand};
 use crate::json::depth;
 use crate::model::compiled::Template;
 use crate::size::Budget;
@@ -55,14 +55,14 @@ fn render(
             Ok(value.clone())
         }
         Template::Expression(expr) => {
-            let value = evaluate(expr, scope)?;
+            let value = operand(expr, scope)?;
             // Only whole expressions insert subtrees. Avoid walking the result
             // again when even the deepest permitted value would fit.
             if parents + scope.max_depth() > depth::MAX {
-                depth::check(&value, parents, depth::MAX, "template depth")?;
+                value.embedded(parents, "template depth")?;
             }
             budget.charge(&value)?;
-            Ok(value)
+            Ok(value.into_owned())
         }
         Template::Interpolation(parts) => text::render(parts, scope, budget),
         Template::Array(items) => {

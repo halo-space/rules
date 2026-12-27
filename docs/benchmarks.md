@@ -71,6 +71,44 @@ cargo run --manifest-path "$manifest" --release --example equality --features al
 
 做配对对照时，两边使用相同的宿主工程、依赖锁文件和工具链。默认产物路径是 `ci/resource-bench/target/release/examples/equality`。每次构建后先复制该文件以免被下一次构建覆盖。交替运行前后两版的计时程序，单独核对计数结果。比较同一行的改动前后值，首项命中与未命中的输出成本不同。具体数据见[等值与成员比较](history/benchmarks.md#21-p31-等值与成员比较)和[长列表首项命中](history/benchmarks.md#24-p31-长列表首项命中)。
 
+### 对象键比较
+
+```bash
+manifest=ci/resource-bench/Cargo.toml
+cargo run --release --locked --offline --manifest-path "$manifest" --example equality -- objects
+cargo run --release --locked --offline --manifest-path "$manifest" --example equality --features alloc -- objects
+cargo run --release --locked --offline --manifest-path "$manifest" --example equality --features serde_json/preserve_order -- objects
+cargo run --release --locked --offline --manifest-path "$manifest" --example equality --features alloc,serde_json/preserve_order -- objects
+```
+
+[对象样本](../ci/resource-bench/examples/equality/objects.rs)复用前一节的 128 条事实和采样方式。对象均由运行时输入提供。`eq/sorted` 的两个对象按键名升序写入，`eq/right` 只有右侧升序，`eq/both` 两侧均降序。每个对象有 32 个键。默认 JSON 配置下，三组读取时均已升序。成员判断使用 1 或 16 个三字段对象，分别检查首项、末项及未命中。对照改动前的版本时，在独立目录复制相同的 `examples/equality.rs` 和 `examples/equality/objects.rs` 到宿主工程。见[测量记录](history/benchmarks.md#49-p11-对象键比较)。
+
+### 数组等值比较
+
+[数组样本](../ci/resource-bench/examples/list/arrays.rs)复用[单条执行测量](../ci/resource-bench/examples/list.rs)。对照旧实现时，两侧使用同一份 `list.rs`、`list/`、依赖锁文件及工具链。分别构建计时版和启用 `alloc` 的分配版。
+
+```bash
+manifest=ci/resource-bench/Cargo.toml
+precision=serde_json/arbitrary_precision,serde_json/preserve_order
+cargo run --release --manifest-path "$manifest" --example list -- arrays
+cargo run --release --manifest-path "$manifest" --example list --features alloc -- arrays
+cargo run --release --manifest-path "$manifest" --example list --features "$precision" -- arrays
+cargo run --release --manifest-path "$manifest" --example list --features "alloc,$precision" -- arrays
+```
+
+每行预热 5 次，取 31 次的中位数。每次执行一条订单，包含事实准入、条件求值、命中数校验和结果释放。规则编译和原始输入构造在测量外。普通版输出纳秒，分配版输出分配次数（含重分配）与相对起点的新增存活堆峰值字节。对照时保存两版二进制，逐轮交换运行次序，计时期间暂停编译，另行复测分配。见[配对实测](history/benchmarks.md#51-p31-数组等值比较)。
+
+| 样本 | 输入与操作 |
+|---|---|
+| `equal`、`nested` | 两侧各引用同一文本两次，嵌套版把首项再包一层数组 |
+| `first`、`length` | 用 `!=` 检查首项不同或长度不同，尾部均含文本 |
+| `in`、`scalar` | 单项列表成员判断和直接字段等值对照 |
+| `wide` | 每侧 64 次引用同一段 32 KiB 文本 |
+| `objects` | 每侧两次引用同一组 256 个对象，每个对象含数字和嵌套数组 |
+| `left`、`right`、`json` | 仅左侧或仅右侧为字面量，或两侧均为输入中的独立 JSON 数组 |
+
+行名末尾的数字是单个文本字段的 UTF-8 字节数。`equal` 与 `in` 的数组层级和预算检查次数不同，按同一行对照修改前后的数据。
+
 ## 内置列表函数
 
 [宿主样本](../ci/resource-bench/examples/list.rs)分别测量耗时和分配。普通版输出纳秒，`alloc` 版输出分配次数和相对测量起点的新增存活堆字节峰值。分别构建默认 JSON 和高精度保序两种组合。
@@ -122,6 +160,16 @@ cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example prefl
 ```
 
 构造输入和编译在测量前完成。每组预热 1 次，随后测量 9 次。每次从保留原值所需的复制或借用开始，至所有检查完成，包含复制品释放。输出分配调用次数和相对开始时的峰值新增存活字节。记录见[事实预检对照](history/benchmarks.md#27-p21-借用事实预检)。
+
+### 事实错误回显
+
+[错误样本](../ci/resource-bench/examples/preflight/errors.rs)用 16、64、65 字节和 1 MiB 的 ASCII 字符串分别触发三种情况。`data` 使用长 ID 和空值 `null`，`id` 与 `type` 分别在 ID 和类型上放入测试字符串，再提交两条身份相同的事实。规则输入上限为 1 KiB，用于核对形状和重复身份错误仍优先于字节超限。
+
+```bash
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example preflight -- errors
+```
+
+对照两版时复用相同的 `ci/resource-bench/Cargo.lock`。每个阶段预热一次，取九次测量的中位数。`check` 从借用事实切片到返回错误，`bytes` 为错误消息的 UTF-8 字节数。`rule` 和 `flow` 从已有错误构造 `info()` 并编码为紧凑 JSON，`bytes` 为信封长度。Flow 信封含规则错误来源。三段独立测量，均排除编译、输入构造和 Flow 执行。`calls` 含重分配，`peak_bytes` 为该阶段相对起点的新增存活堆峰值。见[实测记录](history/benchmarks.md#50-p13-事实错误回显)。
 
 ## Flow 批量预检
 
@@ -200,6 +248,16 @@ cargo run --manifest-path ci/resource-bench/Cargo.toml --example bindings --offl
 [样本](../ci/resource-bench/examples/bindings.rs)按“场景 / 前缀宽度 / 候选数”输出。前缀用不同名字绑定同一条 `root` 事实，随后匹配全部 `item` 候选。`first` 固定 1,024 个候选比较 0、1、8、64 个前缀绑定，再固定宽度 64 改变候选数。`alpha` 加入只读当前候选的条件，`lookup` 在展开后再用最早绑定的 `a0.key` 探测一个关联桶。这三组均只选首个命中。`all` 返回全部命中。
 
 每组预热 2 次，取 9 次的中位数。完整执行包含输入校验、匹配、策略、输出构造、核对命中数和首条身份、释放决策。编译与准备输入在测量外。默认报告纳秒，`alloc` 另测分配次数和相对起点的峰值存活字节。第三条命令复测高精度保序调试构建。对照旧实现时，在改动前的独立检出目录放入相同的 `bindings.rs`，保持工具链、特性和依赖版本一致。见[实测记录](history/benchmarks.md#37-p12-宽关联绑定)。
+
+### 累计绑定
+
+```bash
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --locked --offline --example bindings --features alloc -- total
+```
+
+[样本](../ci/resource-bench/examples/bindings/total.rs)先绑定 2,048 条明细，后续每个模式各自匹配同一条辅助事实。固定 `first`，比较 1、64、512 和 1,024 个模式，再对最长链分别设 65,536 和 2,097,152 行上限。一次预热后取五次样本的中位数。输出 `total/模式数/累计上限` 和 `(分配次数, 新增堆峰值字节)`。编译、输入准备和每轮复制在测量外，计入执行、核对结果与释放。去掉 `--features alloc` 可单独测量耗时。
+
+成功样本核对候选访问、累计绑定、命中和选中数。拒绝样本核对错误码、资源名和首个超限位置。比较时分开看提前终止和完整执行，见[同机记录](history/benchmarks.md#48-p01-累计绑定上限)。
 
 ## 变量槽分配
 
@@ -372,6 +430,25 @@ cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example event
 [宿主样本](../ci/resource-bench/examples/events.rs)每行依次给出场景、绑定数、事件数和名称字节数。同一条事实绑定 1 或 128 次，只产生一个选中命中。`Omitted` 省略 `payload`，`Empty` 使用 `{}`，`Field` 渲染 `{{x0.qty}}`。零事件用作对照。长名称组含 16 条 64 KiB 名称的事件。拒绝组只发一条，决策上限 16 KiB，`Quota` 同时设置零个事件名额，`Bytes` 保留默认名额。两者均检查首错资源和动作下标。
 
 每组预热 4 次，取 21 次完整执行的中位数。编译和事实构造在测量外，计入输入校验、匹配、动作、结果计量、断言和释放。默认报告纳秒，`alloc` 单独报告分配调用次数（含重新分配）和相对起点新增的存活堆峰值字节。高精度保序对照将特性设为 `serde_json/arbitrary_precision,serde_json/preserve_order`，分配测试再加 `,alloc`。见[分项与版本对照](history/benchmarks.md#47-p32-空事件构造)。
+
+## 动作值复制
+
+```bash
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example actions
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example actions --features alloc
+```
+
+[动作样本](../ci/resource-bench/examples/actions.rs)每次执行一个命中和一个动作。`assign` 写入 `i.dest`，`event` 和 `command` 将 `i.src` 放入 `payload.value` 或 `args.value`，`text` 插值 `x={{i.src}}`，`list` 渲染 `{{[i.src,i.src]}}`。每行的后一段标明输入和预算。
+
+| 样本后缀 | 输入 | 决策字节上限与预期 |
+|---|---|---|
+| `small` | 数字 42 | 1 KiB，成功 |
+| `text/ok`、`rows/ok` | 256 KiB ASCII 文本，或 512 个 `{"id":i,"data":[i]}` | 4 MiB，成功 |
+| `text/reject`、`rows/reject` | 同上 | 1 KiB，更新记录或模板字段超限 |
+| `final` | 256 KiB 文本 | 300,000 字节，动作成功后完整决策超限 |
+| `target` | 256 KiB 文本 | 1 KiB，`i.missing.dest` 的父对象缺失，先报目标错误 |
+
+每组预热 5 次，取 31 次中位数。编译和准备输入在计量外，计入完整执行、检查结果和释放。默认输出纳秒，`alloc` 单独输出分配次数和相对起点新增的存活堆峰值字节。高精度保序模式使用 `--features serde_json/arbitrary_precision,serde_json/preserve_order`，分配测试再加 `,alloc`。见[新旧版本配对结果](history/benchmarks.md#52-p32-动作值复制)。
 
 ## 命令绑定复用
 

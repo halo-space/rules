@@ -1,9 +1,9 @@
 use rules::{Compiler, Engine, Fact, Limits, error::Code};
 use serde_json::json;
 
-fn engine(limits: Limits) -> Engine {
+fn engine(limits: &Limits) -> Engine {
     let source = r#"{"schemaVersion":"1.0","id":"preflight","rules":[{"id":"r","when":[{"type":"order","as":"order"}],"then":[]}]}"#;
-    Compiler::with_limits(limits)
+    Compiler::with_limits(*limits)
         .compile(source)
         .expect("rule should compile")
 }
@@ -12,7 +12,7 @@ fn engine(limits: Limits) -> Engine {
 fn engine_check_accepts_valid_input_and_exposes_limits() {
     let mut limits = Limits::default();
     limits.run.max_facts = 2;
-    let engine = engine(limits);
+    let engine = engine(&limits);
 
     assert_eq!(engine.limits(), limits.run);
     engine
@@ -24,7 +24,7 @@ fn engine_check_accepts_valid_input_and_exposes_limits() {
 fn engine_check_rejects_shape_identity_duplicates_and_count() {
     let mut limits = Limits::default();
     limits.run.max_facts = 1;
-    let limited = engine(limits);
+    let limited = engine(&limits);
 
     let empty_type = limited
         .check(Fact::new(" ", "id", json!({})))
@@ -36,7 +36,7 @@ fn engine_check_rejects_shape_identity_duplicates_and_count() {
         .expect_err("non-object data should fail preflight");
     assert_eq!(invalid_data.code(), Code::InvalidFact);
 
-    let duplicate = engine(Limits::default())
+    let duplicate = engine(&Limits::default())
         .check(vec![
             Fact::new("order", "same", json!({})),
             Fact::new("order", "same", json!({})),
@@ -58,7 +58,7 @@ fn engine_check_rejects_shape_identity_duplicates_and_count() {
 fn engine_check_rejects_fact_and_total_input_bytes() {
     let mut limits = Limits::default();
     limits.run.max_fact_bytes = 1;
-    let fact_limits = engine(limits);
+    let fact_limits = engine(&limits);
     let fact_error = fact_limits
         .check(Fact::new("order", "id", json!({"value": 1})))
         .expect_err("fact bytes should fail preflight");
@@ -68,7 +68,7 @@ fn engine_check_rejects_fact_and_total_input_bytes() {
     let mut limits = Limits::default();
     limits.run.max_input_bytes = 20;
     limits.run.max_fact_bytes = 100;
-    let total_limits = engine(limits);
+    let total_limits = engine(&limits);
     let total_error = total_limits
         .check(vec![
             Fact::new("order", "one", json!({"value": 1})),
@@ -116,7 +116,7 @@ fn borrowed_checks_preserve_the_first_error_for_competing_failures() {
         (limits, vec![valid()], Code::ResourceLimitExceeded, "facts"),
         (limits, vec![], Code::ResourceLimitExceeded, "facts"),
     ] {
-        let engine = engine(config);
+        let engine = engine(&config);
         let error = engine.check(facts.as_slice()).expect_err("invalid group");
         assert_eq!(error.code(), code);
         assert_eq!(error.path(), Some(path));
@@ -132,7 +132,7 @@ fn borrowed_checks_preserve_the_first_error_for_competing_failures() {
 
 #[test]
 fn borrowed_checks_leave_inputs_available_for_fresh_validation() {
-    let engine = engine(Limits::default());
+    let engine = engine(&Limits::default());
     let mut fact = Fact::new("order", "one", json!({}));
     engine.check(&fact).expect("valid fact");
     fact.id.clear();

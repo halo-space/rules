@@ -17,11 +17,11 @@ fn engine(condition: &str, bytes: usize, visits: usize) -> Engine {
     let mut limits = Limits::default();
     limits.run.max_value_bytes = bytes;
     limits.run.max_visits = visits;
-    build(condition, limits)
+    build(condition, &limits)
 }
 
-fn build(condition: &str, limits: Limits) -> Engine {
-    Compiler::with_limits(limits)
+fn build(condition: &str, limits: &Limits) -> Engine {
+    Compiler::with_limits(*limits)
         .compile(json!({
             "schemaVersion":"1.0","id":"joins","rules":[{
                 "id":"orders","when":[

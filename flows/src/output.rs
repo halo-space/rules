@@ -1,5 +1,4 @@
-use crate::Stats;
-use serde::{Deserialize, Serialize};
+use crate::{Stats, record};
 
 mod budget;
 mod completion;
@@ -7,12 +6,14 @@ mod completion;
 pub(crate) use budget::Budget;
 pub use completion::Completion;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Output {
-    id: String,
-    stats: Stats,
-    completions: Vec<Completion>,
+record::named! {
+    /// A completed run. JSON requires exactly `id`, `stats` and `completions`.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Output {
+        id: String,
+        stats: Stats,
+        completions: Vec<Completion>,
+    }
 }
 
 impl Output {

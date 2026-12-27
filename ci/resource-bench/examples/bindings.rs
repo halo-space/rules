@@ -4,6 +4,9 @@ use std::hint::black_box;
 use rules::{Engine, Fact, Policy};
 use serde_json::json;
 
+#[path = "bindings/total.rs"]
+mod total;
+
 #[cfg(feature = "alloc")]
 #[path = "../src/meter.rs"]
 mod meter;
@@ -71,6 +74,10 @@ fn sample(label: &str, width: usize, count: usize) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("total") {
+        total::run();
+        return;
+    }
     for width in [0, 1, 8, 64] {
         sample("first", width, 1024);
     }

@@ -1,9 +1,30 @@
 use std::fmt;
 
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value, map::Entry};
 
 use super::key::Key;
+use crate::error::Path;
+
+/// Keep the parser error intact so its category and original position survive.
+pub(super) fn parse(text: &str) -> Result<Value, (serde_json::Error, String)> {
+    let mut input = serde_json::Deserializer::from_str(text);
+    let mut path = String::new();
+    let reader = Reader {
+        path: &Path::Root,
+        duplicate: Some(&mut path),
+    };
+    let result = reader.deserialize(&mut input).and_then(|value| {
+        input.end()?;
+        Ok(value)
+    });
+    result.map_err(|error| {
+        if path.is_empty() {
+            path.push('$');
+        }
+        (error, path)
+    })
+}
 
 /// Serde adapter for a JSON field inside a runtime record.
 ///
@@ -15,7 +36,10 @@ use super::key::Key;
 ///
 /// Returns the deserializer error for invalid data or duplicate object keys.
 pub fn field<'de, D: Deserializer<'de>>(input: D) -> Result<Value, D::Error> {
-    input.deserialize_any(Reader)
+    input.deserialize_any(Reader {
+        path: &Path::Root,
+        duplicate: None,
+    })
 }
 
 /// Keep the business keys open while requiring an object at the root.
@@ -38,9 +62,29 @@ impl<'de> Deserialize<'de> for Data {
     }
 }
 
-struct Reader;
+struct Reader<'a> {
+    path: &'a Path<'a>,
+    duplicate: Option<&'a mut String>,
+}
 
-impl<'de> Visitor<'de> for Reader {
+impl Reader<'_> {
+    fn child<'a>(&'a mut self, path: &'a Path<'a>) -> Reader<'a> {
+        Reader {
+            path,
+            duplicate: self.duplicate.as_deref_mut(),
+        }
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for Reader<'_> {
+    type Value = Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, input: D) -> Result<Value, D::Error> {
+        input.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Reader<'_> {
     type Value = Value;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -89,15 +133,17 @@ impl<'de> Visitor<'de> for Reader {
             .ok_or_else(|| E::custom("non-finite JSON number"))
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut input: A) -> Result<Value, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut input: A) -> Result<Value, A::Error> {
         let mut items = Vec::new();
-        while let Some(Data(value)) = input.next_element()? {
+        while let Some(value) =
+            input.next_element_seed(self.child(&Path::Index(self.path, items.len())))?
+        {
             items.push(value);
         }
         Ok(Value::Array(items))
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Value, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(mut self, mut input: A) -> Result<Value, A::Error> {
         let mut fields = Map::new();
         while let Some(key) = input.next_key()? {
             let name = match key {
@@ -109,10 +155,14 @@ impl<'de> Visitor<'de> for Reader {
             };
             match fields.entry(name) {
                 Entry::Vacant(entry) => {
-                    let Data(value) = input.next_value()?;
+                    let path = Path::Key(self.path, entry.key());
+                    let value = input.next_value_seed(self.child(&path))?;
                     entry.insert(value);
                 }
                 Entry::Occupied(entry) => {
+                    if let Some(duplicate) = self.duplicate {
+                        *duplicate = Path::Key(self.path, entry.key()).to_string();
+                    }
                     return Err(de::Error::custom(format!(
                         "duplicate JSON object key `{}`",
                         entry.key()

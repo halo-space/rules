@@ -1,6 +1,6 @@
 use crate::Error;
 use crate::error::Path;
-use crate::expression::evaluate;
+use crate::expression::operand;
 use crate::model::compiled;
 
 use super::bindings;
@@ -30,8 +30,13 @@ pub(super) fn execute(
     match action {
         compiled::Action::Assign { target, value } => {
             let slot = output.update()?;
-            let value = evaluate(value, &scope()?)?;
-            slot.commit(assign::execute(target, value, hit, &mut ctx.memory)?)
+            let (place, update) = {
+                let scope = scope()?;
+                let value = operand(value, &scope)?;
+                let (place, change) = assign::prepare(target, value, hit, &ctx.memory)?;
+                (place, slot.commit(change)?)
+            };
+            place.write(&mut ctx.memory, &update.value)?;
         }
         compiled::Action::Event { event, payload } => {
             let (slot, mut item) = output.event(event)?;
@@ -43,7 +48,7 @@ pub(super) fn execute(
                     &Path::Action(hit.rule.sequence, index, "payload"),
                 )?;
             }
-            slot.commit(item)
+            slot.commit(item)?;
         }
         compiled::Action::Invoke { name, args } => {
             let (slot, mut item) = output.command(name)?;
@@ -56,7 +61,8 @@ pub(super) fn execute(
                     &Path::Action(hit.rule.sequence, index, "args"),
                 )?;
             }
-            slot.commit(item)
+            slot.commit(item)?;
         }
     }
+    Ok(())
 }

@@ -1,12 +1,16 @@
 use serde_json::{Value, json};
 
-use super::equality::equal;
-use super::{Budget, Functions, Scope, evaluate, parser};
+use super::operand::Operand;
+use super::{Budget, Functions, Scope, equality, evaluate, parser};
 use crate::{
     Error,
     error::Code,
     limits::{Compile, Run},
 };
+
+fn equal(left: &Value, right: &Value) -> Result<bool, Error> {
+    equality::equal(&Operand::Input(left), &Operand::Input(right))
+}
 
 #[test]
 fn deeply_nested_composite_equality_uses_an_explicit_stack() {
@@ -47,6 +51,34 @@ fn shape_mismatches_precede_incompatible_children() {
     }
 }
 
+#[test]
+fn nested_objects_resume_the_parent_in_key_order() {
+    let left = json!({"z":null, "m":true, "a":{"z":1, "a":2}});
+    let different = json!({"z":1, "m":false, "a":{"z":1.0, "a":2}});
+    assert!(!equal(&left, &different).expect("m differs before z"));
+
+    let invalid = json!({"z":1, "m":false, "a":{"z":false, "a":2}});
+    let error = equal(&left, &invalid).expect_err("a.z precedes m and z");
+    assert_eq!(
+        error.message(),
+        "cannot compare number and boolean for equality"
+    );
+
+    let missing = json!({"z":1, "m":false, "a":{"y":1, "a":null}});
+    assert!(!equal(&left, &missing).expect("nested key set differs before a.a"));
+}
+
+#[test]
+fn fields_use_decoded_string_order() {
+    let left = json!({"2":0, "10":1});
+    let right = json!({"2":false, "10":0});
+    assert!(!equal(&left, &right).expect("10 comes before 2 in string order"));
+
+    let escaped: Value = serde_json::from_str(r#"{"z":0,"\u0061":1}"#).unwrap();
+    let plain = json!({"z":false, "a":2});
+    assert!(!equal(&escaped, &plain).expect("escaped a comes before z"));
+}
+
 const SEARCHES: [&str; 3] = ["x in items", "x not in items", "list.contains(items, x)"];
 
 fn search(source: &str, needle: Value, items: Value) -> Result<Value, Error> {
@@ -71,6 +103,31 @@ fn membership_discards_pending_siblings_and_stops_at_first_match() {
             search(source, needle, items).expect("second element matches"),
             expected,
             "{source}"
+        );
+    }
+}
+
+#[test]
+fn nested_searches_reset_pending_fields_between_candidates() {
+    let key = json!({"z":true, "a":{"z":1, "a":2}});
+    let miss = json!({"z":"skip", "a":{"z":"skip", "a":0}});
+    let hit = json!({"z":true, "a":{"z":1.0, "a":2}});
+    let invalid = json!({"z":false, "a":{"z":0, "a":null}});
+    for (expr, expected) in [
+        ("x in items", true),
+        ("x not in items", false),
+        ("list.contains(items, x)", true),
+        ("x in [items[0], items[1], items[2]]", true),
+        ("x not in [items[0], items[1], items[2]]", false),
+        ("list.contains([items[0], items[1], items[2]], x)", true),
+    ] {
+        let matched = search(expr, key.clone(), json!([miss, hit, invalid]));
+        assert_eq!(matched.expect("second member matches"), expected, "{expr}");
+        let error = search(expr, key.clone(), json!([miss, invalid, hit]))
+            .expect_err("invalid member precedes hit");
+        assert_eq!(
+            error.message(),
+            "cannot compare null and number for equality"
         );
     }
 }

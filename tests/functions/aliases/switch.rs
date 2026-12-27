@@ -36,7 +36,7 @@ fn changing_reads_follow_each_candidate_and_prefix() -> Result<(), Error> {
             mode,
             "is_missing(o.skip) && alias > 0 && total > 12 && price == alias",
         );
-        let engine = calls.compiler(Limits::default())?.compile(input)?;
+        let engine = calls.compiler(&Limits::default())?.compile(input)?;
         let result = engine.execute(facts())?;
         let expected = if mode == "one" {
             vec![1, 11, 0, 3, 13, 1, 21, 0, 3, 23]
@@ -70,7 +70,7 @@ fn visits_then_calls_then_arithmetic_fail_in_order() -> Result<(), Error> {
         limits.run.max_visits = visits;
         limits.run.max_calls = max_calls;
         let input = rule("one", "is_missing(o.skip) && price == alias && ratio > 0");
-        let engine = calls.compiler(limits)?.compile(input)?;
+        let engine = calls.compiler(&limits)?.compile(input)?;
         let error = engine.execute(facts()).unwrap_err();
         assert_eq!(error.path(), Some(path));
         assert_eq!(error.rule_id(), Some("pick"));

@@ -68,3 +68,42 @@ fn duplicate_identity_retains_the_original_rule_diagnostic()
     );
     Ok(())
 }
+
+#[test]
+fn long_identities_stay_out_of_both_error_envelopes() -> Result<(), Box<dyn std::error::Error>> {
+    let rules = json!({"schemaVersion":"1.0","id":"orders","rules":[]});
+    let runner = compile(&rules)?;
+    let engine = rules::Engine::build(rules)?;
+    let kind = "long-type".repeat(8192);
+    let id = "long-id".repeat(8192);
+    let fact = |data| rules::Fact::new(&kind, &id, data);
+    for (data, field, code) in [
+        (Value::Null, "data", rules::error::Code::InvalidFact),
+        (json!({}), "id", rules::error::Code::DuplicateFactId),
+    ] {
+        let facts = vec![order(), fact(json!({})), fact(data)];
+        let error = engine.check(&facts).unwrap_err();
+        assert_eq!(error.code(), code);
+        assert_eq!(error.path(), Some(format!("facts[2].{field}").as_str()));
+        assert_eq!(error.location().unwrap().phase(), rules::error::Phase::Fact);
+        let bytes = rules::json::encode(&error.info(), 256)?;
+        assert_eq!(
+            serde_json::from_slice::<rules::error::Info>(&bytes)?,
+            error.info()
+        );
+
+        let message = Message::new(serde_json::to_value(facts)?);
+        let failure = block_on(runner.run(message)).unwrap_err();
+        assert_eq!(failure.code(), Code::ComponentExecution);
+        assert_eq!(failure.path(), Some(format!("payload[2].{field}").as_str()));
+        let cause = std::error::Error::source(&failure).unwrap();
+        assert_eq!(cause.downcast_ref::<rules::Error>(), Some(&error));
+        let bytes = rules::json::encode(&failure.info(), 1024)?;
+        let wire = std::str::from_utf8(&bytes)?;
+        assert!(!wire.contains("long-id") && !wire.contains("long-type"));
+        let snapshot: flows::error::Info = serde_json::from_slice(&bytes)?;
+        assert_eq!(snapshot, failure.info());
+        assert_eq!(snapshot.source(), Some(&error.info()));
+    }
+    Ok(())
+}

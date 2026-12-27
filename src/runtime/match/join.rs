@@ -1,10 +1,6 @@
 mod memo;
 
-use super::{
-    Failure, Row, Stage,
-    budget::{Budget, push_bounded},
-    lookup::Index,
-};
+use super::{Failure, Row, Stage, budget::Budget, lookup::Index};
 use crate::Error;
 use crate::error::Code;
 use crate::model::Mode;
@@ -64,23 +60,15 @@ pub(super) fn run<'rule>(
                 found = true;
                 break;
             }
-            push_bounded(
-                &mut output,
-                bind(handle),
-                stage.max_bindings,
-                "partial bindings",
-            )?;
+            budget.reserve(&mut output, 1)?;
+            output.push(bind(handle));
         }
         if matches!(
             (pattern.mode, found),
             (Mode::Exists, true) | (Mode::Not, false)
         ) {
-            push_bounded(
-                &mut output,
-                prefix.clone(),
-                stage.max_bindings,
-                "partial bindings",
-            )?;
+            budget.reserve(&mut output, 1)?;
+            output.push(prefix.clone());
         }
     }
     Ok(output)

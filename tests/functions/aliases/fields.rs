@@ -26,7 +26,7 @@ fn only_demanded_fields_and_calls_run_in_candidate_order() -> Result<(), Error> 
     let calls = Calls::default();
     let mut limits = Limits::default();
     limits.run.max_calls = 8;
-    let engine = calls.compiler(limits)?.compile(definition(
+    let engine = calls.compiler(&limits)?.compile(definition(
         "o.id == 'skip' || (exists(alias) && right == alias && watch(o.id) == o.id && left == second && again == right)",
     ))?;
     let facts = vec![
@@ -58,7 +58,7 @@ fn first_reached_source_keeps_its_own_path_and_limit() -> Result<(), Error> {
     for (condition, index) in [("exists(left)", 0), ("exists(right)", 1)] {
         let mut limits = Limits::default();
         limits.run.max_value_bytes = 6;
-        let engine = calls.compiler(limits)?.compile(definition(condition))?;
+        let engine = calls.compiler(&limits)?.compile(definition(condition))?;
         for (fact, code) in [
             (order("size", &json!("12345")), Code::ResourceLimitExceeded),
             (
@@ -90,7 +90,7 @@ fn assignments_refresh_fields_and_keep_prior_outputs_owned() -> Result<(), Error
         {"type":"assign","target":"o.detail.value","value":"watch('after')"},
         {"type":"invoke","name":"save","args":{"a":"{{alias}}","b":"{{right}}"}}
     ]);
-    let engine = calls.compiler(Limits::default())?.compile(rule)?;
+    let engine = calls.compiler(&Limits::default())?.compile(rule)?;
     let result = engine.execute(order("a", &json!("before")))?;
     assert_eq!(result.events[0].payload, json!({"a":"before","b":"before"}));
     assert_eq!(result.commands[0].args, json!({"a":"after","b":"after"}));

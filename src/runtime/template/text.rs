@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use serde_json::Value;
 
-use crate::expression::{Scope, evaluate};
+use crate::expression::{Operand, Scope, operand};
 use crate::model::compiled::TemplatePart;
 use crate::size::Budget;
 use crate::{Error, error::Code};
@@ -21,9 +21,15 @@ pub(super) fn render(
     for part in parts {
         match part {
             TemplatePart::Text(raw) => text.append(raw.as_bytes())?,
-            TemplatePart::Expression(expr) => match evaluate(expr, scope)? {
-                Value::Null => {}
-                Value::String(raw) => text.append(raw.as_bytes())?,
+            TemplatePart::Expression(expr) => match operand(expr, scope)? {
+                Operand::Text(raw) => text.append(raw.as_bytes())?,
+                Operand::Input(Value::Null)
+                | Operand::Local(Value::Null)
+                | Operand::Owned(Value::Null) => {}
+                Operand::Input(Value::String(raw)) | Operand::Local(Value::String(raw)) => {
+                    text.append(raw.as_bytes())?;
+                }
+                Operand::Owned(Value::String(raw)) => text.append(raw.as_bytes())?,
                 value => {
                     if let Err(error) = serde_json::to_writer(&mut text, &value) {
                         return Err(text.error.unwrap_or_else(|| invalid(error)));

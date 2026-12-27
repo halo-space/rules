@@ -147,10 +147,10 @@ fn graph_paths_do_not_leak_into_execution() -> Result<(), Error> {
 #[test]
 fn malformed_text_and_limits_use_the_available_position() {
     let registry = Registry::new();
-    for text in ["{", r#"{"id":"a","id":"b"}"#] {
+    for (text, path) in [("{", "$"), (r#"{"id":"a","id":"b"}"#, "id")] {
         let error = Runner::build(text, &registry).unwrap_err();
-        assert_eq!(error.path(), Some("$"));
-        assert_eq!(error.info().path(), Some("$"));
+        assert_eq!(error.path(), Some(path));
+        assert_eq!(error.info().path(), Some(path));
     }
     let mut limits = Limits::default();
     limits.compile.max_edges = 2;

@@ -2,6 +2,24 @@
 
 ## 版本迁移
 
+### halo-rules 0.16.0 与 halo-flows 0.14.0
+
+从 `halo-rules 0.15.0` 和 `halo-flows 0.13.0` 升级时，请检查累计绑定上限、对象比较顺序和 Flow 输出结构。两个包的最低 Rust 版本仍为 1.97.0。
+
+`rules::limits::Run` 新增 `max_total_bindings`。完整列举字段的结构体字面量需要补充该字段。使用 `rules::Limits::default()` 再按需修改的代码可直接编译。
+
+默认每次执行最多累计输出 1,000,000 行绑定。原先每个模式均在限额内的长链仍可能超过总量，即使只选首条命中。升级前可从现有 `decision.stats.bindings` 查看实际规模。确需处理更大输入时，按宿主容量调整 [`limits.run.max_total_bindings`](api.md#累计绑定)。单模式限制、成功结果和统计字段保持不变。Flow 决策节点沿用传入的规则编译器配置。
+
+启用 `serde_json/preserve_order` 的宿主应检查同时包含值差异和类型冲突的[对象比较](expression-language.md#对象比较)。引擎按键名升序确定首个差异或类型错误，与默认配置一致。依赖插入顺序的规则可能从不匹配变为求值错误，也可能因较早的不等值而跳过后续错误。`==`、`!=`、`in`、`not in` 和 `list.contains` 均适用。业务数据的序列化顺序保持不变。
+
+从 `halo-flows 0.13.0` 升级时，宿主读取 [`Output` 和 `Stats`](api.md#flow-输出结构) 需要使用具名对象。将统计数组 `[1,0,1]` 改为 `{"steps":1,"emits":0,"completions":1}`。移除额外字段，或把传输扩展放在宿主包装对象中。原有合法输出的字段顺序、完成记录、消息业务数据和字节计费保持不变。
+
+规则输入的非对象数据和重复身份错误将超过 64 个 UTF-8 字节的身份字段显示为 `<omitted>`，Flow 决策节点的外层错误和 `source` 也沿用此文本。依赖完整错误消息做匹配的宿主应改用错误码和[事实路径](error-contract.md#规则事实预检)。有效输入的长度上限不变。
+
+解析规则或 Flow 定义原文时，[重复键错误](error-contract.md#重复键定位)的 `path` 从 `$` 细化到第二个键，例如 `nodes[0].config.qty`。原错误码和消息中的原始行列保持不变。宿主若按根路径筛选重复键错误，需要更新判断。
+
+规则引擎在比较数组时借用已经求值的元素。赋值和模板字段通过相应的字节检查后才复制借用值。动作顺序、更新可见性和观察回调保持不变。见[数组比较测量](history/benchmarks.md#51-p31-数组等值比较)和[动作测量](history/benchmarks.md#52-p32-动作值复制)。
+
 ### halo-rules 0.15.0 与 halo-flows 0.13.0
 
 从 `halo-rules 0.14.0` 和 `halo-flows 0.12.0` 升级时，请检查观察事件的规则 ID 类型、跨进程 JSON 结构和 Flow 出口声明。两个包的最低 Rust 版本仍为 1.97.0。
@@ -190,10 +208,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.15.0](https://crates.io/crates/halo-rules/0.15.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.13.0](https://crates.io/crates/halo-flows/0.13.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.16.0](https://crates.io/crates/halo-rules/0.16.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.14.0](https://crates.io/crates/halo-flows/0.14.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.15.0"`。两个包分别包含源码、示例、测试、基准和 README。
+上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.16.0"`。两个包分别包含源码、示例、测试、基准和 README。
 
 - [能力矩阵](capabilities.md)说明可用功能与宿主职责。
 - [计划生命周期](plan-lifecycle.md)说明切换、失效和旧请求排空。

@@ -34,9 +34,13 @@
 
 [`json::field`](../src/json/reader.rs) 负责在 Serde 读取一个字段时区分字面键和数字令牌。它与定义解码复用同一个读取器，保留业务对象的成员和数字类型。定义入口另外负责字节上限、深度和排序。执行入口负责运行预算。
 
+读取定义原文时，[读取器](../src/json/reader.rs)在调用栈中借用对象键、记录数组下标，遇到同一对象内的第二个同名键才用[路径格式化器](../src/error/path.rs)生成字符串。原始解析错误保留类别和行列。规则编译器和 Flow 构建入口分别决定错误码，共用[重复键路径](error-contract.md#重复键定位)。
+
 规则在 `Fact`、`Event`、`Update` 和 `Command` 的业务字段上使用该回调，`Decision` 直接组合这些类型。
 
-Flow 的[记录读取器](../flows/src/record.rs)只接收对象，消息和错误信封共享这个入口。[错误信封](error-contract.md#错误信封)直接读取规则来源。[汇聚详情](../flows/src/error/join/wire.rs)按字段到达顺序校验标签和数据，保留嵌套错误位置。
+Flow 的[记录读取器](../flows/src/record.rs)只接收对象，消息、错误信封、输出和统计共享这个入口。[错误信封](error-contract.md#错误信封)直接读取规则来源。[汇聚详情](../flows/src/error/join/wire.rs)按字段到达顺序校验标签和数据，保留嵌套错误位置。
+
+[Output](../flows/src/output.rs) 和 [Stats](../flows/src/stats.rs) 通过私有的 `record::named!` 各自声明一次字段。声明顺序决定输出顺序，解码时将原始映射交给 Serde 检查必填字段、重名、未知键和字段类型。统计与完成记录继续直接从原始输入解码，保留错误路径和行列。计数仍由执行器产生，[输出预算](api.md#flow-输出字节)仍按原有编码计费。
 
 消息将原始映射交给 [`Parts`](../flows/src/message.rs) 检查两个必填字段并拒绝额外字段。`payload` 交给 `json::field`，[字段表](../flows/src/fields.rs)逐项读取元数据和变量并判重。业务对象的键名保持自由。[完成记录](../flows/src/output/completion.rs)直接从原始解码器读取 `Message`，即使 `type` 排在消息之后也能识别真实的高精度数字。若先把整条记录缓存为无类型的 Serde 数据，字面键和数字令牌会变得无法区分。
 
@@ -97,6 +101,8 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [JSON 深度](../src/json/depth.rs)负责容器计数和超深值的迭代释放。定义解码、事实准入、表达式值和宿主函数结果复用同一结构上限。[赋值](../src/runtime/action/assign.rs)先解析目标，再检查组合深度，最后复制和写入。
 
+[输入校验](../src/runtime/input.rs)用完整的 `(type, id)` 引用判重。仅在构造非法数据或重复身份的错误时，`label` 在格式化前按字段限制[身份回显](error-contract.md#规则事实预检)。规则快照、Flow 包装和嵌套来源沿用同一份诊断内容，传输层无需再次处理身份。
+
 [事实](../src/model/fact.rs)在析构时检查数据深度。普通值由 Rust 直接释放，超深值改用显式栈，每层仅保留一个迭代器。借用预检不改变事实，批次也无需拉取剩余输入来清理数据。因此身份校验失败、借用结束和[批次提前停止](../tests/input/release.rs)共用同一释放路径。
 
 [模板渲染](../src/runtime/template.rs)从根对象开始记录父容器层数。静态结构已经在解码时受限，只有完整表达式能引入新的子树。剩余层数能容纳表达式的最大深度时跳过复查，否则在计量该值的输出字节前检查实际子树。失败后停止渲染，保留[插入位置](error-contract.md#规则数据深度)。
@@ -110,7 +116,7 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [作用域](../src/runtime/bindings.rs)逐个解析前缀的事实句柄，按已知宽度准备[事实表](../src/expression/scope/facts.rs)。零个或一个名字无需哈希表。关联索引先直接读取绑定行，确认需要检查候选后才建立条件作用域。换入候选只替换当前名字下的事实并清空已计算的变量。动作重新创建作用域，能读取前一个动作的赋值。公开结果只在选中后生成有序映射。
 
-同一个宽度为 `w` 的前缀扩展出 `n` 行时，绑定存储量为 `O(w + n)`。不同分支各自保留仍在使用的节点。`max_bindings` 仍按每个模式产生的逻辑行数检查，`max_hits` 仍在策略选择前检查。`all` 返回的每条记录都包含完整身份。见[回归测试](../tests/bindings.rs)和[成本对照](benchmarks.md#宽关联绑定)。
+同一个宽度为 `w` 的前缀扩展出 `n` 行时，绑定存储量为 `O(w + n)`。不同分支各自保留仍在使用的节点。`max_bindings` 限制单个模式的逻辑行数，[`max_total_bindings`](api.md#累计绑定) 限制跨模式和跨规则累计产生的行数。`max_hits` 在策略选择前限制最终命中数。`all` 返回的每条记录都包含完整身份。见[回归测试](../tests/bindings.rs)和[成本对照](benchmarks.md#宽关联绑定)。
 
 [变量表](../src/model/compiled/vars.rs)在可见性检查后按声明顺序为源表达式编号。`b = a` 这类只引用前序变量名的声明直接复用源编号，多级引用在编译时一次解析。计划只保存声明、名字索引和源位置，`inspect` 仍列出每个声明和直接依赖。
 
@@ -128,7 +134,9 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [参数收集](../src/expression/items.rs)按源码顺序检查深度和完整紧凑编码，记录已求出的操作数。表达式数组中的字段可继续借用。[列表函数](../src/expression/builtins/list.rs)能直接访问已收集的元素，`string.trim` 可借用原字符串的切片。执行宿主函数时先检查调用次数，再将操作数转换成连续的 `Value`，签名保持 `&[Value]`。[阶段预算](../src/expression/budget.rs)在宿主调用前检查次数，调用成功后检查返回值。各类函数共用[参数字节和结果限制](expression-language.md#求值预算)。见[列表测量](benchmarks.md#内置列表函数)。
 
-[成员判断](../src/expression/equality/list.rs)只接收已完成求值和计费的操作数。`in`、`not in` 和 `list.contains` 直接借用列表、字符串切片和查找值。两边都是已有 JSON 时直接走[相等比较](../src/expression/equality.rs)。遇到字面量数组时，按下标成对访问，先比较长度，再进入元素。搜索仅在当前调用内复用遍历栈，上一项失配后丢弃未访问的同级元素。见[列表对照](benchmarks.md#字面量列表成员判断)。
+[操作数比较](../src/expression/equality/list.rs)只接收已完成求值和计费的操作数。`==`、`!=` 与 `in`、`not in`、`list.contains` 共用逐项比较逻辑。两侧都是已有 JSON 时直接走[迭代比较](../src/expression/equality.rs)。遇到字面量数组时，`Pairs` 借用两侧的元素并保存待比较的下标位置，按嵌套深度扩展遍历栈。数组长度不同就结束该次比较，无需把重复引用复制成第二份 JSON。成员搜索在当前调用内复用遍历栈，上一项失配后丢弃未访问的同级元素。见[数组比较对照](benchmarks.md#数组等值比较)和[列表对照](benchmarks.md#字面量列表成员判断)。
+
+[对象字段](../src/expression/equality/object.rs)负责核对键集合，并按键名升序提供成对的值。两侧的键序一致时可线性确认键集合。任一侧已有序就沿该侧迭代，始终保持左右操作数的诊断顺序。仅当两侧均无序时，才对一侧的键引用排序。嵌套对象使用缓冲区末尾的独立区段，退出后继续处理父对象。遍历栈按活动深度增长，额外键缓冲按当前路径上无序对象的待处理键数增长。下一候选复用容量并清空未处理的键。输入、返回事实和业务字段的顺序保持不变。见[比较规则](expression-language.md#对象比较)和[四种 JSON 配置的回归](../ci/consumer/tests/json/equality.rs)。
 
 [作用域](../src/expression/scope.rs)最多记录一份已通过[单值检查](../src/expression/bounds.rs)的不可变数组引用。路径直接或经变量指向同一输入数组时才复用检查。准备阶段可修改的值和变量槽持有的自有数组均不进入记录。该引用随作用域释放，计划和缓存不保存检查状态。比较结果、函数调用和容器计费仍逐次处理。
 
@@ -154,7 +162,8 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 1. [条件编译](../src/compiler/condition.rs)只拆顶层 `&&`。涉及前序绑定或规则变量的谓词走 Join，其余走 Alpha。混合条件按原顺序执行，只有到达某个 Alpha 谓词时才按候选复用求值结果。
 2. `one` 模式可从开头连续的直接路径等式提取关联键。单键或组合键支持字符串、布尔值和与表达式相等语义一致的数字。键缺失、类型不受支持或无法保证比较语义时回退扫描。索引桶按输入顺序保存，命中后仍执行完整条件。
 3. 建桶前确认未命中的 `false` 能放进单值预算。候选键无法安全读取时，当前模式回退到有序扫描。某个已绑定键无法安全读取时，只对该绑定回退。组合键探测失败不会直接抛出求值错误，仍由原表达式按顺序和短路规则决定。见[关联键与求值预算](expression-language.md#关联键与求值预算)。
-4. 候选检查和建桶使用同一次执行的 `max_visits`。回退前已检查的候选仍占用访问次数。每个模式的输出分别受 `max_bindings` 约束，全部命中共用 `max_hits`。这些限制在展开和追加前检查。见[组合键测试](../tests/composite_lookup.rs)和[访问预算测试](../tests/alpha_matcher.rs)。
+4. 候选检查和建桶使用同一次执行的 `max_visits`。回退前已检查的候选仍占用访问次数。全部规则共用本次执行的匹配预算。见[组合键测试](../tests/composite_lookup.rs)和[访问预算测试](../tests/alpha_matcher.rs)。
+5. [匹配预算](../src/runtime/match/budget.rs)在预留输出容量、扩展前缀或复制保留行之前，依次检查单模式和累计上限。Alpha 在独立条件求值后按整批乘积或保留行数检查。Join 按输入顺序逐行检查，索引与回退共用这条路径。临时候选句柄只受单模式上限约束。预留成功后更新累计数，成功返回时直接用于 `Stats.bindings`。见[边界回归](../tests/bindings/total.rs)。
 
 ### 关联缓存
 
@@ -192,7 +201,11 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [动作执行](../src/runtime/action.rs)通过当前命中的 [Actions](../src/runtime/output/actions.rs) 申请对应的 [Slot](../src/runtime/output/slot.rs)。名额可用时才创建作用域、求值或渲染。每个 `Slot` 独占借用对应的结果集合，最多提交一条记录。若提交前失败，集合长度和累计字节数保持不变。详见[动作名额](rule-ir-schema.md#动作名额)。
 
+[赋值](../src/runtime/action/assign.rs)只求值一次。`Place` 校验目标父路径、字段或下标，随后检查组合深度。`Change` 借用事实身份、目标路径和已求值的操作数，按 `factType`、`id`、`path`、`value` 顺序计量。通过后才生成独立的 `Update`。右值可能引用同一事实，写回时先结束读借用，再沿已经检查的父路径做一次可变查找。期间没有宿主回调。后续动作读取新值，较早的记录保留原快照。
+
 [模板编译](../src/compiler/template.rs)把事件的 `payload` 和命令的 `args` 编译为有序字段。省略和 `{}` 都生成零个字段，显式 `null` 和非对象仍报错。零字段动作直接提交空对象，省去作用域和预算副本。非空模板在渲染字段前用预算副本检查包含空对象的完整记录。每次渲染都从当前事实创建独立作用域。
+
+[模板渲染](../src/runtime/template.rs)按字段逐个求值。整字段表达式在组合深度和字节检查通过后才转成持有的 JSON 值。[文本插值](../src/runtime/template/text.rs)直接读取字符串或流式编码其他值，`null` 仍插入空串。此前完成的字段和求值本身需要的存储仍会分配。见[动作值测量](benchmarks.md#动作值复制)。
 
 [事件与命令记录](../src/runtime/output/record.rs)借用当前 `Matched` 的规则 ID 和计划中的名称。`event` 按 `ruleId`、`name`、`payload` 编码。`invoke` 还借用有序绑定，按 `name`、`args`、`ruleId`、`bindings` 编码。`assign` 只更新事实的 `data`，身份保持不变。见[更新与顺序回归](../tests/commands.rs)。
 

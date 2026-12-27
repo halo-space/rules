@@ -6,16 +6,14 @@ use crate::{Error, json::depth, size};
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Bounds {
     pub(super) bytes: size::Budget,
-    pub(super) depth: usize,
-    depth_name: &'static str,
+    pub(super) depth: Depth,
 }
 
 impl Bounds {
     pub(super) const fn new(bytes: size::Budget, depth: usize, depth_name: &'static str) -> Self {
         Self {
             bytes,
-            depth,
-            depth_name,
+            depth: Depth::new(depth, depth_name),
         }
     }
 
@@ -44,28 +42,41 @@ impl Bounds {
             Value::String(s) => return self.text(s),
             _ => {}
         }
-        depth::check(value, 0, self.depth, self.depth_name)?;
+        self.depth.check(value, 0)?;
         self.bytes.charge(value)
     }
 
-    pub(super) fn nested(self, value: &Value, parents: usize) -> Result<(), Error> {
-        depth::check(value, parents, self.depth, self.depth_name)
+    pub(super) fn array(self) -> Result<size::Budget, Error> {
+        self.depth.container(0)?;
+        Ok(self.bytes)
+    }
+}
+
+/// Container checks shared by JSON values and evaluated array elements.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Depth {
+    max: usize,
+    name: &'static str,
+}
+
+impl Depth {
+    pub(super) const fn new(max: usize, name: &'static str) -> Self {
+        Self { max, name }
+    }
+
+    pub(super) fn max(self) -> usize {
+        self.max.min(depth::MAX)
+    }
+
+    pub(super) fn check(self, value: &Value, parents: usize) -> Result<(), Error> {
+        depth::check(value, parents, self.max, self.name)
     }
 
     pub(super) fn container(self, parents: usize) -> Result<(), Error> {
-        let max = self.depth.min(depth::MAX);
+        let max = self.max();
         if parents >= max {
-            return Err(crate::limits::resource_limit_error(
-                self.depth_name,
-                max,
-                max + 1,
-            ));
+            return Err(crate::limits::resource_limit_error(self.name, max, max + 1));
         }
         Ok(())
-    }
-
-    pub(super) fn array(self) -> Result<size::Budget, Error> {
-        self.container(0)?;
-        Ok(self.bytes)
     }
 }

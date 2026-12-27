@@ -1,5 +1,28 @@
 # Rules 与 Flow 问题清单
 
+## 已完成 · 0.15.0 与 0.13.0 发布后复查
+
+基线 `7f7f122`。本轮 7 项改动纳入 [`halo-rules 0.16.0` 和 `halo-flows 0.14.0`](release.md#halo-rules-0160-与-halo-flows-0140)。从宿主接入、JSON 往返、编译和缓存、表达式、匹配与动作、Flow 调度、诊断与资源边界复查。以下数据来自 macOS arm64、Rust 1.101.0、release 和独立消费工程。堆峰值从规则和输入准备完毕后开始计量。优先限制单次执行的内存放大，再处理同一数据产生不同结果、静默丢字段和接入诊断。
+
+### P0 · 匹配资源
+
+- [x] **P0.1 累计绑定上限**　[匹配预算](../src/runtime/match/budget.rs)在扩展或保留绑定之前，先检查单模式上限，再检查每次执行的 `run.max_total_bindings`，默认 1,000,000 行。2,048 条明细、1,024 个模式，旧版仅访问 3,071 个候选却累计输出 2,097,152 行。新默认在 `rules[0].when[488]` 早停，新增堆峰值从 117,522,657 降至 56,033,537 字节。显式允许全部行时与旧版峰值一致。未触及新增上限的 29,952 组行为对照一致。见[回归测试](../tests/bindings/total.rs)、[测量记录](history/benchmarks.md#48-p01-累计绑定上限)和[迁移说明](release.md#halo-rules-0160-与-halo-flows-0140)。
+
+### P1 · 结果一致性与输入边界
+
+- [x] **P1.1 对象比较的错误顺序**　[对象字段](../src/expression/equality/object.rs)先核对键集合，再按解码后的键名升序比较对应值。`==`、`!=`、`in`、`not in` 和 `list.contains` 统一首个差异与类型错误的优先级。保留数组顺序、嵌套短路、错误位置及原始事实字段顺序。四种 JSON 配置共通过 5,760 次排列验证。任一侧已有序时无需排序缓冲。见[比较规则](expression-language.md#对象比较)、[外部回归](../ci/consumer/tests/json/equality.rs)和[成本对照](history/benchmarks.md#49-p11-对象键比较)。
+- [x] **P1.2 Flow 输出解码**　[Output](../flows/src/output.rs) 和 [Stats](../flows/src/stats.rs) 共用[记录读取器](../flows/src/record.rs)，单独或嵌套解码时均拒绝位置数组和未知键。未知键定位到字段，记录类型错误保留宿主路径和下标。四种 JSON 配置下，24 组原先误接收的输入均被拒绝，432 份合法输出和 24 份独立统计逐字节一致，64 份既有错误的路径、消息及行列保持不变。见[嵌套回归](../flows/tests/output.rs)、[外部契约](../ci/consumer/tests/json/output.rs)和[迁移说明](release.md#halo-rules-0160-与-halo-flows-0140)。
+- [x] **P1.3 输入错误回显**　[事实校验](../src/runtime/input.rs)在格式化前分别检查类型和 ID，超过 64 个 UTF-8 字节的字段显示为 `<omitted>`。判重、计费和成功输出使用完整身份。1 MiB ID 配合 `data: null`，错误消息从 1,048,622 降至 55 字节，含规则来源的 Flow 信封从 2,097,573 降至 439 字节。14,784 组对照中，错误码、事实下标和校验顺序均保持不变。见[身份回归](../tests/input/identity.rs)、[信封回归](../ci/consumer/tests/api/input.rs)和[实测记录](history/benchmarks.md#50-p13-事实错误回显)。
+
+### P2 · 接入诊断
+
+- [x] **P2.1 重复键位置**　[文本读取器](../src/json/reader.rs)在读取第二个同名键时生成完整路径。同一对象内的 `qty` 和 `\u0071ty` 视为重名。规则与 Flow 的示例路径分别为 `rules[0].then[0].payload.qty` 和 `nodes[0].config.qty`。四种 JSON 配置共对照 6,512 组，6,336 组重复键保留原始行列和错误码，176 组语法、尾随内容及深度错误保持原结果。已有 `Value` 无法恢复被覆盖的键。见[嵌套与深度测试](../tests/input/json.rs)、[跨包信封](../ci/consumer/tests/json/duplicates.rs)和[定位契约](error-contract.md#重复键定位)。
+
+### P3 · 执行开销
+
+- [x] **P3.1 数组等值比较**　`==`、`!=` 与成员判断共用[借用比较](../src/expression/equality/list.rs)，保留已有 JSON 数组的直接比较。每侧两次引用 256 KiB 文本时，新增堆峰值从 1,049,969 降至 1,501 字节，完整执行延迟下降 2.9%。对象数组分配从 4,121 次降至 20 次，延迟下降 44.4%。四种 JSON 配置的 41,992 组对照保持决策、错误和宿主调用顺序一致。见[预算回归](../tests/functions/arrays.rs)、[类型与短路回归](../ci/consumer/tests/json/arrays.rs)和[配对实测](history/benchmarks.md#51-p31-数组等值比较)。
+- [x] **P3.2 动作拒绝前的值复制**　[赋值](../src/runtime/action/assign.rs)在目标校验、深度和更新记录计费通过后才复制并写回。[事件和命令模板](../src/runtime/template.rs)逐字段计费，插值直接读取求值结果。1 KiB 决策上限下拒绝 256 KiB 文本时，赋值新增堆峰值从 525,929 降到 1,626 字节，整字段事件从 263,770 降到 1,650 字节。成功写入仍保留独立快照。四种 JSON 配置共 242,040 组对照一致。见[目标与回调测试](../tests/quota/values.rs)、[逐字节测试](../tests/quota/identity.rs)和[配对实测](history/benchmarks.md#52-p32-动作值复制)。
+
 ## 已完成 · 0.14.0 与 0.12.0 发布后复查
 
 基线 `ab1116c`。本轮 8 项改动纳入 [`halo-rules 0.15.0` 和 `halo-flows 0.13.0`](release.md#halo-rules-0150-与-halo-flows-0130)。按输入、编译与缓存、匹配与动作、观察、Flow 调度和跨进程消费复查。优先处理单次请求的内存放大，再收紧可能丢失数据的边界。以下 JSON 复现使用独立消费工程，分别启用默认配置和高精度保序。性能项需先测量，再决定是否保留优化。

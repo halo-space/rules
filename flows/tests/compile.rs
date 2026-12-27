@@ -212,7 +212,7 @@ fn raw_utf8_limit_precedes_duplicates_and_factory_calls() {
     limits.compile.max_definition_bytes = duplicate.len();
     let error = Runner::build_with(&duplicate, &registry, limits).unwrap_err();
     assert_eq!(error.code(), Code::InvalidJson);
-    assert_eq!(error.path(), Some("$"));
+    assert_eq!(error.path(), Some("nodes[0].config.label"));
     assert!(error.message().contains("duplicate JSON object key"));
     assert_eq!(
         Runner::build_with(duplicate, &registry, limits).unwrap_err(),
@@ -233,15 +233,18 @@ fn duplicate_json_keys_are_rejected_before_factories_build() {
         (
             r#"{"id":"x","entry":"a","id":"y","nodes":[{"id":"a","kind":"test"}]}"#,
             "id",
+            "id",
         ),
         (
             r#"{"id":"x","entry":"a","nodes":[{"id":"a","kind":"test","config":{"value":1,"v\u0061lue":2}}]}"#,
             "value",
+            "nodes[0].config.value",
         ),
     ];
 
-    for (input, key) in inputs {
+    for (input, key, path) in inputs {
         let error = Runner::build(input, &registry).expect_err("duplicate key should fail");
+        assert_eq!(error.path(), Some(path));
         assert_eq!(error.code(), Code::InvalidJson);
         assert!(
             error

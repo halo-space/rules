@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 mod counts;
 mod identity;
 mod order;
+mod values;
 
 fn item(id: &str) -> Fact {
     Fact::new("order", id, json!({}))
@@ -41,10 +42,10 @@ fn actions(expr: &str) -> [(&'static str, Value); 3] {
     ]
 }
 
-fn build(limits: Limits, actions: &[Value]) -> (Engine, Arc<AtomicUsize>) {
+fn build(limits: &Limits, actions: &[Value]) -> (Engine, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let mut compiler = Compiler::with_limits(limits);
+    let mut compiler = Compiler::with_limits(*limits);
     compiler
         .register("touch", 0, move |_| {
             count.fetch_add(1, Ordering::Relaxed);

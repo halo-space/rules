@@ -36,7 +36,7 @@ fn invalid_json(error: &rules::Error) -> Error {
     } else {
         error.to_string()
     };
-    Error::new(code, format!("invalid flow JSON: {message}")).at("$")
+    Error::new(code, format!("invalid flow JSON: {message}")).at(error.path().unwrap_or("$"))
 }
 
 fn compile(value: &Value, registry: &Registry, limits: Limits) -> Result<Plan, Error> {

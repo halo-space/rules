@@ -13,7 +13,7 @@ fn counts_precede_expression_and_call_errors() {
         for (name, action) in actions(expr) {
             let mut config = limits(0);
             config.run.max_calls = 0;
-            let (engine, _) = build(config, &[action]);
+            let (engine, _) = build(&config, &[action]);
             let error = engine
                 .execute(item("a"))
                 .expect_err("count before evaluation");
@@ -35,7 +35,7 @@ fn counts_precede_target_resolution_and_envelope_sizing() {
     ] {
         let mut config = limits(0);
         config.run.max_decision_bytes = 160;
-        let (engine, _) = build(config, &[action]);
+        let (engine, _) = build(&config, &[action]);
         let error = engine
             .execute(item("a"))
             .expect_err("count before action work");
@@ -48,7 +48,7 @@ fn a_later_full_output_does_not_mask_an_earlier_error() {
     let mut config = limits(0);
     config.run.max_updates = 1;
     let (engine, _) = build(
-        config,
+        &config,
         &[
             json!({"type":"assign","target":"o.total","value":"1 / 0"}),
             json!({"type":"event","event":"priced"}),
@@ -60,7 +60,7 @@ fn a_later_full_output_does_not_mask_an_earlier_error() {
     assert!(error.message().contains("division by zero"));
 
     config.run.max_decision_bytes = 0;
-    let (engine, _) = build(config, &[json!({"type":"event","event":"priced"})]);
+    let (engine, _) = build(&config, &[json!({"type":"event","event":"priced"})]);
     let error = engine
         .execute(item("a"))
         .expect_err("matched record fails first");
@@ -104,7 +104,7 @@ fn empty_event_count_wins_before_bytes_and_later_templates() {
         json!({"type":"event","event":"next","payload":{}}),
         json!({"type":"event","event":"last","payload":{"v":"{{touch()}}"}}),
     ];
-    let (engine, _) = build(limits(2), &actions[..2]);
+    let (engine, _) = build(&limits(2), &actions[..2]);
     let decision = engine.execute(item("a")).unwrap();
     let mut bytes = serde_json::to_vec(&decision.matched[0]).unwrap().len();
     for (index, event) in decision.events.iter().enumerate() {
@@ -115,7 +115,7 @@ fn empty_event_count_wins_before_bytes_and_later_templates() {
         ] {
             let mut config = limits(count);
             config.run.max_decision_bytes = bytes - 1;
-            let (engine, calls) = build(config, &actions);
+            let (engine, calls) = build(&config, &actions);
             let mut log = Collector::new();
             let error = engine
                 .execute_with_observer(item("a"), &mut log)

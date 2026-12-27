@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 struct Calls(Arc<Mutex<Vec<Value>>>);
 
 impl Calls {
-    fn compiler(&self, limits: Limits) -> Result<Compiler, Error> {
-        let mut compiler = Compiler::with_limits(limits);
+    fn compiler(&self, limits: &Limits) -> Result<Compiler, Error> {
+        let mut compiler = Compiler::with_limits(*limits);
         let log = Arc::clone(&self.0);
         compiler.register("watch", 1, move |args| {
             log.lock().unwrap().push(args[0].clone());
@@ -49,7 +49,7 @@ fn aliases_share_one_call_per_candidate_but_independent_calls_stay_distinct() ->
     let mut limits = Limits::default();
     limits.run.max_calls = 4;
     limits.run.max_vars_bytes = 2;
-    let compiler = calls.compiler(limits)?;
+    let compiler = calls.compiler(&limits)?;
     let engine = compiler.compile(rule(
         "o.qty == 0 || (exists(last) && last == right && left == source && last == separate)",
     ))?;
@@ -75,7 +75,7 @@ fn each_action_observes_current_facts_and_shares_its_own_result() -> Result<(), 
     ]);
     let mut limits = Limits::default();
     limits.run.max_vars_bytes = 1;
-    let engine = calls.compiler(limits)?.compile(input)?;
+    let engine = calls.compiler(&limits)?.compile(input)?;
     let result = engine.execute(order("a", 2))?;
     assert_eq!(result.events[0].payload, json!({"a":2,"b":2}));
     assert_eq!(result.commands[0].args, json!({"a":3,"b":3}));
@@ -90,7 +90,7 @@ fn call_limit_points_to_the_source_and_resets_between_items() -> Result<(), Erro
     limits.run.max_calls = 1;
     limits.run.max_call_bytes = 1;
     let engine = calls
-        .compiler(limits)?
+        .compiler(&limits)?
         .compile(rule("last == right && left == source"))?;
     let mut items = engine.batch([vec![order("a", 1), order("b", 2)], vec![order("c", 3)]]);
     let error = items.next().unwrap().unwrap_err();
@@ -109,7 +109,7 @@ fn every_argument_still_counts_before_an_outer_call() -> Result<(), Error> {
     let mut limits = Limits::default();
     limits.run.max_args_bytes = 6;
     let engine = calls
-        .compiler(limits)?
+        .compiler(&limits)?
         .compile(rule("watch([last, right]) == [1, 1]"))?;
     let error = engine.execute(order("a", 1)).unwrap_err();
     assert_eq!(error.location().unwrap().path(), "argument bytes");
@@ -131,7 +131,7 @@ fn earlier_limits_win_and_an_excess_store_stops_later_calls() -> Result<(), Erro
         limits.run.max_calls = max_calls;
         limits.run.max_value_bytes = max_value;
         limits.run.max_vars_bytes = vars;
-        let engine = calls.compiler(limits)?.compile(input.clone())?;
+        let engine = calls.compiler(&limits)?.compile(input.clone())?;
         let failure = engine.execute(order("a", 1)).unwrap_err();
         assert_eq!(failure.location().unwrap().path(), resource);
         assert_eq!(

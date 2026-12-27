@@ -47,7 +47,7 @@ impl<'a, 'input: 'a> Items<'a, 'input> {
 
     pub(super) fn push(&mut self, value: Operand<'a, 'input>) -> Result<(), Error> {
         if let Kind::Array(bounds) = self.kind {
-            value.nested(bounds, 1)?;
+            value.nested(bounds.depth, 1)?;
         }
         let before = self.bytes.used();
         self.bytes.charge(&value)?;

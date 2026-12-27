@@ -1,9 +1,11 @@
-//! Measure complete list calls with input construction outside the sample.
+//! Measure complete list calls and array comparisons on prebuilt inputs.
 use std::hint::black_box;
 
 use rules::{Engine, Fact};
 use serde_json::{Value, json};
 
+#[path = "list/arrays.rs"]
+mod arrays;
 #[path = "list/literal.rs"]
 mod literal;
 
@@ -49,6 +51,10 @@ fn sample(name: &str, data: &Value, condition: &str, hits: usize) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("arrays") {
+        arrays::run();
+        return;
+    }
     for n in [4, 16_384] {
         let data = json!({"x":(1..=n).collect::<Vec<_>>()});
         for (name, condition, hits) in [

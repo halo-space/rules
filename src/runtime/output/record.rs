@@ -1,10 +1,11 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::expression::Operand;
 use crate::runtime::bindings::Refs;
 use crate::runtime::hit::Hit;
 use crate::runtime::memory::Memory;
-use crate::{Command, Error, Event, Matched};
+use crate::{Command, Error, Event, Matched, Update};
 
 /// The borrowed wire shape of `Matched`. Resolve handles before charging any bytes.
 #[derive(Serialize)]
@@ -28,6 +29,27 @@ impl From<Selection<'_>> for Matched {
         Self {
             rule_id: item.rule_id.to_owned(),
             bindings: item.bindings.into(),
+        }
+    }
+}
+
+/// Serialize in Update field order while the source fact is still borrowed.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::runtime) struct Change<'a> {
+    pub(in crate::runtime) fact_type: &'a str,
+    pub(in crate::runtime) id: &'a str,
+    pub(in crate::runtime) path: &'a str,
+    pub(in crate::runtime) value: Operand<'a, 'a>,
+}
+
+impl From<Change<'_>> for Update {
+    fn from(item: Change<'_>) -> Self {
+        Self {
+            fact_type: item.fact_type.to_owned(),
+            id: item.id.to_owned(),
+            path: item.path.to_owned(),
+            value: item.value.into_owned(),
         }
     }
 }
