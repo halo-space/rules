@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.13.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.14.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.13.0" }
+rules = { package = "halo-rules", version = "=0.14.0" }
 serde_json = "1"
 ```
 
@@ -111,7 +111,21 @@ and reject a 128th nested container. See the [order batch](examples/batch.rs).
 The engine prepares read-only `payloads` in declaration order when building
 the plan. A payload may use earlier declarations. An invalid expression or
 type fails construction with its source path. Runs share the prepared values.
-Rule-local `vars` still resolve on demand against the current facts.
+Rule-local `vars` resolve on demand against the current facts.
+
+`limits.run.max_vars_bytes` defaults to 32 MiB per
+candidate or action. It counts the compact JSON size of results owned by lazy
+variables. Borrowed fact fields and payloads add no bytes. Aliases share their
+source. An excessive store reports `variable bytes` at the source variable's
+expression. The per-value and host call limits still apply.
+
+When evaluating the next operand, the engine keeps previously
+evaluated fields borrowed, even inside array literals. To cap owned values
+waiting on the evaluation stack, set `limits.compile.max_pending_bytes`
+for static payloads and `limits.run.max_pending_bytes` for runtime expressions.
+Both default to `usize::MAX` (no extra cap). A finite cap reports
+`pending bytes` before the next operand runs. All reached arguments still
+count at their full compact JSON size.
 
 `limits.compile.max_payload_bytes` defaults to 4 MiB for the combined compact JSON
 values, excluding declaration names. It also bounds each temporary array
@@ -141,6 +155,9 @@ object data and limits during preflight or execution.
 
 The decoder preserves literal keys such as `"$serde_json::private::Number"` alongside
 high-precision numbers. It rejects duplicate business keys after unescaping.
+The decoder also requires unique binding names per match or command.
+For example, `"o"` and `"\u006f"` name the same binding. Send the original JSON to
+the typed decoder so it can detect duplicates before any key is overwritten.
 For a `serde_json::Value` field in your own record, use
 `#[serde(deserialize_with = "rules::json::field")]`. A value already converted
 by another decoder cannot recover the original object.
@@ -368,8 +385,15 @@ JSON integers. For inputs outside `i64::MIN` through `u64::MAX`, enable
 Digits lost to earlier rounding cannot be recovered. Decimals and exponent
 notation use floating-point semantics. See [integer comparisons](https://github.com/halo-space/rules/blob/main/docs/expression-language.md#整数比较).
 
-Integer literals range from `i64::MIN` through `u64::MAX`. Division returns
-a floating-point value. An `assign` target must be a writable path such as
+Integer literals range from `i64::MIN` through `u64::MAX`.
+Negation, addition, subtraction, multiplication and remainder keep
+that result range for ordinary integers. When an input exceeds that range,
+integer operands and results must fit `i128`. A nonzero integer remainder
+has the dividend's sign. Division and mixed floating operations require
+lossless conversion of integer inputs to `f64`. Floating results can round.
+See [arithmetic](https://github.com/halo-space/rules/blob/main/docs/expression-language.md#字面量与算术).
+
+An `assign` target must be a writable path such as
 `order.items[0]['unit-price']`. Only plain identifiers can follow a dot.
 
 Each `assign` produces an `Update` in `decision.updates`. Each `invoke` renders

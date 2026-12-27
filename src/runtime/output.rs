@@ -4,10 +4,11 @@ use crate::model::{Matched, Plan};
 use crate::size::Budget;
 use crate::{Command, Decision, Error, Event, Fact, Stats, Update};
 
+mod actions;
 mod record;
 mod slot;
+pub(super) use actions::Actions;
 pub(super) use record::Selection;
-use slot::Slot;
 
 /// Collect complete results. Counts are derived from committed items at finish.
 pub(super) struct Output<'a> {
@@ -31,41 +32,19 @@ impl<'a> Output<'a> {
         }
     }
 
-    pub(super) fn selected(&mut self, item: Selection<'_>) -> Result<(), Error> {
-        Slot::new(
-            &mut self.matched,
-            &mut self.staged,
-            usize::MAX,
-            "selected hits",
-        )?
-        .commit(item)
-    }
-
-    pub(super) fn update(&mut self) -> Result<Slot<'_, Update>, Error> {
-        Slot::new(
-            &mut self.updates,
-            &mut self.staged,
-            self.limits.max_updates,
-            "updates",
-        )
-    }
-
-    pub(super) fn event(&mut self) -> Result<Slot<'_, Event>, Error> {
-        Slot::new(
-            &mut self.events,
-            &mut self.staged,
-            self.limits.max_events,
-            "events",
-        )
-    }
-
-    pub(super) fn command(&mut self) -> Result<Slot<'_, Command>, Error> {
-        Slot::new(
-            &mut self.commands,
-            &mut self.staged,
-            self.limits.max_commands,
-            "commands",
-        )
+    /// Bind action output to this one admitted hit. The record owns its
+    /// identities, so assignments can still borrow the live memory mutably.
+    pub(super) fn select(&mut self, item: Selection<'_>) -> Result<Actions<'_>, Error> {
+        slot::check(self.matched.len(), usize::MAX, "selected hits")?;
+        self.staged.charge(&item)?;
+        Ok(Actions {
+            matched: self.matched.push_mut(item.into()),
+            events: &mut self.events,
+            updates: &mut self.updates,
+            commands: &mut self.commands,
+            staged: &mut self.staged,
+            limits: self.limits,
+        })
     }
 
     pub(super) fn finish(

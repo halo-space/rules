@@ -21,14 +21,6 @@ impl<'a> Selection<'a> {
             bindings: Refs::new(hit, memory)?,
         })
     }
-
-    pub(in crate::runtime) fn invoke(self, name: &'a str) -> Invoke<'a> {
-        Invoke {
-            name,
-            args: Value::Object(Map::new()),
-            selection: self,
-        }
-    }
 }
 
 impl From<Selection<'_>> for Matched {
@@ -40,12 +32,24 @@ impl From<Selection<'_>> for Matched {
     }
 }
 
+/// Borrow only the identity of this hit. The command owns a separate map
+/// once its complete wire representation has passed the byte check.
 #[derive(Serialize)]
 pub(in crate::runtime) struct Invoke<'a> {
     name: &'a str,
     pub(in crate::runtime) args: Value,
     #[serde(flatten)]
-    selection: Selection<'a>,
+    matched: &'a Matched,
+}
+
+impl<'a> Invoke<'a> {
+    pub(super) fn new(name: &'a str, matched: &'a Matched) -> Self {
+        Self {
+            name,
+            args: Value::Object(Map::new()),
+            matched,
+        }
+    }
 }
 
 impl From<Invoke<'_>> for Command {
@@ -53,8 +57,8 @@ impl From<Invoke<'_>> for Command {
         Self {
             name: item.name.to_owned(),
             args: item.args,
-            rule_id: item.selection.rule_id.to_owned(),
-            bindings: item.selection.bindings.into(),
+            rule_id: item.matched.rule_id.clone(),
+            bindings: item.matched.bindings.clone(),
         }
     }
 }

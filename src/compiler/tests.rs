@@ -218,3 +218,41 @@ fn does_not_extract_lookup_after_an_alpha_predicate() {
     ));
     assert_eq!(condition.lookups.len(), 0);
 }
+
+#[test]
+fn only_identical_oriented_pairs_share_a_lookup() {
+    let condition = parse_condition(
+        Some(
+            "b.k == a.k && b.g == a.g && a.k == b.k && b.k == t.k && b.k == a.g && \
+              b.g == a.k && b.k == a.k && b.x > 0 && b.last == a.last",
+        ),
+        "b",
+        &HashSet::from(["a", "t"]),
+        "rule",
+        &Limits::default(),
+    )
+    .expect("valid equalities")
+    .expect("condition");
+    let columns: Vec<_> = condition
+        .lookups
+        .iter()
+        .map(|lookup| {
+            (
+                lookup.current[0].as_str(),
+                lookup.binding.as_str(),
+                lookup.previous[0].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("k", "a", "k"),
+            ("g", "a", "g"),
+            ("k", "t", "k"),
+            ("k", "a", "g"),
+            ("g", "a", "k"),
+        ]
+    );
+    assert_eq!(condition.predicates.len(), 9);
+}

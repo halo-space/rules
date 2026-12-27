@@ -20,7 +20,12 @@ fn item(kind: &str, id: &str, key: &Value) -> Fact {
 
 #[test]
 fn single_and_composite_keys_preserve_exact_hits_and_visit_budgets() {
-    for suffix in ["", " && b.group == a.group"] {
+    for suffix in [
+        "",
+        " && a.key == b.key",
+        " && b.group == a.group",
+        " && b.group == a.group && a.key == b.key && b.key == a.data.key",
+    ] {
         let mut limits = Limits::default();
         // Three prefixes, four indexed candidates and four actual matches.
         limits.run.max_visits = 11;

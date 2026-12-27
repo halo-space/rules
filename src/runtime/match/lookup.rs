@@ -3,29 +3,35 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::{Row, budget::Budget};
-use crate::Error;
 use crate::expression::Bounds;
 use crate::model::compiled::Lookup;
 use crate::runtime::memory::{FactHandle, Memory};
+use crate::{Error, Fact};
 
 mod key;
 mod probe;
+mod shape;
+mod table;
 use key::{Key, Kind};
 use probe::Probe;
+use table::Table;
 
 pub(super) struct Index<'a> {
-    fields: &'a [Lookup],
     memory: &'a Memory,
     bounds: Bounds,
     state: State<'a>,
-    probe: Probe<'a>,
 }
 
 enum State<'a> {
     Empty,
-    Ready {
-        shape: Parts<Kind>,
-        buckets: HashMap<Parts<Key<'a>>, Vec<FactHandle>>,
+    Single {
+        field: &'a Lookup,
+        kind: Kind,
+        buckets: HashMap<Key<'a>, Vec<FactHandle>>,
+    },
+    Composite {
+        table: Table<'a>,
+        probe: Probe<'a>,
     },
 }
 
@@ -41,11 +47,9 @@ impl<'a> Index<'a> {
             return Ok(None);
         }
         let mut index = Self {
-            fields,
             memory,
             bounds,
             state: State::Empty,
-            probe: Probe::new(),
         };
         let Some((&first, rest)) = candidates.split_first() else {
             return Ok(Some(index));
@@ -55,89 +59,86 @@ impl<'a> Index<'a> {
             return Ok(None);
         }
         budget.visit_candidate()?;
-        let Some(key) = index.candidate(first) else {
+        let Some(state) = memory
+            .fact(first)
+            .and_then(|fact| State::first(fields, fact, first, bounds))
+        else {
             return Ok(None);
         };
-        let shape = key.shape();
-        let mut buckets: HashMap<_, Vec<_>> = HashMap::new();
-        buckets.entry(key).or_default().push(first);
-
+        index.state = state;
         for &handle in rest {
             budget.visit_candidate()?;
-            let Some(key) = index.candidate(handle) else {
+            let Some(fact) = memory.fact(handle) else {
                 return Ok(None);
             };
-            if !key.matches(&shape) {
+            if index.state.insert(fact, handle, bounds).is_none() {
                 return Ok(None);
             }
-            buckets.entry(key).or_default().push(handle);
         }
-        index.state = State::Ready { shape, buckets };
         Ok(Some(index))
-    }
-
-    fn candidate(&self, handle: FactHandle) -> Option<Parts<Key<'a>>> {
-        let fact = self.memory.fact(handle)?;
-        Parts::read(self.fields, |field| {
-            Key::read(fact, &field.current, self.bounds)
-        })
     }
 
     /// None requests the ordered scan. An empty slice is a proven miss.
     pub(super) fn candidates(&mut self, prefix: &Row<'a>) -> Option<&[FactHandle]> {
-        match &self.state {
+        match &mut self.state {
             State::Empty => Some(&[]),
-            State::Ready { shape, buckets } => {
-                let key = self
-                    .probe
-                    .read(prefix, self.fields, self.memory, self.bounds)?;
-                if !key.matches(shape) {
+            State::Single {
+                field,
+                kind,
+                buckets,
+            } => {
+                let fact = self.memory.fact(prefix.get(&field.binding)?)?;
+                let key = Key::read(fact, &field.previous, self.bounds)?;
+                if key.kind() != *kind {
                     return None;
                 }
-                Some(buckets.get(key).map(Vec::as_slice).unwrap_or_default())
+                Some(buckets.get(&key).map(Vec::as_slice).unwrap_or_default())
+            }
+            State::Composite { table, probe } => {
+                let facts = probe.bind(prefix, table.fields(), self.memory)?;
+                table.find(facts)
             }
         }
     }
 }
 
-/// Keep the common single-field key and its shape inline.
-#[derive(Debug, PartialEq, Eq, Hash)]
-enum Parts<T> {
-    One(T),
-    Many(Vec<T>),
-}
-
-impl<'a> Parts<Key<'a>> {
-    fn read(fields: &[Lookup], mut read: impl FnMut(&Lookup) -> Option<Key<'a>>) -> Option<Self> {
-        match fields {
-            [] => None,
-            [field] => read(field).map(Self::One),
-            _ => fields
-                .iter()
-                .map(read)
-                .collect::<Option<Vec<_>>>()
-                .map(Self::Many),
+impl<'a> State<'a> {
+    fn first(
+        fields: &'a [Lookup],
+        fact: &'a Fact,
+        handle: FactHandle,
+        bounds: Bounds,
+    ) -> Option<Self> {
+        if let [field] = fields {
+            let key = Key::read(fact, &field.current, bounds)?;
+            return Some(Self::Single {
+                field,
+                kind: key.kind(),
+                buckets: HashMap::from([(key, vec![handle])]),
+            });
         }
+        Some(Self::Composite {
+            table: Table::new(fields, fact, handle, bounds)?,
+            probe: Probe::default(),
+        })
     }
 
-    fn shape(&self) -> Parts<Kind> {
+    fn insert(&mut self, fact: &'a Fact, handle: FactHandle, bounds: Bounds) -> Option<()> {
         match self {
-            Self::One(key) => Parts::One(key.kind()),
-            Self::Many(keys) => Parts::Many(keys.iter().map(Key::kind).collect()),
-        }
-    }
-
-    fn matches(&self, shape: &Parts<Kind>) -> bool {
-        match (self, shape) {
-            (Self::One(key), Parts::One(kind)) => key.kind() == *kind,
-            (Self::Many(keys), Parts::Many(kinds)) => {
-                keys.len() == kinds.len()
-                    && keys
-                        .iter()
-                        .zip(kinds)
-                        .all(|(key, kind)| key.kind() == *kind)
+            Self::Empty => None,
+            Self::Single {
+                field,
+                kind,
+                buckets,
+            } => {
+                let key = Key::read(fact, &field.current, bounds)?;
+                if key.kind() != *kind {
+                    return None;
+                }
+                buckets.entry(key).or_default().push(handle);
+                Some(())
             }
-            (Self::One(_), Parts::Many(_)) | (Self::Many(_), Parts::One(_)) => false,
+            Self::Composite { table, .. } => table.insert(fact, handle),
         }
     }
 }

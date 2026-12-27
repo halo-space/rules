@@ -34,7 +34,10 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
         json!([{"type":kind,"as":"z"},{"type":kind,"as":"a10"},{"type":kind,"as":"a1"}]),
     ] {
         let rule = json!({"schemaVersion":"1.0","id":"test","rules":[{
-            "id":id,"when":when,"then":[{"type":"invoke","name":"send\n\""}]
+            "id":id,"when":when,"then":[
+                {"type":"invoke","name":"send\n\""},
+                {"type":"invoke","name":"next\\界","args":{}}
+            ]
         }]});
         let engine = |bytes| {
             let mut limits = Limits::default();
@@ -49,6 +52,8 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
         serde_json::to_writer(&mut writes, record).unwrap();
         let selected = *writes.0.last().unwrap();
         serde_json::to_writer(&mut writes, command).unwrap();
+        let first = *writes.0.last().unwrap();
+        serde_json::to_writer(&mut writes, &decision.commands[1]).unwrap();
         let mut start = 0;
         for end in writes.0 {
             for limit in start..end {
@@ -56,7 +61,13 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
                 assert_eq!(error.rule_id(), Some(id));
                 assert_eq!(
                     error.path(),
-                    (limit >= selected).then_some("rules[0].then[0]")
+                    if limit < selected {
+                        None
+                    } else if limit < first {
+                        Some("rules[0].then[0]")
+                    } else {
+                        Some("rules[0].then[1]")
+                    }
                 );
                 assert_eq!(error.location().unwrap().path(), "decision bytes");
                 assert_eq!(
@@ -67,7 +78,7 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
             start = end;
         }
 
-        // Both staged records fit exactly. Only the final framing should fail.
+        // All staged records fit exactly. Only the final framing should fail.
         let mut log = Collector::new();
         let error = engine(start)
             .execute_with_observer(fact(), &mut log)
@@ -78,7 +89,14 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
             [
                 Event::Start { .. },
                 Event::Hit { .. },
-                Event::Action { .. },
+                Event::Action {
+                    action_index: 0,
+                    ..
+                },
+                Event::Action {
+                    action_index: 1,
+                    ..
+                },
                 Event::Error { .. }
             ]
         ));
@@ -174,6 +192,48 @@ fn command_count_then_identity_precede_argument_evaluation() {
         assert!(matches!(
             log.events(),
             [Event::Start { .. }, Event::Hit { .. }, Event::Error { .. }]
+        ));
+    }
+}
+
+#[test]
+fn the_second_command_pays_for_its_identity_before_calling_the_host() {
+    let actions = [
+        json!({"type":"invoke","name":"start"}),
+        json!({"type":"invoke","name":"finish","args":{"qty":"{{touch()}}"}}),
+    ];
+    let (engine, _) = build(limits(2), &actions);
+    let mut result = engine.execute(item("item")).unwrap();
+    result.commands[1].args = json!({});
+    let bytes = serde_json::to_vec(&result.matched[0]).unwrap().len()
+        + result
+            .commands
+            .iter()
+            .map(|c| serde_json::to_vec(c).unwrap().len())
+            .sum::<usize>();
+
+    for (count, resource) in [(1, "commands"), (2, "decision bytes")] {
+        let mut limits = limits(count);
+        limits.run.max_decision_bytes = bytes - 1;
+        let (engine, calls) = build(limits, &actions);
+        let mut log = Collector::new();
+        let error = engine
+            .execute_with_observer(item("item"), &mut log)
+            .unwrap_err();
+        assert_eq!(error.path(), Some("rules[0].then[1]"));
+        assert_eq!(error.location().unwrap().path(), resource);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert!(matches!(
+            log.events(),
+            [
+                Event::Start { .. },
+                Event::Hit { .. },
+                Event::Action {
+                    action_index: 0,
+                    ..
+                },
+                Event::Error { .. }
+            ]
         ));
     }
 }

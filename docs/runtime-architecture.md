@@ -21,7 +21,7 @@
 
 | 范围 | 用途 |
 |---|---|
-| [规则库](../Cargo.toml) | `blake3` 计算缓存键，`hashlink` 维护访问顺序，`chrono` 解析带偏移的时间。可选 `tracing` 只启用事件所需的 `std` |
+| [规则库](../Cargo.toml) | `blake3` 计算缓存键，`hashlink` 维护访问顺序，`hashbrown` 为复合索引提供可自定义相等检查的桶表，`chrono` 解析带偏移的时间。可选 `tracing` 只启用事件所需的 `std` |
 | [Flow](../flows/Cargo.toml) | `event-listener` 负责取消唤醒。`futures-util` 启用 `alloc` 支持并发分支和有序批次。执行器由宿主提供 |
 | 测试、示例和[基准](benchmarks.md) | `pollster` 驱动简单任务。需要异步计时的调度基准使用 Tokio 的 `rt` 和 `time` |
 | [外部消费者](../ci/consumer/Cargo.toml)与[资源测量](../ci/resource-bench/Cargo.toml) | 两个独立、禁止发布的宿主工程分别验证接入契约和资源用量。各自声明依赖，避免继承待验证的工作区配置 |
@@ -34,7 +34,11 @@
 
 [`json::field`](../src/json/reader.rs) 负责在 Serde 读取一个字段时区分字面键和数字令牌。它与定义解码复用同一个读取器，保留业务对象的成员和数字类型。定义入口另外负责字节上限、深度和排序。执行入口负责运行预算。
 
-规则在 `Fact`、`Event`、`Update` 和 `Command` 的业务字段上使用该回调，`Decision` 直接组合这些类型。Flow 的[消息](../flows/src/message.rs)直接读取 payload，[字段表](../flows/src/fields.rs)逐项读取元数据和变量并判重。[完成记录](../flows/src/output/completion.rs)直接从原始解码器读取 `Message`，即使 `type` 排在消息之后也能识别真实的高精度数字。若先把整条记录缓存为无类型的 Serde 数据，字面键和数字令牌会变得无法区分。
+规则在 `Fact`、`Event`、`Update` 和 `Command` 的业务字段上使用该回调，`Decision` 直接组合这些类型。
+
+Flow 的[消息读取器](../flows/src/message/wire.rs)只接收对象，将原始映射交给 [`Parts`](../flows/src/message.rs) 检查两个必填字段并拒绝额外字段。`payload` 交给 `json::field`，[字段表](../flows/src/fields.rs)逐项读取元数据和变量并判重。业务对象的键名保持自由。[完成记录](../flows/src/output/completion.rs)直接从原始解码器读取 `Message`，即使 `type` 排在消息之后也能识别真实的高精度数字。若先把整条记录缓存为无类型的 Serde 数据，字面键和数字令牌会变得无法区分。
+
+[绑定解码](../src/model/bindings.rs)只负责 `Matched` 和 `Command` 的事实引用表。读取每个键时在目标 `BTreeMap` 定位条目，重名立即报错，空位在 `FactRef` 解码成功后写入。判重在 Serde 的键回调内完成，路径追踪器能保留解转义后的名字。序列化仍由原记录和有序表负责。
 
 ## 规则编译
 
@@ -108,19 +112,23 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [变量表](../src/model/compiled/vars.rs)在可见性检查后按声明顺序为源表达式编号。`b = a` 这类只引用前序变量名的声明直接复用源编号，多级引用在编译时一次解析。计划只保存声明、名字索引和源位置，`inspect` 仍列出每个声明和直接依赖。
 
-[求值槽](../src/expression/slots.rs)按独立源表达式分配。作用域将值和写入顺序放在同一块存储中。第一次成功写入时记下源槽号，重复读取和别名访问共用一份结果。被短路跳过或求值失败的表达式没有写入记录。独立声明的函数调用分别求值，即使函数名和实参相同也不会合并。
+[求值槽](../src/expression/slots.rs)负责按源编号查找变量、检查留存额度并交给[结果存储](../src/expression/slots/values.rs)写入。建立作用域、查询名字、等待依赖和短路跳过都无需分配结果表。第一个成功写入的结果直接留在作用域内，可以对应任意编号的源。重复读取和别名共用已有结果。独立声明的函数调用分别求值，即使函数名和实参相同也不会合并。
 
-切换候选时，空记录直接返回，只计算部分变量时按记录的槽号释放，全部计算过时连续重置整块存储。设源槽数为 `n`，已写入的不同槽数为 `k`，切换时访问 `k` 个结果，另计 JSON 自身的释放成本。新前缀或动作仍独立建立作用域，槽表的创建和最终释放仍与 `n` 有关。见[重置测试](../src/expression/slots/tests.rs)、[调用与首错](../tests/functions/aliases/switch.rs)和[切换测量](benchmarks.md#候选切换)。
+源数不超过 8 时，第二次写入不同源才建立按编号查找的表。源数超过 8 时，第 2 至第 8 个结果共用一张按写入顺序查找的小表，第 9 个结果才触发按全部源编号分配的索引表。先前的值仍留在原处，等待求值的操作数可以继续借用。阈值仅用于内部存储。
 
-[路径读取](../src/expression/path.rs)保留字段和下标所指向的值的来源。[操作数](../src/expression/operand.rs)区分不可变输入、临时引用和自有值。变量槽可以借用事实数据或静态 `payloads` 中已有的 JSON 值，包括经其他借用变量访问的子字段。相同路径的独立声明各自按需检查，槽中只保存对输入的引用。见[字段借用测量](benchmarks.md#变量字段借用)。
+切换候选时清除已写入的值和留存计费，同一前缀内复用已经申请的空间。重置成本随写入的不同源数增长，另计 JSON 自身的释放成本。只有实际建立大表后，表的初始化和最终释放才与全部源数有关。每个新前缀和每条动作都有独立作用域。见[存储测试](../src/expression/slots/values/tests.rs)、[调用与首错](../tests/functions/aliases/storage.rs)、[分配测量](benchmarks.md#变量槽分配)和[候选切换](benchmarks.md#候选切换)。
+
+[路径读取](../src/expression/path.rs)保留字段和下标所指向的值的来源。[操作数](../src/expression/operand.rs)区分不可变输入、局部引用、借用文本、自有 JSON 和已求出各元素的数组。变量槽可以借用事实数据或静态 `payloads` 中已有的 JSON 值，包括经其他借用变量访问的子字段。相同路径的独立声明各自按需检查，槽中只保存对输入的引用。见[字段借用测量](benchmarks.md#变量字段借用)。
 
 [求值器](../src/expression/eval.rs)将计算结果移入源槽。若结果指向作用域内的临时值，例如另一个槽所拥有的数组元素，写入时复制该值，槽之间不互相借用。事实根对象、`id` 和 `type` 仍按需构造为 JSON 值。返回结果时取得值的所有权。
 
-[参数收集](../src/expression/items.rs)在每次调用内保存操作数。列表、字符串和日期等只读内置函数借用已有值，临时结果由本次调用持有，返回后不保留引用。构造数组和调用宿主仍收集连续的 `Value`，宿主签名保持 `&[Value]`。[阶段预算](../src/expression/budget.rs)在宿主调用前检查次数，调用成功后检查返回值。各类函数共用[参数字节和结果限制](expression-language.md#求值预算)。见[列表测量](benchmarks.md#内置列表函数)。
+[变量槽](../src/expression/slots.rs)独立维护[自有结果总额度](expression-language.md#变量留存)。单值求值成功后，借用输入直接入槽，自有值和需复制的局部引用先检查额度。失败不发布结果，也不改变已用额度。切换候选时随已写入的槽一起重置。函数调用和返回值的累计仍属于整次执行。
+
+[参数收集](../src/expression/items.rs)按源码顺序检查深度和完整紧凑编码，记录已求出的操作数。表达式数组中的字段可继续借用。[列表函数](../src/expression/builtins/list.rs)能直接访问已收集的元素，`string.trim` 可借用原字符串的切片。执行宿主函数时先检查调用次数，再将操作数转换成连续的 `Value`，签名保持 `&[Value]`。[阶段预算](../src/expression/budget.rs)在宿主调用前检查次数，调用成功后检查返回值。各类函数共用[参数字节和结果限制](expression-language.md#求值预算)。见[列表测量](benchmarks.md#内置列表函数)。
 
 [作用域](../src/expression/scope.rs)最多记录一份已通过[单值检查](../src/expression/bounds.rs)的不可变数组引用。路径直接或经变量指向同一输入数组时才复用检查。准备阶段可修改的值和变量槽持有的自有数组均不进入记录。该引用随作用域释放，计划和缓存不保存检查状态。比较结果、函数调用和容器计费仍逐次处理。
 
-[求值栈](../src/expression/eval/stack.rs)就地保存首个待处理操作，嵌套操作按需扩展。求值器迭代处理长变量链，失败时从栈顶回溯到最近的变量声明。见[归因测试](../tests/diagnostics.rs)和[长链测试](../tests/vars.rs)。
+[求值栈](../src/expression/eval/stack.rs)独立检查[等待中的操作数](expression-language.md#等待中的操作数)。启用上限时，每个栈帧记录到该层的在用总额，弹出后直接恢复外层总额。重新压入一个参数组时只使用当前累计值。求值栈就地保存首个待处理操作，嵌套操作按需扩展。求值器迭代处理长变量链，失败时从栈顶回溯到最近的变量声明。见[归因测试](../tests/diagnostics.rs)和[长链测试](../tests/vars.rs)。
 
 ### 匹配模块
 
@@ -146,7 +154,11 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 ### 关联缓存
 
-[索引探测](../src/runtime/match/lookup/probe.rs)只读取当前前缀的事实句柄和关联字段。单键按名字沿绑定行查找。复合键涉及宽前缀时，同一模式的每一行都按相同顺序绑定名字。首次探测建立名字到列位置的对应关系，后续探测按保存的列号读取本行句柄并核对名字。键按条件声明顺序构造。行缓冲和复合键空间在本次索引内复用，每次探测重新填入数据。
+[编译器](../src/compiler/condition/lookup.rs)把等式统一成当前路径、前序绑定名和前序路径。只合并这三项都相同的索引描述，保留首次出现的顺序。遇到首个无法索引的条件就停止提取。所有谓词仍按声明顺序保留，交换等号两侧不改变索引身份。
+
+单列沿用标量键。[复合键](../src/runtime/match/lookup/shape.rs)按候选路径逐列计算哈希，每个不同的当前路径只贡献一次。即使多个等式共用同一当前路径，也逐个核对前序操作数的类型和字节预算。[索引探测](../src/runtime/match/lookup/probe.rs)首次遇到宽前缀时记录绑定名的位置，之后逐行核对名字并重新填入事实引用。
+
+[桶表](../src/runtime/match/lookup/table.rs)仅保存哈希、代表事实的引用和按输入顺序排列的句柄。追加候选或查询前缀时，哈希相同还要从不可变事实逐列复核精确相等。建桶和查询过程中只临时生成当前比较所需的数字键。桶的留存空间随候选和桶的数量增长，列信息与探测缓冲按本阶段的宽度分配。见[冲突测试](../src/runtime/match/lookup/table/tests.rs)、[回退与首错](../tests/lookup/keys.rs)和[空间测量](benchmarks.md#复合索引键)。
 
 [候选选择](../src/runtime/match/lookup.rs)返回空切片时，该前缀没有可检查的候选，因此跳过作用域和变量槽分配。返回 `None` 时按原候选顺序回退。索引只用于 `one`，`exists` 和 `not` 仍从头扫描到首个见证。候选列表为空时，只有 `not` 保留前缀。见[边界测试](../tests/lookup/miss.rs)和[成本对照](benchmarks.md#关联未命中)。
 
@@ -158,7 +170,9 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [数值键](../src/expression/number.rs)统一表示比较和索引使用的数值。`i128` 范围内的整数直接保存，更长的整数保留带符号的十进制数字，按符号、位数和数字顺序比较。有限浮点数若恰好表示整数，就使用该整数的键。带小数部分的浮点数保留其位表示。比较整数与非整数时，通过浮点值的向下取整结果确定顺序。
 
-[等值与成员判断](../src/expression/equality.rs)、[大小比较](../src/expression/compare.rs)和[关联键](../src/runtime/match/lookup/key.rs)共用该表示。索引在生成键之前按原始 JSON 检查额度，无法生成键时回退扫描。[算术](../src/expression/arithmetic.rs)单独处理操作数、溢出和除法，范围见[表达式契约](expression-language.md#整数比较)。
+[等值与成员判断](../src/expression/equality.rs)、[大小比较](../src/expression/compare.rs)和[关联键](../src/runtime/match/lookup/key.rs)共用该表示。索引在生成键之前按原始 JSON 检查额度，无法生成键时回退扫描。
+
+[算术分派](../src/expression/arithmetic.rs)检查类型并处理除法和浮点运算。[整数运算](../src/expression/arithmetic/integer.rs)在 `i128` 内检查溢出，按当前操作数区分常规结果范围和扩展范围。转成浮点前，先计算整数从最高到最低有效位所占的位数，超过 53 位就报错。比较和关联保留的更长数字仍可直接比较。见[算术边界](expression-language.md#字面量与算术)。
 
 ### 匹配错误定位
 
@@ -170,11 +184,13 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 四种[命中策略](rule-ir-schema.md#命中策略)都在匹配成功后执行。匹配错误和命中上限优先于策略冲突。策略选择成功后才通知观察器、执行动作。见[顺序与错误回归](../tests/policy.rs)。
 
-每条选中命中在执行自己的动作前单独计费。[绑定引用](../src/runtime/bindings/refs.rs)先解析句柄，多个绑定按名称排序，保证与公开结果的有序映射一致。[借用记录](../src/runtime/output/record.rs)按原字段顺序编码。命中和命令通过[字节检查](../src/runtime/output/slot.rs)后才复制事实类型和 ID。相同身份出现多次仍逐次计费。提前检查后续命中可能掩盖当前动作的错误，因此只在轮到该条记录时检查。
+每个选中命中在执行自己的动作前单独计费。[绑定引用](../src/runtime/bindings/refs.rs)只解析一次句柄，多个绑定按名称排序。[输出收集器](../src/runtime/output.rs)按公开字段顺序计量这条记录，通过后才复制事实类型和 ID，生成 `Matched`。后续命中按执行顺序检查，保留当前动作的错误优先级。
 
-[动作执行](../src/runtime/action.rs)先向 `Output` 申请本次动作对应的 `Slot`。名额可用时才创建作用域、求值或渲染。每个 `Slot` 独占借用对应的结果集合，最多提交一条记录。若提交前失败，集合长度和累计字节数保持不变。详见[动作名额](rule-ir-schema.md#动作名额)。
+[动作执行](../src/runtime/action.rs)通过当前命中的 [Actions](../src/runtime/output/actions.rs) 申请对应的 [Slot](../src/runtime/output/slot.rs)。名额可用时才创建作用域、求值或渲染。每个 `Slot` 独占借用对应的结果集合，最多提交一条记录。若提交前失败，集合长度和累计字节数保持不变。详见[动作名额](rule-ir-schema.md#动作名额)。
 
-`invoke` 在名额检查后用预算副本预检空参数命令，包含全部绑定身份。空间足够时才渲染参数，最终只向累计预算提交一次完整命令。完成所有动作后仍校验包含事实、统计和外层结构的完整决策。见[身份计费回归](../tests/quota/identity.rs)。
+`invoke` 借用当前 `Matched` 的规则 ID 和有序绑定表。[命令记录](../src/runtime/output/record.rs)按 `name`、`args`、`ruleId`、`bindings` 编码。`assign` 只更新事实的 `data`，因此身份保持不变。每次渲染参数都从当前事实创建独立作用域，同一规则的其他命中也各自持有绑定。见[更新与顺序回归](../tests/commands.rs)。
+
+参数非空时，先用预算副本预检含全部绑定的空参数命令，空间足够才渲染。省略 `args` 或传入 `{}` 时直接提交空参数命令。每条完整命令都按编码顺序独立计费，通过后才复制绑定。完成所有动作后仍校验包含事实、统计和外层结构的完整决策。见[身份计费回归](../tests/quota/identity.rs)。
 
 静态值借自计划，变量按需求值，后续动作能看到先前的写入。失败时不交付部分决策。
 

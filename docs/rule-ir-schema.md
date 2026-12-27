@@ -151,6 +151,8 @@
 
 [Decision](../src/model/decision.rs)只在完整执行成功后返回。`id` 和 `version` 来自规则集，省略的业务版本在输出中为 `null`。`matched` 只含选中的 `ruleId` 和 `bindings`，绑定值是 `{type, id}` 引用。`events`、`updates`、`commands` 保留各自的执行顺序。`facts` 按原输入顺序给出最终数据。
 
+每条命中或命令的 `bindings` 独立按名称排序输出。绑定名区分大小写，JSON 解转义后同一对象内禁止重名。引用字段依次为 `type`、`id`。见[运行数据往返](api.md#运行数据往返)。
+
 [Stats](../src/stats.rs) 的 `rules` 和 `patterns` 统计启用规则及其声明的模式数。`visits` 统计候选访问，`bindings` 累加已执行模式的输出，包含中间绑定。`hits` 和 `selected` 分别计入筛选前后的命中数。`actions` 为 `events`、`commands`、`updates` 三个计数之和。详细步骤见[诊断入口](api.md#诊断入口)。
 
 失败通过 `Result` 返回错误，不返回部分决策。完整枚举见[规则错误码](../src/error/code.rs)，诊断和跨进程传输见[错误与控制](error-contract.md)。

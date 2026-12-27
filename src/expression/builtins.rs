@@ -2,17 +2,24 @@ use chrono::DateTime;
 use serde_json::{Number, Value};
 
 use super::ast::Builtin;
-use super::equality;
+use super::bounds::Bounds;
 use super::operand::Operand;
-use super::value::{eval_error, type_name};
+use super::value::eval_error;
 use crate::Error;
+
+mod list;
 
 type Args<'a> = [Operand<'a, 'a>];
 
-pub(super) fn call(function: Builtin, args: &Args<'_>) -> Result<Value, Error> {
+pub(super) fn call<'a, 'input: 'a>(
+    function: Builtin,
+    values: Vec<Operand<'a, 'input>>,
+    bounds: Bounds,
+) -> Result<Operand<'a, 'input>, Error> {
     let name = function.name();
+    let args = values.as_slice();
     require_arity(name, args, function.arity())?;
-    match function {
+    let result = match function {
         Builtin::StringContains => string_binary(name, args, |value, part| value.contains(part)),
         Builtin::StringStartsWith => {
             string_binary(name, args, |value, prefix| value.starts_with(prefix))
@@ -27,28 +34,36 @@ pub(super) fn call(function: Builtin, args: &Args<'_>) -> Result<Value, Error> {
         Builtin::StringUpper => {
             string_map(name, args, |value| Ok(Value::String(value.to_uppercase())))
         }
-        Builtin::StringTrim => string_map(name, args, |value| {
-            Ok(Value::String(value.trim().to_owned()))
-        }),
-        Builtin::ListContains => Ok(Value::Bool(equality::contains(
-            list(name, &args[0])?,
-            &args[1],
-        )?)),
-        Builtin::ListLength => count(list(name, &args[0])?.len()),
+        Builtin::StringTrim => return trim(name, &args[0], bounds),
+        Builtin::ListContains => list::contains(name, values),
+        Builtin::ListLength => list::length(name, &args[0]),
         Builtin::DateBefore => date_binary(name, args, std::cmp::Ordering::is_lt),
         Builtin::DateAfter => date_binary(name, args, std::cmp::Ordering::is_gt),
         Builtin::DateBetween => date_between(name, args),
         Builtin::Exists | Builtin::IsMissing | Builtin::IsNull => {
             unreachable!("presence builtins require path-aware evaluation")
         }
-    }
+    }?;
+    bounds.checked(result).map(Operand::Owned)
 }
 
-fn list<'a>(name: &str, value: &'a Value) -> Result<&'a [Value], Error> {
-    match value {
-        Value::Array(items) => Ok(items),
-        _ => Err(type_error(name, "array", value)),
-    }
+fn trim<'a, 'input: 'a>(
+    name: &str,
+    value: &Operand<'a, 'input>,
+    bounds: Bounds,
+) -> Result<Operand<'a, 'input>, Error> {
+    let text = match value {
+        Operand::Local(Value::String(text)) | Operand::Input(Value::String(text)) => text.trim(),
+        Operand::Text(text) => text.trim(),
+        Operand::Owned(Value::String(text)) => {
+            let trimmed = text.trim();
+            bounds.text(trimmed)?;
+            return Ok(Operand::Owned(Value::String(trimmed.to_owned())));
+        }
+        _ => return Err(type_error(name, "string", value)),
+    };
+    bounds.text(text)?;
+    Ok(Operand::Text(text))
 }
 
 fn string_binary(
@@ -87,18 +102,22 @@ fn date_between(name: &str, args: &Args<'_>) -> Result<Value, Error> {
     Ok(Value::Bool(start <= value && value <= end))
 }
 
-fn date(name: &str, value: &Value) -> Result<DateTime<chrono::FixedOffset>, Error> {
+fn date(name: &str, value: &Operand<'_, '_>) -> Result<DateTime<chrono::FixedOffset>, Error> {
     DateTime::parse_from_rfc3339(string(name, value)?)
         .map_err(|_| eval_error(format!("function `{name}` requires RFC 3339 timestamps")))
 }
 
-fn string<'a>(name: &str, value: &'a Value) -> Result<&'a str, Error> {
-    value
-        .as_str()
-        .ok_or_else(|| type_error(name, "string", value))
+fn string<'a>(name: &str, value: &'a Operand<'a, 'a>) -> Result<&'a str, Error> {
+    match value {
+        Operand::Text(text) => Ok(text),
+        Operand::Input(Value::String(text))
+        | Operand::Local(Value::String(text))
+        | Operand::Owned(Value::String(text)) => Ok(text),
+        _ => Err(type_error(name, "string", value)),
+    }
 }
 
-fn require_arity(name: &str, args: &Args<'_>, expected: usize) -> Result<(), Error> {
+fn require_arity(name: &str, args: &[Operand<'_, '_>], expected: usize) -> Result<(), Error> {
     if args.len() == expected {
         return Ok(());
     }
@@ -108,10 +127,10 @@ fn require_arity(name: &str, args: &Args<'_>, expected: usize) -> Result<(), Err
     )))
 }
 
-fn type_error(name: &str, expected: &str, value: &Value) -> Error {
+fn type_error(name: &str, expected: &str, value: &Operand<'_, '_>) -> Error {
     eval_error(format!(
         "function `{name}` expects {expected}, found {}",
-        type_name(value)
+        value.kind()
     ))
 }
 

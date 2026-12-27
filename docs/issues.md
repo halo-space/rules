@@ -1,5 +1,29 @@
 # Rules 与 Flow 问题清单
 
+## 已完成 · 0.13.0 与 0.11.0 发布后复查
+
+基线 `e3fe0cf`。本轮 8 项改动纳入 [`halo-rules 0.14.0` 和 `halo-flows 0.12.0`](release.md#halo-rules-0140-与-halo-flows-0120)。从使用者的 JSON 接入、计算结果与错误诊断，以及框架的编译、缓存、匹配、动作、Flow 调度和资源限制两方面复查。优先控制单次请求可放大的内存，再处理静默数据变化和接入差异，最后优化常规执行成本。初查使用 macOS arm64、Rust 1.101.0、调试构建和 `serde_json/arbitrary_precision,preserve_order`。[分配计数器](../ci/resource-bench/src/meter.rs)从输入和引擎备好后开始，测量执行期间相对起点的堆分配峰值。结果不等于进程 RSS。
+
+### P0 · 运行内存边界
+
+- [x] **P0.1 变量结果留存**　[规则运行限制](../src/limits/run.rs)新增 `max_vars_bytes`，默认每个候选或动作 32 MiB。[变量槽](../src/expression/slots.rs)在复制局部子值前计费，借用输入和裸别名不重复收费，错误定位到实际超限的变量。单条含 1 MiB 文本的事实，48 次独立根投影原先额外分配峰值约 96 MiB，现在第 16 次写入超限，峰值约 32 MiB。直接读取字段仍全部通过，峰值增量 4,377 字节。见[边界与隔离](../tests/vars/bytes.rs)、[跨进程错误](../ci/consumer/tests/api/condition.rs)、[实测](history/benchmarks.md#40-p01-变量留存)和[迁移说明](release.md#halo-rules-0140-与-halo-flows-0120)。
+- [x] **P0.2 等待求值的操作数**　[参数收集](../src/expression/items.rs)和[求值栈](../src/expression/eval/stack.rs)保留已经求出的字段引用，嵌套数组和宿主调用都按原位置检查逻辑大小。48 层 `list.contains([o.text], 前项)` 样本的新增堆峰值从 49,313,891 降至 32,801 字节，首个类型错误仍在 `vars[1]`。需要持有的转换结果可用编译和运行阶段各自的 [`max_pending_bytes`](expression-language.md#等待中的操作数) 限制，弹栈即释放额度。默认关闭额外上限，保留原首错。见[边界与顺序](../tests/functions/pending.rs)、[实测与新旧对照](history/benchmarks.md#41-p02-等待中的操作数)和[迁移说明](release.md#halo-rules-0140-与-halo-flows-0120)。
+
+### P1 · 关联与身份
+
+- [x] **P1.1 复合索引键放大**　[编译器](../src/compiler/condition/lookup.rs)合并重复和反向等式的索引描述，保留完整谓词。[复合桶](../src/runtime/match/lookup/table.rs)借用代表事实逐列复核，哈希冲突不扩大候选集。1,024 个 1,028 位整数键、24 列未命中时，重复等式的新增堆峰值从 26,512,893 降至 1,228,145 字节，共享候选路径和不同列均降至 163,261 字节。访问仍为 1,025 次，单条命中仍为 1,026 次。139,860 条新旧对照一致。见[回退与首错](../tests/lookup/keys.rs)、[冲突测试](../src/runtime/match/lookup/table/tests.rs)和[测量记录](history/benchmarks.md#42-p11-复合索引键)。
+- [x] **P1.2 重复绑定名**　`Matched` 与 `Command` 共用[绑定读取器](../src/model/bindings.rs)。同一 `bindings` 对象内的 `"o"` 与 `"\u006f"` 在第二个键处报错，保留原始行列。使用路径追踪时可定位到 `matched[1].bindings.o` 或 `commands[1].bindings.o`。不同记录独立判重。默认 JSON 和高精度保序两组中，624 条有效输出逐字节一致，3,744 条原有引用错误的路径、行列及提示不变。见[嵌套回归](../tests/decision/bindings.rs)、[外部契约](../ci/consumer/tests/json/bindings.rs)和[接入说明](api.md#运行数据往返)。
+
+### P2 · 接入契约
+
+- [x] **P2.1 消息输入形状**　[消息读取器](../flows/src/message/wire.rs)只接受恰含 `payload` 和 `metadata` 的对象，拒绝位置数组及外层 `meta`、`bytes` 等未知字段。嵌套消息沿用同一校验，保留业务字段、高精度数字和重复键诊断。四种 JSON 特性组合共 2,624 组合法输入的新旧输出逐字节一致。见[嵌套定位](../flows/tests/message.rs)、[外部契约](../ci/consumer/tests/json/runtime.rs)和[迁移说明](release.md#halo-rules-0140-与-halo-flows-0120)。
+- [x] **P2.2 超大整数算术**　高精度输入 `o.a = 18446744073709551617` 时，`o.a + 0 == o.a` 已恢复为真，`o.a % 2` 返回整数 `1`。[整数运算](../src/expression/arithmetic/integer.rs)保留常规溢出检查，宽整数按 `i128` 精确求值，越界报错。非零余数与被除数同号。[浮点运算与除法](../src/expression/arithmetic.rs)拒绝有损的整数转换。38,345 组独立对照一致，覆盖整数、浮点结果及错误分支。见[算术边界](expression-language.md#字面量与算术)、[常规回归](../tests/arithmetic.rs)、[高精度契约](../ci/consumer/tests/precision/arithmetic.rs)和[升级说明](release.md#halo-rules-0140-与-halo-flows-0120)。
+
+### P3 · 常用路径成本
+
+- [x] **P3.1 未读取的变量槽**　[结果存储](../src/expression/slots/values.rs)按成功写入的源数分配。零读取和单源读取无需堆槽表。128 个非空关联前缀、1,024 个源、零读取时，分配从 282 次降至 154 次，延迟下降 58.88%。128 条赋值延迟下降 46.49%。宽规则读到第 9 个源时会多申请一次表，全量读取的关联延迟增加 1.28%。10,080 组新旧对照一致。见[宿主样本](../ci/resource-bench/examples/slots.rs)、[调用与隔离](../tests/functions/aliases/storage.rs)和[测量记录](history/benchmarks.md#43-p31-变量槽分配)。
+- [x] **P3.2 命令绑定排序**　每个命中只解析和排序一次绑定。[命令](../src/runtime/output/actions.rs)借用当前命中的有序身份表，逐条计费，独立持有结果。参数按动作读取最新事实。128 个绑定、64 条命令时，身份构造从 65 次降至 1 次，空参数和读取字段的延迟分别下降 43.78% 和 18.28%。无命令的四组分配和峰值不变。7,568 组新旧对照逐字节一致。见[更新与顺序](../tests/commands.rs)、[预算与首错](../tests/quota/identity.rs)和[测量记录](history/benchmarks.md#44-p32-命令绑定复用)。
+
 ## 已完成 · 0.12.0 与 0.10.0 发布后复查
 
 基线 `3bd9712`。本轮 7 项改动纳入 [`halo-rules 0.13.0` 和 `halo-flows 0.11.0`](release.md#halo-rules-0130-与-halo-flows-0110)，按进程资源风险、执行成本、接入一致性和局部性能排序。初查样本使用 macOS arm64、Rust 1.101.0、调试构建，开启 `serde_json/arbitrary_precision` 与 `preserve_order`。输入和执行器提前创建，使用[宿主分配计数器](../ci/resource-bench/src/meter.rs)测一次执行相对起点的堆分配峰值。数字用于复现问题，不代表进程 RSS 或跨机器性能承诺。

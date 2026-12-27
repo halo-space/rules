@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct Matched {
     pub rule_id: String,
+    /// Names are unique within this record and serialize in sorted order.
+    #[serde(deserialize_with = "super::bindings::read")]
     pub bindings: BTreeMap<String, FactRef>,
 }
 

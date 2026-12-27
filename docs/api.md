@@ -42,6 +42,16 @@
 
 直接把原文解码成 `Fact`、`Decision`、`Message`、`Vars`、`Completion` 或 `Output`。解码器在事实数据、事件载荷、赋值结果、命令参数、消息载荷、元数据和变量中都保留字面键。启用 `serde_json/arbitrary_precision` 后，`{"$serde_json::private::Number":"21"}` 仍是对象，旁边的数字仍按数字读回。重复的业务键会报错，包括转义后重名的键。
 
+Flow 的 `Message` 必须是对象，且只含 `payload` 和 `metadata`，两者必填、顺序不限。单条消息和 `Completion`、`Output` 中的消息遵循同一规则。`payload` 可以是任意 JSON 值，包括 `null` 和数组。`metadata` 必须是对象，其成员可以取任意 JSON 值。下面的消息合法，数组和 `bytes` 都是业务数据。
+
+```json
+{"payload":[1,{}],"metadata":{"bytes":2,"meta":{"x":true}}}
+```
+
+直接把 `[1,{}]` 作为整条消息或在外层增加 `bytes` 会触发[消息解码错误](error-contract.md#消息解码)。运行时的[深度和字节限制](#flow-消息深度)仍由 Flow 预检与执行负责。
+
+解码 `Matched`、`Command` 或完整 `Decision` 时，每个 `bindings` 对象内的名字在 JSON 解转义后必须唯一。例如 `"o"` 和 `"\u006f"` 是同一个名字，即使两次指向同一个事实也会被拒绝。不同记录可以复用名字，不同名字也可以引用同一事实。需要检查重复键时，请将原文直接传给类型化解码器。若上游已经将重复项合并成一个 `Value`，后续无法检测此前的覆盖。见[绑定错误定位](error-contract.md#绑定名解码)。
+
 ```rust
 let text = r#"{"type":"order","id":"a","data":{"$serde_json::private::Number":"21"}}"#;
 let fact: rules::Fact = serde_json::from_str(text)?;
@@ -245,9 +255,14 @@ let runner = flows::Runner::build_with(graph, &registry, limits)?;
 let mut limits = rules::Limits::default();
 limits.compile.max_rules = 500;
 limits.run.max_facts = 100;
+limits.run.max_vars_bytes = 4 * 1024 * 1024;
 let engine = rules::Compiler::with_limits(limits).compile(source)?;
 assert_eq!(engine.limits(), limits.run);
 ```
+
+规则库的 [`max_pending_bytes`](expression-language.md#等待中的操作数) 限制单次表达式求值中等待后续操作的自有数据。在 `compile` 和 `run` 分别配置，默认关闭。它和 Flow 的待处理分支数 `max_pending` 独立。
+
+两个库的 `run.max_vars_bytes` 各自生效。规则限制[每个候选或动作留存的计算结果](expression-language.md#变量留存)，只在实际执行时检查。Flow 限制[单项输入的变量表](#flow-变量字节)，预检时即可检查。配置决策节点的规则限制时，将 `rules::Compiler::with_limits(limits)` 传给 `flows::decision::Factory::new`。
 
 两个分组的类型分别是各自 crate 下的 `limits::Compile` 和 `limits::Run`。`Engine::limits()` 与 `Runner::limits()` 只返回各自的运行配置。预检和执行使用同一份上限。`compile.max_expression_depth` 对[解析嵌套与表达式树](expression-language.md#解析深度)分别生效，两者各自最多 127 层。规则函数的参数、调用次数和返回字节可以按阶段分别配置，见[求值预算](expression-language.md#求值预算)。
 

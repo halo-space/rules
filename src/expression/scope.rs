@@ -74,7 +74,7 @@ impl<'a> Scope<'a> {
     }
 
     pub(crate) fn bind_vars(&mut self, vars: Option<&'a compiled::Vars>) {
-        self.slots = vars.map(Slots::new);
+        self.slots = vars.map(|vars| Slots::new(vars, self.budget.vars));
     }
 
     pub(super) fn pending(&self, path: &Path) -> Option<Slot<'_, 'a>> {

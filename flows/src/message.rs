@@ -8,8 +8,12 @@ use serde_json::Value;
 use crate::{Error, depth, size};
 
 mod count;
+mod wire;
 
 /// A payload and its transport metadata.
+///
+/// JSON requires exactly `payload` and `metadata` in a named object.
+/// The payload accepts any JSON value. Metadata is an object of JSON values.
 ///
 /// Construction preserves the supplied values. [`Runner::check`](crate::Runner::check)
 /// and execution allow up to 127 nested arrays or objects in the payload and
@@ -17,6 +21,7 @@ mod count;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Message {
+    #[serde(deserialize_with = "wire::read")]
     parts: Parts,
     // Only a complete measurement of both immutable parts permits ordinary drop.
     #[serde(skip)]
@@ -26,7 +31,7 @@ pub struct Message {
 // Decode both parts together so even in-place deserialization replaces the
 // entire message, including its private measurement.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename = "Message")]
+#[serde(rename = "Message", deny_unknown_fields)]
 struct Parts {
     #[serde(deserialize_with = "rules::json::field")]
     payload: Value,

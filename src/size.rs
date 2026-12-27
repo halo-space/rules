@@ -43,6 +43,10 @@ impl Budget {
         self.used
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.used = 0;
+    }
+
     pub(crate) fn array(&mut self, len: usize) -> Result<(), Error> {
         self.reserve(2)?;
         self.reserve(len.saturating_sub(1))

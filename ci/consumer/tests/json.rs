@@ -4,6 +4,7 @@ use serde_json::json;
 #[cfg(feature = "precision")]
 #[path = "precision"]
 mod precision {
+    mod arithmetic;
     mod compare;
     mod flow;
     mod join;
@@ -13,6 +14,8 @@ mod precision {
     }
 }
 
+#[path = "json/bindings.rs"]
+mod bindings;
 #[path = "json/cache.rs"]
 mod cache;
 #[path = "precision/keys.rs"]

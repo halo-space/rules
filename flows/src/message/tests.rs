@@ -21,7 +21,9 @@ fn measurements_are_private() {
     let wire = json!({"payload":[1,2],"metadata":{"id":"a"}});
     let mut untrusted = wire.clone();
     untrusted["bytes"] = json!(1);
-    let message: Message = serde_json::from_value(untrusted).unwrap();
+    let error = serde_json::from_value::<Message>(untrusted).unwrap_err();
+    assert!(error.to_string().contains("unknown field `bytes`"));
+    let message: Message = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(message.bytes.get(), None);
     let fresh = message.clone();
     let size = serde_json::to_vec(&wire).unwrap().len();
@@ -38,10 +40,17 @@ fn measurements_are_private() {
 fn in_place_decode_replaces_the_whole_message() {
     let mut message = Message::new(1);
     let old = message.size(usize::MAX).unwrap();
-    let mut incomplete = Deserializer::from_str(r#"{"payload":"longer"}"#);
-    Message::deserialize_in_place(&mut incomplete, &mut message).unwrap_err();
-    assert_eq!(message, Message::new(1));
-    assert_eq!(message.size(old).unwrap(), old);
+    for invalid in [
+        r#"{"payload":"longer"}"#,
+        r#"["longer",{}]"#,
+        r#"{"payload":"longer","metadata":{},"bytes":1}"#,
+    ] {
+        let mut input = Deserializer::from_str(invalid);
+        Message::deserialize_in_place(&mut input, &mut message).unwrap_err();
+        assert_eq!(message, Message::new(1));
+        assert_eq!(message.bytes.get(), Some(&old));
+        assert_eq!(message.size(old).unwrap(), old);
+    }
 
     let mut replacement = Deserializer::from_str(r#"{"payload":"longer","metadata":{}}"#);
     Message::deserialize_in_place(&mut replacement, &mut message).unwrap();

@@ -10,6 +10,8 @@ use crate::model::{Mode, compiled, typed};
 use super::Compiler;
 use super::names::Names;
 
+mod lookup;
+
 pub(super) fn compile<'a>(
     rule: &'a typed::Rule,
     compiler: &Compiler,
@@ -132,57 +134,10 @@ fn parse(
             }
         })
         .collect::<Vec<_>>();
-    let lookups = predicates
-        .iter()
-        .map_while(|predicate| compile_lookup(predicate, binding, names.bindings))
-        .collect();
+    let lookups = lookup::extract(&predicates, binding, names.bindings);
 
     Ok(Some(compiled::Condition {
         predicates,
         lookups,
     }))
-}
-
-fn compile_lookup(
-    predicate: &compiled::Predicate,
-    binding: &str,
-    exposed_bindings: &HashSet<&str>,
-) -> Option<compiled::Lookup> {
-    let compiled::Predicate::Join(expr) = predicate else {
-        return None;
-    };
-    let (left, right) = expression::equality_paths(expr)?;
-
-    let (current, previous) =
-        if left.root == binding && exposed_bindings.contains(right.root.as_str()) {
-            (left, right)
-        } else if right.root == binding && exposed_bindings.contains(left.root.as_str()) {
-            (right, left)
-        } else {
-            return None;
-        };
-    let current_fields = plain_fields(&current.fields, &current.optional)?;
-    let previous_fields = plain_fields(&previous.fields, &previous.optional)?;
-    if current_fields.is_empty() || previous_fields.is_empty() {
-        return None;
-    }
-
-    Some(compiled::Lookup {
-        current: current_fields,
-        binding: previous.root.clone(),
-        previous: previous_fields,
-    })
-}
-
-fn plain_fields(fields: &[crate::expression::Segment], optional: &[bool]) -> Option<Vec<String>> {
-    if optional.len() != fields.len() || optional.iter().any(|safe| *safe) {
-        return None;
-    }
-    fields
-        .iter()
-        .map(|field| match field {
-            crate::expression::Segment::Field(field) => Some(field.clone()),
-            crate::expression::Segment::Index(_) | crate::expression::Segment::Key(_) => None,
-        })
-        .collect()
 }

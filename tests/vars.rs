@@ -1,3 +1,6 @@
+#[path = "vars/bytes.rs"]
+mod bytes;
+
 use rules::{Engine, Fact, error::Code};
 use serde_json::json;
 

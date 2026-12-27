@@ -6,7 +6,7 @@ use super::items::Items;
 use super::operand::Operand;
 use super::path::Presence;
 use super::scope::Scope;
-use super::value::{as_bool, eval_error};
+use super::value::eval_error;
 use super::{arithmetic, compare};
 use crate::Error;
 
@@ -14,7 +14,7 @@ mod stack;
 use stack::{Frame, Stack};
 
 pub(crate) fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<Value, Error> {
-    let mut stack = Stack::default();
+    let mut stack = Stack::new(scope.budget.pending);
     run(expr, scope, &mut stack).map_err(|error| stack.locate(error))
 }
 
@@ -37,7 +37,7 @@ fn run<'a, 'input>(
                 let (path, test) = access(expr)?;
                 if let Some(slot) = scope.pending(path) {
                     let source = &slot.var.value;
-                    stack.push(Frame::Read(slot, expr));
+                    stack.push(Frame::Read(slot, expr))?;
                     expr = source;
                     continue;
                 }
@@ -51,19 +51,19 @@ fn run<'a, 'input>(
                     _ => Items::array(items.len(), scope.budget.values)?,
                 };
                 if let Some((first, rest)) = items.split_first() {
-                    stack.push(Frame::Items(group, rest));
+                    stack.push(Frame::Items(group, rest))?;
                     expr = first;
                     continue;
                 }
-                Operand::Owned(group.finish(scope.budget)?)
+                group.finish(scope.budget)?
             }
             Expr::Unary { op, expr: inner } => {
-                stack.push(Frame::Unary(*op));
+                stack.push(Frame::Unary(*op))?;
                 expr = inner;
                 continue;
             }
             Expr::Binary { left, op, right } => {
-                stack.push(Frame::Left(*op, right));
+                stack.push(Frame::Left(*op, right))?;
                 expr = left;
                 continue;
             }
@@ -74,7 +74,7 @@ fn run<'a, 'input>(
             };
             value = Operand::Owned(match frame {
                 Frame::Read(slot, origin) => {
-                    let cached = slot.store(value.retain());
+                    let cached = slot.store(value)?;
                     // A bare read can borrow the just-checked result. Projections
                     // and presence tests still need their own path semantics.
                     if matches!(origin, Expr::Path(path) if path.fields.is_empty()) {
@@ -87,16 +87,17 @@ fn run<'a, 'input>(
                 Frame::Unary(UnaryOp::Not) => scope
                     .budget
                     .values
-                    .checked(Value::Bool(!as_bool(&value)?))?,
-                Frame::Unary(UnaryOp::Neg) => {
-                    scope.budget.values.checked(arithmetic::negate(&value)?)?
-                }
+                    .checked(Value::Bool(!value.boolean()?))?,
+                Frame::Unary(UnaryOp::Neg) => scope
+                    .budget
+                    .values
+                    .checked(arithmetic::negate(&value.resolve())?)?,
                 Frame::Left(op, right) => {
                     match op {
-                        BinaryOp::And if !as_bool(&value)? => continue,
-                        BinaryOp::Or if as_bool(&value)? => continue,
-                        BinaryOp::And | BinaryOp::Or => stack.push(Frame::Boolean),
-                        _ => stack.push(Frame::Right(op, value)),
+                        BinaryOp::And if !value.boolean()? => continue,
+                        BinaryOp::Or if value.boolean()? => continue,
+                        BinaryOp::And | BinaryOp::Or => stack.push(Frame::Boolean)?,
+                        _ => stack.push(Frame::Right(op, value))?,
                     }
                     expr = right;
                     continue 'eval;
@@ -106,18 +107,19 @@ fn run<'a, 'input>(
                     | BinaryOp::Sub
                     | BinaryOp::Mul
                     | BinaryOp::Div
-                    | BinaryOp::Rem => arithmetic::evaluate(&left, op, &value)?,
-                    _ => compare::evaluate(&left, op, &value)?,
+                    | BinaryOp::Rem => arithmetic::evaluate(&left.resolve(), op, &value.resolve())?,
+                    _ => compare::evaluate(&left.resolve(), op, &value.resolve())?,
                 })?,
-                Frame::Boolean => Value::Bool(as_bool(&value)?),
+                Frame::Boolean => Value::Bool(value.boolean()?),
                 Frame::Items(mut group, rest) => {
                     group.push(value)?;
                     if let Some((next, tail)) = rest.split_first() {
-                        stack.push(Frame::Items(group, tail));
+                        stack.push(Frame::Items(group, tail))?;
                         expr = next;
                         continue 'eval;
                     }
-                    group.finish(scope.budget)?
+                    value = group.finish(scope.budget)?;
+                    continue;
                 }
             });
         }

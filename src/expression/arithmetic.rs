@@ -4,6 +4,8 @@ use super::ast::BinaryOp;
 use super::value::{eval_error, type_name};
 use crate::Error;
 
+mod integer;
+
 pub(super) fn evaluate(left: &Value, op: BinaryOp, right: &Value) -> Result<Value, Error> {
     let (Value::Number(left), Value::Number(right)) = (left, right) else {
         return Err(eval_error(format!(
@@ -21,17 +23,8 @@ pub(super) fn evaluate(left: &Value, op: BinaryOp, right: &Value) -> Result<Valu
         return finite_number(float(left)? / divisor);
     }
 
-    if let (Some(left), Some(right)) = (integer(left), integer(right)) {
-        let result = match op {
-            BinaryOp::Add => left.checked_add(right),
-            BinaryOp::Sub => left.checked_sub(right),
-            BinaryOp::Mul => left.checked_mul(right),
-            BinaryOp::Rem if right == 0 => return Err(eval_error("remainder by zero")),
-            BinaryOp::Rem => left.checked_rem(right),
-            _ => unreachable!("arithmetic operator should be handled above"),
-        }
-        .ok_or_else(|| eval_error("integer arithmetic overflow"))?;
-        return integer_value(result);
+    if let (Some(a), Some(b)) = (left.as_i128(), right.as_i128()) {
+        return integer::evaluate(a, op, b);
     }
 
     let left = float(left)?;
@@ -57,35 +50,10 @@ pub(super) fn negate(value: &Value) -> Result<Value, Error> {
         )));
     };
 
-    if let Some(integer) = integer(number) {
-        return integer_value(
-            integer
-                .checked_neg()
-                .ok_or_else(|| eval_error("integer negation overflow"))?,
-        );
+    if let Some(n) = number.as_i128() {
+        return integer::evaluate(0, BinaryOp::Sub, n);
     }
     finite_number(-float(number)?)
-}
-
-fn integer(number: &Number) -> Option<i128> {
-    number
-        .as_i64()
-        .map(i128::from)
-        .or_else(|| number.as_u64().map(i128::from))
-}
-
-fn integer_value(value: i128) -> Result<Value, Error> {
-    if value.is_negative() {
-        i64::try_from(value)
-            .map(Number::from)
-            .map(Value::Number)
-            .map_err(|_| eval_error("integer result is outside JSON range"))
-    } else {
-        u64::try_from(value)
-            .map(Number::from)
-            .map(Value::Number)
-            .map_err(|_| eval_error("integer result is outside JSON range"))
-    }
 }
 
 fn finite_number(value: f64) -> Result<Value, Error> {
@@ -95,6 +63,15 @@ fn finite_number(value: f64) -> Result<Value, Error> {
 }
 
 fn float(number: &Number) -> Result<f64, Error> {
+    if let Some(n) = number.as_i128() {
+        return integer::float(n);
+    }
+    // as_f64 alone also accepts integer tokens beyond i128, rounding them.
+    if !number.is_f64() {
+        return Err(eval_error(
+            "arithmetic requires an i128 integer or a finite float",
+        ));
+    }
     number
         .as_f64()
         .filter(|value| value.is_finite())

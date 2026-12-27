@@ -1,4 +1,5 @@
 mod fields;
+mod storage;
 mod switch;
 
 use std::sync::{Arc, Mutex};
@@ -47,6 +48,7 @@ fn aliases_share_one_call_per_candidate_but_independent_calls_stay_distinct() ->
     let calls = Calls::default();
     let mut limits = Limits::default();
     limits.run.max_calls = 4;
+    limits.run.max_vars_bytes = 2;
     let compiler = calls.compiler(limits)?;
     let engine = compiler.compile(rule(
         "o.qty == 0 || (exists(last) && last == right && left == source && last == separate)",
@@ -71,7 +73,9 @@ fn each_action_observes_current_facts_and_shares_its_own_result() -> Result<(), 
         {"type":"assign","target":"o.qty","value":"right + 1"},
         {"type":"invoke","name":"save","args":{"a":"{{source}}","b":"{{last}}"}}
     ]);
-    let engine = calls.compiler(Limits::default())?.compile(input)?;
+    let mut limits = Limits::default();
+    limits.run.max_vars_bytes = 1;
+    let engine = calls.compiler(limits)?.compile(input)?;
     let result = engine.execute(order("a", 2))?;
     assert_eq!(result.events[0].payload, json!({"a":2,"b":2}));
     assert_eq!(result.commands[0].args, json!({"a":3,"b":3}));
@@ -110,5 +114,31 @@ fn every_argument_still_counts_before_an_outer_call() -> Result<(), Error> {
     let error = engine.execute(order("a", 1)).unwrap_err();
     assert_eq!(error.location().unwrap().path(), "argument bytes");
     assert_eq!(calls.take(), [json!(1)]);
+    Ok(())
+}
+
+#[test]
+fn earlier_limits_win_and_an_excess_store_stops_later_calls() -> Result<(), Error> {
+    let calls = Calls::default();
+    let input = rule("last == separate && watch(o.qty) == 1");
+    for (max_calls, max_value, vars, resource, index, count) in [
+        (0, 8, 0, "function calls", 0, 0),
+        (3, 0, 0, "value bytes", 0, 0),
+        (3, 8, 0, "variable bytes", 0, 1),
+        (3, 8, 1, "variable bytes", 4, 2),
+    ] {
+        let mut limits = Limits::default();
+        limits.run.max_calls = max_calls;
+        limits.run.max_value_bytes = max_value;
+        limits.run.max_vars_bytes = vars;
+        let engine = calls.compiler(limits)?.compile(input.clone())?;
+        let failure = engine.execute(order("a", 1)).unwrap_err();
+        assert_eq!(failure.location().unwrap().path(), resource);
+        assert_eq!(
+            failure.path().unwrap(),
+            format!("rules[0].vars[{index}].expression")
+        );
+        assert_eq!(calls.take(), vec![json!(1); count]);
+    }
     Ok(())
 }

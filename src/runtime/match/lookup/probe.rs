@@ -1,37 +1,22 @@
 use std::collections::HashMap;
 
-use super::{Bounds, FactHandle, Key, Lookup, Memory, Parts, Row};
+use super::{Fact, FactHandle, Lookup, Memory, Row};
 
-/// Scratch storage belongs to one index. Only column positions survive a row change.
+/// Resolve the source facts once per prefix. No encoded key survives a read.
+#[derive(Default)]
 pub(super) struct Probe<'a> {
-    key: Parts<Key<'a>>,
+    facts: Vec<&'a Fact>,
     columns: Vec<usize>,
     row: Vec<(&'a str, FactHandle)>,
 }
 
 impl<'a> Probe<'a> {
-    pub(super) const fn new() -> Self {
-        Self {
-            key: Parts::Many(Vec::new()),
-            columns: Vec::new(),
-            row: Vec::new(),
-        }
-    }
-
-    pub(super) fn read(
+    pub(super) fn bind(
         &mut self,
         prefix: &Row<'a>,
         fields: &[Lookup],
         memory: &'a Memory,
-        bounds: Bounds,
-    ) -> Option<&Parts<Key<'a>>> {
-        let read =
-            |field: &Lookup, handle| Key::read(memory.fact(handle)?, &field.previous, bounds);
-        if let [field] = fields {
-            self.key = Parts::One(read(field, prefix.get(&field.binding)?)?);
-            return Some(&self.key);
-        }
-
+    ) -> Option<&[&'a Fact]> {
         // Every prefix in this stage has the same names in the same order.
         // Find their positions once, then walk each wide row only once.
         if prefix.len() > 1 {
@@ -42,10 +27,7 @@ impl<'a> Probe<'a> {
                 self.columns = columns(&self.row, fields)?;
             }
         }
-        let Parts::Many(keys) = &mut self.key else {
-            unreachable!("the field count is fixed for an index")
-        };
-        keys.clear();
+        self.facts.clear();
         for (i, field) in fields.iter().enumerate() {
             let handle = if prefix.len() > 1 {
                 let &(name, handle) = self.row.get(self.columns[i])?;
@@ -56,9 +38,9 @@ impl<'a> Probe<'a> {
             } else {
                 prefix.get(&field.binding)?
             };
-            keys.push(read(field, handle)?);
+            self.facts.push(memory.fact(handle)?);
         }
-        Some(&self.key)
+        Some(&self.facts)
     }
 }
 

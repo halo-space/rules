@@ -134,3 +134,53 @@ preserve the ordinary compact wire representation of runtime records.
 - **WHEN** keys or strings contain braces, quotes or brackets
 - **THEN** they add no container depth and supported numeric precision is preserved
 - **AND** opaque raw JSON fragments cannot bypass structural checks
+
+### Requirement: Unique binding names in decision records
+
+The decoder SHALL reject the second occurrence of a decoded binding name
+in each `Matched.bindings` or `Command.bindings` object before reading its
+value. This SHALL apply to standalone records and nested decisions. Valid
+output SHALL retain the existing record field order, sorted binding names
+and fact reference field order.
+
+#### Scenario: Escaped duplicate in a nested record
+
+- **WHEN** a binding name and an escaped spelling of the same name occur in one object
+- **THEN** decoding fails on the repeated name even if its value is identical or malformed
+- **AND** path-aware decoding retains the enclosing field, record index, bindings field and decoded name
+
+#### Scenario: A previous reference fails first
+
+- **WHEN** a reference has an invalid field before a later repeated name
+- **THEN** decoding reports the original invalid field and input position
+
+#### Scenario: Independent names and records
+
+- **WHEN** different names reference one fact or the same name is used in separate records
+- **THEN** decoding succeeds and serialization keeps the existing byte order for valid records
+
+### Requirement: Flow messages require named fields
+
+A Flow Message SHALL decode only from an object containing exactly one
+`payload` field and one `metadata` field in either order. Unknown fields,
+including private measurements, and positional arrays SHALL be rejected.
+This SHALL apply to standalone and embedded messages, for text and intact
+structured JSON. Validation SHALL leave the business readers, compact
+wire representation, and runtime admission limits unchanged.
+
+#### Scenario: Invalid envelope inside a completion
+
+- **WHEN** a completion carries a message as a positional array or with an extra member
+- **THEN** decoding fails at the message or its unknown field, including the enclosing output index for path-aware consumers
+
+#### Scenario: Opaque business values
+
+- **WHEN** the payload is null, a scalar, an array or an object and metadata is an object of arbitrary JSON values
+- **THEN** the decoder preserves supported numbers, literal keys, nested arrays and names that would be invalid at the envelope level
+- **AND** duplicate business keys after unescaping still fail
+
+#### Scenario: In-place replacement
+
+- **WHEN** a measured message receives a malformed replacement
+- **THEN** the original data and measurement remain intact
+- **AND** a subsequent valid replacement carries no prior measurement

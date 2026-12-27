@@ -1,3 +1,4 @@
+mod bindings;
 mod command;
 pub(crate) mod compiled;
 mod decision;

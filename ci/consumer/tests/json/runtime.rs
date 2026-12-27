@@ -177,3 +177,40 @@ fn facts_require_names_even_inside_decisions() {
     assert!(serde_json::from_str::<Decision>(&decision.to_string()).is_err());
     assert!(serde_json::from_value::<Decision>(decision).is_err());
 }
+
+#[test]
+fn message_envelopes_reject_positional_and_extra_fields() {
+    for raw in [
+        r#"[1,{}]"#,
+        r#"{"payload":1,"metadata":{},"meta":2}"#,
+        r#"{"bytes":0,"payload":null,"metadata":{}}"#,
+    ] {
+        let input: Value = serde_json::from_str(raw).unwrap();
+        assert!(serde_json::from_reader::<_, Message>(raw.as_bytes()).is_err());
+        assert!(Message::deserialize(&input).is_err());
+        assert!(serde_json::from_value::<Message>(input).is_err());
+        for completion in [
+            format!(r#"{{"type":"complete","node":"n","message":{raw}}}"#),
+            format!(r#"{{"message":{raw},"node":"n","route":"out","type":"unhandled"}}"#),
+        ] {
+            assert!(serde_json::from_str::<Completion>(&completion).is_err());
+        }
+    }
+}
+
+#[test]
+fn envelope_names_and_arrays_remain_business_data() {
+    let data = json!({"meta":[1,{}],"bytes":null,"payload":business(),"metadata":[false]});
+    let message = Message::with_metadata(
+        data.clone(),
+        BTreeMap::from([
+            ("bytes".into(), data),
+            ("meta".into(), business()),
+            ("payload".into(), json!([1, {}])),
+        ]),
+    );
+    round_trip(&message);
+    let bytes = serde_json::to_vec(&message).unwrap();
+    let decoded: Message = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
+}

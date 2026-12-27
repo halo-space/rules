@@ -8,7 +8,7 @@ use crate::model::{Event, compiled};
 use super::bindings;
 use super::context::Context;
 use super::hit::Hit;
-use super::output::{Output, Selection};
+use super::output::Actions;
 use super::template;
 
 mod assign;
@@ -18,7 +18,7 @@ pub(super) fn execute(
     index: usize,
     hit: &Hit<'_>,
     ctx: &mut Context<'_>,
-    output: &mut Output<'_>,
+    output: &mut Actions<'_>,
 ) -> Result<(), Error> {
     let scope = || {
         bindings::scope(
@@ -51,14 +51,20 @@ pub(super) fn execute(
             slot.commit(item)
         }
         compiled::Action::Invoke { name, args } => {
-            let slot = output.command()?;
-            let mut item = Selection::new(hit, &ctx.memory)?.invoke(name);
-            item.args = template::object(
-                args.as_ref(),
-                &scope()?,
-                slot.preview(&item)?,
-                &Path::Action(hit.rule.sequence, index, "args"),
-            )?;
+            let (slot, mut item) = output.command(name)?;
+            // With no fields to render, committing the empty envelope is the
+            // only required byte check. No action scope is needed.
+            if let Some(args) = args
+                && !matches!(args, compiled::Template::Object(fields) if fields.is_empty())
+            {
+                let remaining = slot.preview(&item)?;
+                item.args = template::object(
+                    Some(args),
+                    &scope()?,
+                    remaining,
+                    &Path::Action(hit.rule.sequence, index, "args"),
+                )?;
+            }
             slot.commit(item)
         }
     }

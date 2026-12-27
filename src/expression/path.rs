@@ -22,7 +22,7 @@ pub(super) enum Node<'eval, 'input> {
     Local(&'eval Value),
 }
 
-impl<'eval, 'input> Node<'eval, 'input> {
+impl<'eval, 'input: 'eval> Node<'eval, 'input> {
     pub(super) fn read(
         node: Option<Self>,
         bounds: Bounds,
@@ -30,14 +30,14 @@ impl<'eval, 'input> Node<'eval, 'input> {
         match node {
             Some(Self::Fact(fact)) => {
                 // The envelope is a lower bound on the expanded root projection.
-                bounds.child(&fact.data)?;
+                bounds.nested(&fact.data, 1)?;
                 let mut envelope = bounds.bytes;
                 envelope.charge(fact)?;
                 bounds.checked(project_fact(fact)).map(Operand::Owned)
             }
             Some(Self::Text(text)) => {
                 bounds.text(text)?;
-                Ok(Operand::Owned(Value::String(text.to_owned())))
+                Ok(Operand::Text(text))
             }
             Some(Self::Input(value)) => {
                 bounds.check(value)?;

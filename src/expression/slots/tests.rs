@@ -1,8 +1,6 @@
-use std::borrow::Cow;
-
 use serde_json::json;
 
-use super::Slots;
+use super::{Operand, Slots};
 use crate::{Compiler, Error};
 
 #[test]
@@ -23,13 +21,13 @@ fn aliases_reuse_storage_without_merging_independent_expressions() -> Result<(),
         .into(),
     )?;
     let vars = plan.rules()[0].vars.as_deref().unwrap();
-    let mut slots = Slots::new(vars);
-    assert_eq!(slots.values.len(), 3);
+    let mut slots = Slots::new(vars, 1024);
+    assert_eq!(vars.slots(), 3);
     let source = slots.pending("v0").unwrap();
     assert_eq!(source.index, slots.pending("v1021").unwrap().index);
     assert_ne!(source.index, slots.pending("first").unwrap().index);
     assert_ne!(source.index, slots.pending("other").unwrap().index);
-    let stored = source.store(Cow::Owned(json!([1])));
+    let stored = source.store(Operand::Owned(json!([1])))?;
     assert!(std::ptr::eq(stored, slots.get("v1021").unwrap().as_ref()));
     assert!(slots.pending("v1021").is_none());
     slots.clear();
@@ -52,7 +50,7 @@ fn sparse_and_full_resets_can_alternate() -> Result<(), Error> {
         .into(),
     )?;
     let vars = plan.rules()[0].vars.as_deref().unwrap();
-    let mut slots = Slots::new(vars);
+    let mut slots = Slots::new(vars, 1024);
     for names in [
         &["v2", "v0", "v7"][..],
         &[],
@@ -61,19 +59,60 @@ fn sparse_and_full_resets_can_alternate() -> Result<(), Error> {
         &["v3", "v1"],
     ] {
         assert!(slots.pending("v2").is_some());
-        assert_eq!(slots.used.get(), 0);
         for &name in names {
             let first = slots.pending(name).unwrap();
             let second = slots.pending(name).unwrap();
-            let stored = first.store(Cow::Owned(json!([name])));
-            assert!(std::ptr::eq(stored, second.store(Cow::Owned(json!(0)))));
+            let stored = first.store(Operand::Owned(json!([name])))?;
+            assert!(std::ptr::eq(
+                stored,
+                second.store(Operand::Owned(json!(0)))?
+            ));
         }
-        assert_eq!(slots.used.get(), names.len());
         for &name in names {
             assert_eq!(slots.get(name).map(AsRef::as_ref), Some(&json!([name])));
         }
         slots.clear();
-        assert!(slots.values.iter().all(|entry| entry.value.get().is_none()));
+        for i in 0..8 {
+            assert!(slots.get(&format!("v{i}")).is_none());
+        }
+        assert_eq!(slots.bytes.get().used(), 0);
     }
+    Ok(())
+}
+
+#[test]
+fn failed_store_does_not_publish_or_change_the_charge() -> Result<(), Error> {
+    let plan = Compiler::new().plan(
+        json!({
+            "schemaVersion":"1.0","id":"store","rules":[{
+                "id":"check","vars":[{"name":"a","expression":"0"},{"name":"b","expression":"1"}],
+                "when":[{"type":"order","as":"o"}],"then":[]
+            }]
+        })
+        .into(),
+    )?;
+    let vars = plan.rules()[0].vars.as_deref().unwrap();
+    let slots = Slots::new(vars, 2);
+    let first = slots.pending("a").unwrap();
+    let repeat = slots.pending("a").unwrap();
+    first.store(Operand::Owned(json!(0)))?;
+    assert_eq!(repeat.store(Operand::Local(&json!(999)))?, &json!(0));
+    let local = json!("large");
+    assert!(
+        slots
+            .pending("b")
+            .unwrap()
+            .store(Operand::Local(&local))
+            .is_err()
+    );
+    assert!(slots.get("b").is_none());
+    assert_eq!(slots.get("a").map(AsRef::as_ref), Some(&json!(0)));
+    assert_eq!(slots.bytes.get().used(), 1);
+    slots
+        .pending("b")
+        .unwrap()
+        .store(Operand::Owned(json!(1)))?;
+    assert_eq!(slots.get("b").map(AsRef::as_ref), Some(&json!(1)));
+    assert_eq!(slots.bytes.get().used(), 2);
     Ok(())
 }

@@ -51,6 +51,16 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 
 回归检查覆盖[规则定义与缓存](../tests/definition.rs)、[Flow 定义与图校验](../flows/tests/definition.rs)和[外部消费端的信封往返](../ci/consumer/tests/api.rs)。
 
+## 消息解码
+
+`Message` 的结构错误由 Serde 在解码时报告。使用 `serde_path_to_error` 读取 `Output` 时，第二条完成记录的位置数组会定位到 `completions[1].message`，额外字段 `meta` 会定位到 `completions[1].message.meta`，类型错误的元数据会定位到 `completions[1].message.metadata`。原文解码还可从 `serde_json::Error` 读取行列。此时尚未进入 Runner，不生成 Flow 运行错误信封。见[嵌套回归](../flows/tests/message.rs)。
+
+## 绑定名解码
+
+宿主从原文读取 `Matched`、`Command` 或 `Decision` 时，重复绑定名由 Serde 报告。`serde_json::Error` 提供行列及重复的名字。使用 `serde_path_to_error` 包装反序列化器时，路径还包含外层字段、从零开始的数组下标和解转义后的绑定名，例如 `matched[1].bindings.o` 或 `commands[1].bindings.o`。
+
+第二次读到同名键时立即停止，不再读取该键的值。如果第一条引用的 `id` 类型错误，先返回 `commands[1].bindings.o.id` 对应的错误。此时正在解码结果记录，不会生成新的引擎执行错误信封。见[路径与顺序测试](../tests/decision/bindings.rs)。
+
 ## JSON 发送检查
 
 [`rules::json::encode`](api.md#json-信封深度) 对规则、Flow 和宿主包装统一返回 `rules::Error`。深度和字节超限的错误码为 `ResourceLimitExceeded`，`location.phase` 为 `limit`，`location.path` 为 `JSON depth` 或 `JSON bytes`，没有业务字段 `path`、规则或节点位置。可用 `error.info()` 传递该诊断。
@@ -106,6 +116,8 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 | 扫描、建索引或回退时访问候选 | `rules[i].when[j]` | `matcher candidate visits` |
 | 直接求值 `where`，包括值的字节与深度、函数参数、调用和返回值检查 | `rules[i].when[j].where` | `value bytes` |
 | 求值 `where` 引用的惰性变量时，变量内部超限 | `rules[i].vars[k].expression` | `value bytes` |
+| 条件或动作首次写入变量时，[自有结果合计超限](expression-language.md#变量留存) | `rules[i].vars[k].expression` | `variable bytes` |
+| [等待后续操作数](expression-language.md#等待中的操作数)时，当前栈的在用字节超过显式上限 | 当前 `where`、`vars[k].expression`、模板字段或 `payloads[k].expression` 的完整路径 | `pending bytes` |
 | 匹配过程中扩展绑定 | `rules[i].when[j]` | `partial bindings` |
 
 匹配器先检查[候选访问额度](../tests/lookup/visits.rs)，再求值该候选的条件。若两项额度都不足，先报告候选访问超限，跳过该候选的[宿主函数调用](../tests/error_info.rs)。增加访问额度后才可能看到 `.where` 上的错误。
@@ -167,6 +179,8 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 组件返回后仍可能在暂存或分发时失败。已触发的取消、名额或路由错误不会被清理未检查消息的过程覆盖。
 
 ## Flow 变量
+
+规则变量与 Flow 输入变量都可能报告 `variable bytes`。决策节点中，前者出现在 `ComponentExecution` 的 `source` 内，保留变量表达式路径。后者在入口准入时直接产生 Flow 限额错误。
 
 变量超限时，`check`、`check_batch` 和执行均在入口节点第 1 步报告 `ResourceLimitExceeded`。执行时并发宽度与入口消息错误优先，其次是[变量深度](api.md#flow-变量深度)的 `variable depth`，再是[整表预算](api.md#flow-变量字节)的 `variable bytes`，最后才检查取消、截止时间和步数。字节检查在首次超限写入时停止，`actual` 表示当时累计的字节数，可能小于完整编码。
 

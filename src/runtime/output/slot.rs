@@ -41,7 +41,7 @@ impl<'a, T> Slot<'a, T> {
     }
 }
 
-fn check(current: usize, maximum: usize, resource: &str) -> Result<(), Error> {
+pub(super) fn check(current: usize, maximum: usize, resource: &str) -> Result<(), Error> {
     let attempted = current
         .checked_add(1)
         .ok_or_else(|| resource_limit_error(resource, maximum, usize::MAX))?;

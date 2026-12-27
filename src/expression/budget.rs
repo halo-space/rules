@@ -13,6 +13,8 @@ pub(crate) struct Budget {
     calls: Calls,
     pub(crate) values: Bounds,
     pub(super) args: usize,
+    pub(super) vars: usize,
+    pub(super) pending: usize,
 }
 
 impl Budget {
@@ -30,6 +32,9 @@ impl Budget {
                 calls,
                 values,
                 args: limits.max_args_bytes,
+                pending: limits.max_pending_bytes,
+                // Static payloads have no rule variables.
+                vars: 0,
             },
             bytes,
         )
@@ -45,11 +50,18 @@ impl Budget {
             ),
             values: Bounds::new(bytes, limits.max_value_depth, "value depth"),
             args: limits.max_args_bytes,
+            pending: limits.max_pending_bytes,
+            vars: limits.max_vars_bytes,
         }
     }
 
-    pub(super) fn call(&self, function: &Custom, args: &[Value]) -> Result<Value, Error> {
+    pub(super) fn call(
+        &self,
+        function: &Custom,
+        args: impl Iterator<Item = Value>,
+    ) -> Result<Value, Error> {
         self.calls.reserve()?;
-        self.calls.charge(function.call(args)?)
+        let args = args.collect::<Vec<_>>();
+        self.calls.charge(function.call(&args)?)
     }
 }

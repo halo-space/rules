@@ -468,3 +468,67 @@ and short circuits in static preparation and runtime evaluation.
 - **WHEN** an argument is computed or a later argument reads a lazy variable
 - **THEN** earlier arguments remain valid through dispatch without leaking across candidates
 - **AND** a skipped boolean branch performs no calls or argument charges
+
+### Requirement: Borrowed pending operands
+
+During static preparation and execution the evaluator SHALL keep already
+evaluated immutable fields borrowed across nested array construction and
+pending operands. It SHALL preserve left-to-right evaluation, host argument
+order, single evaluation, full logical byte and depth checks, lazy variable
+storage costs and original diagnostics when the pending limit admits a value.
+
+#### Scenario: Deferred array in a call
+
+- **WHEN** many calls suspend an array of one input field before reading a variable
+- **THEN** the waiting arrays share the field, and the innermost reached type error retains its source path
+
+#### Scenario: Skipped and completed expressions
+
+- **WHEN** boolean short circuit skips an expression or a final operand completes a group
+- **THEN** no pending charge is made for that skipped or immediately consumed value, and the host receives the same arguments in the same order
+
+### Requirement: Bounded exact arithmetic on retained integers
+
+The evaluator SHALL return exact integer JSON or report ExpressionEvaluation
+for unary negation, addition, subtraction, multiplication and remainder on
+integer tokens. With all operands between i64::MIN and u64::MAX,
+the existing result range SHALL remain unchanged. When an operand falls
+outside that interval the evaluator SHALL require the operands and result
+to fit signed 128 bits. It SHALL apply these rules at each operation without
+changing literal parsing, comparison, evaluation order or value budgets.
+
+#### Scenario: Retained wide input
+
+- **WHEN** a retained integer 18446744073709551617 is added to zero or negated
+- **THEN** the result preserves its magnitude and has the requested sign
+- **AND** consecutive integers remain distinguishable in the evaluated result
+
+#### Scenario: Signed remainder
+
+- **WHEN** integer operands have either sign and the divisor is nonzero
+- **THEN** a nonzero remainder has the dividend's sign and is smaller in magnitude than the divisor
+- **AND** i128::MIN modulo -1 returns zero
+
+#### Scenario: Unsupported values
+
+- **WHEN** a reached operation has an out-of-range integer, overflows its applicable range or takes a remainder by zero
+- **THEN** execution reports ExpressionEvaluation at the original expression path
+- **AND** a skipped branch raises no arithmetic error
+
+### Requirement: Lossless integer admission to floating arithmetic
+
+Division and operations with decimal or exponent operands SHALL keep their
+finite floating semantics. Each retained integer operand SHALL fit signed
+128 bits and be exactly representable as f64 before conversion. This check
+SHALL NOT require exact representation of the floating result.
+
+#### Scenario: Floating operations
+
+- **WHEN** a decimal is combined with 18446744073709551616 or two integers are divided as 1 / 3
+- **THEN** the result is a finite floating number
+- **AND** combining 18446744073709551617 with a decimal or dividing it by one reports ExpressionEvaluation
+
+#### Scenario: Division by zero
+
+- **WHEN** the divisor is integer or floating zero of either sign
+- **THEN** division reports division by zero before converting the dividend

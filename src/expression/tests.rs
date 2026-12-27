@@ -46,7 +46,7 @@ fn reads_borrow_lists_and_recheck_replacements() -> Result<(), Error> {
         Code::ResourceLimitExceeded
     );
     scope.insert("rhs".into(), json!({"items":[2]}));
-    assert_eq!(*scope.read(&path)?, json!([2]));
+    assert_eq!(scope.read(&path)?.into_owned(), json!([2]));
     Ok(())
 }
 

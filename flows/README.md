@@ -2,14 +2,14 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.13.0. Both text compilers use `rules::json::decode`
+depends on `halo-rules` 0.14.0. Both text compilers use `rules::json::decode`
 to reject duplicate keys, including keys written with JSON escapes.
 
 See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.11.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.12.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -62,7 +62,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.11.0" }
+flows = { package = "halo-flows", version = "=0.12.0" }
 pollster = "0.4"
 ```
 
@@ -446,6 +446,13 @@ and each additional wrapper takes one more. Local message limits stay the
 same. See [wire](examples/wire.rs).
 
 Deserialize the original JSON directly into the target type.
+A message requires exactly two fields in either order,
+as in `{"payload":[1,{}],"metadata":{"tenant":"a"}}`. Positional messages
+such as `[1,{}]` and extra fields such as `meta` or `bytes` are rejected.
+A payload can be any JSON value, including `null`. Metadata must be an
+object and may contain arbitrary JSON values. These rules also apply to
+messages inside completions and outputs.
+
 Payloads, metadata and variables preserve literal keys such as
 `"$serde_json::private::Number"` even with `serde_json/arbitrary_precision`.
 Duplicate business keys fail after unescaping. Both completion variants

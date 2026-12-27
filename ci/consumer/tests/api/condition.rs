@@ -84,3 +84,44 @@ fn check_flow(
     assert_eq!(envelope["source"], serde_json::to_value(original.info())?);
     Ok(())
 }
+
+#[test]
+fn variable_storage_keeps_the_source_in_both_envelopes() -> Result<(), Box<dyn std::error::Error>> {
+    let mut limits = Limits::default();
+    assert_eq!(limits.run.max_vars_bytes, 32 * 1024 * 1024);
+    limits.run.max_vars_bytes = 2;
+    let compiler = Compiler::with_limits(limits);
+    let rules = json!({"schemaVersion":"1.0","id":"orders","rules":[{
+        "id":"price","vars":[{"name":"base","expression":"[o.qty]"},
+                             {"name":"total","expression":"list.length(base)"}],
+        "when":[{"type":"order","as":"o","where":"total > 0"}],"then":[]
+    }]});
+    let engine = compiler.compile(rules.clone())?;
+    let error = engine.execute(order()).unwrap_err();
+    assert_eq!(error.code(), rules::error::Code::ResourceLimitExceeded);
+    assert_eq!(error.rule_id(), Some("price"));
+    assert_eq!(error.path(), Some("rules[0].vars[0].expression"));
+    assert_eq!(error.location().unwrap().path(), "variable bytes");
+    check_flow(compiler, &rules, &error)
+}
+
+#[test]
+fn pending_operands_report_the_active_source() -> Result<(), Box<dyn std::error::Error>> {
+    let mut limits = Limits::default();
+    assert_eq!(limits.compile.max_pending_bytes, usize::MAX);
+    assert_eq!(limits.run.max_pending_bytes, usize::MAX);
+    limits.run.max_pending_bytes = 1;
+    let compiler = Compiler::with_limits(limits);
+    let rules = json!({"schemaVersion":"1.0","id":"orders","rules":[{
+        "id":"check","vars":[{"name":"active","expression":"list.contains([o.qty], 1 / 0)"}],
+        "when":[{"type":"order","as":"o","where":"active"}],"then":[]
+    }]});
+    let engine = compiler.compile(rules.clone())?;
+    assert_eq!(engine.limits().max_pending_bytes, 1);
+    let error = engine.execute(order()).unwrap_err();
+    assert_eq!(error.code(), rules::error::Code::ResourceLimitExceeded);
+    assert_eq!(error.rule_id(), Some("check"));
+    assert_eq!(error.path(), Some("rules[0].vars[0].expression"));
+    assert_eq!(error.location().unwrap().path(), "pending bytes");
+    check_flow(compiler, &rules, &error)
+}

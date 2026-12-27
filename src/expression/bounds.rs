@@ -48,14 +48,24 @@ impl Bounds {
         self.bytes.charge(value)
     }
 
-    pub(super) fn child(self, value: &Value) -> Result<(), Error> {
-        depth::check(value, 1, self.depth, self.depth_name)
+    pub(super) fn nested(self, value: &Value, parents: usize) -> Result<(), Error> {
+        depth::check(value, parents, self.depth, self.depth_name)
+    }
+
+    pub(super) fn container(self, parents: usize) -> Result<(), Error> {
+        let max = self.depth.min(depth::MAX);
+        if parents >= max {
+            return Err(crate::limits::resource_limit_error(
+                self.depth_name,
+                max,
+                max + 1,
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn array(self) -> Result<size::Budget, Error> {
-        if self.depth == 0 {
-            return Err(crate::limits::resource_limit_error(self.depth_name, 0, 1));
-        }
+        self.container(0)?;
         Ok(self.bytes)
     }
 }

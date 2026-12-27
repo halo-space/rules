@@ -82,3 +82,6 @@ impl From<Refs<'_>> for BTreeMap<String, FactRef> {
         }
     }
 }
+
+#[cfg(test)]
+mod cost;

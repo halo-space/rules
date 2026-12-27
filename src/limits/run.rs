@@ -7,8 +7,16 @@ pub struct Run {
     pub max_call_bytes: usize,
     /// Compact JSON bytes in one argument array, including punctuation.
     pub max_args_bytes: usize,
+    /// Compact bytes of owned operands waiting for later expressions.
+    /// Per evaluation stack. Borrowed leaves cost zero. Set a finite limit
+    /// to opt in. The default `usize::MAX` disables this extra check.
+    pub max_pending_bytes: usize,
     /// Maximum compact JSON bytes in one runtime expression value.
     pub max_value_bytes: usize,
+    /// Combined compact JSON bytes owned by lazy variables in one candidate
+    /// or action. Borrowed inputs cost zero. Aliases share their source.
+    /// Defaults to 32 MiB, independent of the per-value limit.
+    pub max_vars_bytes: usize,
     /// Maximum container depth of a runtime value, including host results.
     /// JSON values are always bounded to 127 containers. Fact admission is independent.
     pub max_value_depth: usize,
@@ -40,7 +48,9 @@ impl Default for Run {
             max_calls: super::MAX_CALLS,
             max_call_bytes: super::MAX_CALL_BYTES,
             max_args_bytes: super::MAX_ARGS_BYTES,
+            max_pending_bytes: usize::MAX,
             max_value_bytes: 8 * 1024 * 1024,
+            max_vars_bytes: 32 * 1024 * 1024,
             max_value_depth: 64,
             max_input_bytes: 32 * 1024 * 1024,
             max_facts: 1_000_000,

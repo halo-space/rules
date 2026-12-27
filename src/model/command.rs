@@ -13,5 +13,7 @@ pub struct Command {
     #[serde(deserialize_with = "crate::json::field")]
     pub args: Value,
     pub rule_id: String,
+    /// Names are unique within this record and serialize in sorted order.
+    #[serde(deserialize_with = "super::bindings::read")]
     pub bindings: BTreeMap<String, FactRef>,
 }

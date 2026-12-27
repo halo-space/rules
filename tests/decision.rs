@@ -1,6 +1,9 @@
 use rules::{Decision, Engine, Fact};
 use serde_json::{Value, json};
 
+#[path = "decision/bindings.rs"]
+mod bindings;
+
 fn decision() -> Result<Decision, rules::Error> {
     let engine = Engine::build(json!({
         "schemaVersion": "1.0",

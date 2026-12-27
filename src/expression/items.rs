@@ -1,72 +1,87 @@
-use serde_json::Value;
-
-use super::ast::Builtin;
 use super::bounds::Bounds;
-use super::function::{Custom, Function};
+use super::function::Function;
 use super::operand::Operand;
 use super::{Budget, builtins};
 use crate::{Error, size};
 
-/// Reserve brackets and separators before the first expression is evaluated.
-pub(super) struct Items<'a> {
+/// Charge in source order, keep evaluated inputs borrowed until consumption.
+pub(super) struct Items<'a, 'input> {
     kind: Kind<'a>,
     bytes: size::Budget,
+    held: usize,
+    values: Vec<Operand<'a, 'input>>,
 }
 
 enum Kind<'a> {
-    Array(Bounds, Vec<Value>),
-    Custom(&'a Custom, Vec<Value>),
-    // Input and local references only need to live until this call returns.
-    Builtin(Builtin, Vec<Operand<'a, 'a>>),
+    Array(Bounds),
+    Call(&'a Function),
 }
 
-impl<'a> Items<'a> {
+impl<'a, 'input: 'a> Items<'a, 'input> {
     pub(super) fn args(function: &'a Function, len: usize, max: usize) -> Result<Self, Error> {
-        let mut bytes = size::Budget::new("argument bytes", max);
-        bytes.array(len)?;
-        let kind = match function {
-            Function::Builtin(f) => Kind::Builtin(*f, Vec::with_capacity(len)),
-            Function::Custom(f) => Kind::Custom(f, Vec::with_capacity(len)),
-        };
-        Ok(Self { kind, bytes })
+        Self::new(
+            Kind::Call(function),
+            len,
+            size::Budget::new("argument bytes", max),
+        )
     }
 
     pub(super) fn array(len: usize, bounds: Bounds) -> Result<Self, Error> {
-        let mut bytes = bounds.array()?;
+        Self::new(Kind::Array(bounds), len, bounds.array()?)
+    }
+
+    fn new(kind: Kind<'a>, len: usize, mut bytes: size::Budget) -> Result<Self, Error> {
         bytes.array(len)?;
         Ok(Self {
-            kind: Kind::Array(bounds, Vec::with_capacity(len)),
+            kind,
             bytes,
+            held: 0,
+            // Later operands can suspend this group for an entire variable chain.
+            values: Vec::with_capacity(len.min(4)),
         })
     }
 
-    pub(super) fn push(&mut self, value: Operand<'a, 'a>) -> Result<(), Error> {
-        if let Kind::Array(bounds, _) = self.kind {
-            bounds.child(&value)?;
+    pub(super) fn held(&self) -> usize {
+        self.held
+    }
+
+    pub(super) fn push(&mut self, value: Operand<'a, 'input>) -> Result<(), Error> {
+        if let Kind::Array(bounds) = self.kind {
+            value.nested(bounds, 1)?;
         }
-        self.bytes.charge(&*value)?;
-        match &mut self.kind {
-            Kind::Builtin(_, args) => args.push(value),
-            Kind::Array(_, values) | Kind::Custom(_, values) => values.push(value.into_owned()),
-        }
+        let before = self.bytes.used();
+        self.bytes.charge(&value)?;
+        // Owned parts are a subset of the checked compact bytes.
+        self.held += value.held(self.bytes.used() - before);
+        self.values.push(value);
         Ok(())
     }
 
-    pub(super) fn finish(self, budget: &Budget) -> Result<Value, Error> {
+    pub(super) fn finish(self, budget: &Budget) -> Result<Operand<'a, 'input>, Error> {
         let result = match self.kind {
-            Kind::Array(_, values) => return Ok(Value::Array(values)),
-            Kind::Builtin(f, args) => builtins::call(f, &args)?,
-            Kind::Custom(f, args) => budget.call(f, &args)?,
+            Kind::Array(_) => {
+                let framing = 2 + self.values.len().saturating_sub(1);
+                return Ok(Operand::Array {
+                    items: self.values,
+                    held: self.held + framing,
+                });
+            }
+            Kind::Call(Function::Builtin(f)) => {
+                return builtins::call(*f, self.values, budget.values);
+            }
+            Kind::Call(Function::Custom(f)) => {
+                budget.call(f, self.values.into_iter().map(Operand::into_owned))?
+            }
         };
-        budget.values.checked(result)
+        budget.values.checked(result).map(Operand::Owned)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{Error, Function, Items, Operand};
+    use crate::expression::ast::Builtin;
     use serde_json::json;
-
-    use super::{Builtin, Error, Function, Items, Kind, Operand};
 
     #[test]
     fn builtin_keeps_both_references_and_charges_both() -> Result<(), Error> {
@@ -77,10 +92,8 @@ mod tests {
         items.push(Operand::Input(list))?;
         items.push(Operand::Local(list))?;
         assert_eq!(items.bytes.used(), bytes);
-        let Kind::Builtin(_, args) = items.kind else {
-            panic!("expected builtin arguments");
-        };
-        let [Operand::Input(input), Operand::Local(local)] = args.as_slice() else {
+        assert_eq!(items.held(), 0);
+        let [Operand::Input(input), Operand::Local(local)] = items.values.as_slice() else {
             panic!("both arguments must stay borrowed");
         };
         assert!(std::ptr::eq(*input, list));

@@ -431,3 +431,71 @@ elapsed time of joins with missed index buckets and unused variables.
 - **THEN** increasing unused variable declarations from zero to 128 adds no per-prefix slot allocations
 - **AND** the matcher records exactly 1,025 candidate visits
 - **AND** the comparison includes successful lookups, wide prefixes and ordered scan controls
+
+### Requirement: Reproducible join key measurements
+
+The host benchmark SHALL report relative live allocation peaks, allocation
+counts, visits and hits for repeated and distinct wide numeric join keys.
+
+#### Scenario: Width changes
+
+- **WHEN** a host compares an equality to a wider set of duplicate or independent components
+- **THEN** it measures execution after preparing the input and engine and checks visits and matches
+
+### Requirement: Variable storage follows actual use
+
+A scope SHALL allocate no heap storage for variable slots before a successful
+write and SHALL store a single source result without a heap table regardless
+of declaration count or source index. Additional storage SHALL preserve
+published references, lazy evaluation order, alias identity, host calls,
+failure paths and variable budgets. Candidate changes SHALL release only
+initialized results and reset their byte charge. Prefixes and actions SHALL
+start with independent results.
+
+#### Scenario: A skipped or unused variable set
+
+- **WHEN** a prefix or action uses only ordinary fields or skips all variables
+- **THEN** no per-scope variable table is allocated and no variable is evaluated
+
+#### Scenario: A source and its aliases
+
+- **WHEN** one high-index source is read through several names
+- **THEN** the source runs once per candidate or action and uses no heap table
+- **AND** a later failed store leaves previous results and charges unchanged
+
+#### Scenario: A larger read set
+
+- **WHEN** evaluation writes additional independent sources while earlier values are borrowed
+- **THEN** the earlier references remain valid and each distinct call occurs in the original order
+- **AND** the next candidate cannot observe any previous value
+
+#### Scenario: Reproducible measurements
+
+- **WHEN** measuring variable initialization costs
+- **THEN** the host records allocation calls, peak live byte growth and separate elapsed times for nonempty joins and actions with zero, sparse and dense reads
+
+### Requirement: Reuse selected identities within a hit
+
+Command construction SHALL resolve and order output binding identities
+only once per selected hit, including when many commands are emitted.
+A hit without commands SHALL NOT require an extra command identity cache.
+Each command SHALL retain independent owned output and the same compact
+JSON field and binding order after admission.
+
+#### Scenario: Multiple commands around an assignment
+
+- **WHEN** two commands of one hit read the same field before and after assignment
+- **THEN** their identities match the admitted hit and their arguments reflect each action's current data
+- **AND** another hit of the same rule uses its own admitted identities
+
+#### Scenario: Resource limits
+
+- **WHEN** a subsequent command is rejected by a count or byte limit
+- **THEN** count admission still precedes the envelope check and an oversized envelope skips all argument calls
+- **AND** charging preserves the first excessive JSON write, rule and action path without cloning rejected bindings
+
+#### Scenario: Measurement controls
+
+- **WHEN** evaluating this optimization
+- **THEN** measurements separate identity preparation from complete execution across binding widths and zero, one and multiple commands
+- **AND** complete execution includes allocation and latency controls with and without argument reads
