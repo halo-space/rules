@@ -1,5 +1,9 @@
 #[path = "api/condition.rs"]
 mod condition;
+#[path = "api/envelope.rs"]
+mod envelope;
+#[path = "api/exits.rs"]
+mod exits;
 #[path = "api/input.rs"]
 mod input;
 

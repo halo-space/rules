@@ -499,3 +499,55 @@ JSON field and binding order after admission.
 - **WHEN** evaluating this optimization
 - **THEN** measurements separate identity preparation from complete execution across binding widths and zero, one and multiple commands
 - **AND** complete execution includes allocation and latency controls with and without argument reads
+
+### Requirement: Membership borrows constructed lists
+
+A membership search over an evaluated array literal SHALL reuse the evaluated operands without copying referenced fields into a second JSON array. The three search forms SHALL share strict ordered equality, preserving their own expression evaluation order and limits. No element comparison SHALL start before construction and its checks succeed.
+
+#### Scenario: A borrowed first member matches
+
+- **WHEN** a list literal contains repeated large input fields after a matching first item
+- **THEN** each reached element still contributes to the logical array budget
+- **AND** comparing the list does not allocate copies of those fields
+
+#### Scenario: A later evaluation fails
+
+- **WHEN** a reached member matches or has an incompatible type but a later element fails evaluation or a budget check
+- **THEN** the original evaluation failure and source take precedence over comparison
+
+#### Scenario: Comparison stops in order
+
+- **WHEN** a fully constructed list is searched
+- **THEN** the first match skips subsequent comparisons and an earlier type error is preserved
+- **AND** not in negates only the successful search result before checking the final boolean budget
+
+#### Scenario: A maintainer compares costs
+
+- **WHEN** the literal membership workload is run
+- **THEN** allocation counts, peak extra live bytes and separate latency samples cover first hits, last hits and misses with list.contains as a control
+
+### Requirement: Empty event construction uses a single staged charge
+
+An event with omitted payload or an empty payload object SHALL use the same empty object output. After checking the event quota it SHALL commit without building an action scope or previewing a second copy of the record. Every event SHALL borrow its rule ID and name until the complete record passes the staged byte check. These changes SHALL preserve the independent final decision check and original error paths, observer callbacks and event order.
+
+#### Scenario: A selected rule emits consecutive empty events
+
+- **WHEN** a rule interleaves omitted payloads, empty objects and rendered actions
+- **THEN** each event keeps its own ordered output and successful action notification
+- **AND** populated templates still read current facts and preview their envelope before field evaluation
+
+#### Scenario: Count and byte limits compete
+
+- **WHEN** a full event quota and insufficient bytes would both reject the next event
+- **THEN** the quota error wins and no action notification is emitted for that event
+- **AND** with quota available the first excessive compact write reports the original byte error and action index
+
+#### Scenario: Final framing exceeds the decision budget
+
+- **WHEN** every action fits but the final decision exceeds the byte limit
+- **THEN** all successful action notifications precede one terminal error and no partial decision is returned
+
+#### Scenario: A maintainer compares empty event costs
+
+- **WHEN** measuring complete executions with varied binding widths, event counts and name lengths
+- **THEN** the host SHALL measure allocations and peak extra live bytes separately from latency and include count rejection, byte rejection and populated controls

@@ -2,14 +2,14 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.14.0. Both text compilers use `rules::json::decode`
+depends on `halo-rules` 0.15.0. Both text compilers use `rules::json::decode`
 to reject duplicate keys, including keys written with JSON escapes.
 
 See the [workspace documentation](https://github.com/halo-space/rules/blob/main/docs/README.md) for current contracts, migration notes and historical designs.
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.12.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.13.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -62,7 +62,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.12.0" }
+flows = { package = "halo-flows", version = "=0.13.0" }
 pollster = "0.4"
 ```
 
@@ -132,13 +132,20 @@ A decision node uses its own `rules::Compiler` for rule limits.
 ## Execution
 
 `Runner::build` and `Runner::build_with` check graph structure, limits and
-joins before looking up component kinds. If a kind is missing, the first
-such node in the `nodes` array gets `UnknownComponent` and no factory runs.
+joins, then preflight every `unhandled` list before looking up component kinds.
+In either routing mode, empty or untrimmed labels, duplicates within a node
+and conflicts with its outgoing edges fail before any factory runs. The first
+error follows node order and then list order, for example
+`nodes[1].unhandled[2]`. An incoming edge can use the same label.
+If a kind is missing, the first such node in the `nodes` array gets
+`UnknownComponent` and no factory runs.
 
 Once all kinds resolve, the compiler calls each node's factory in declaration
 order, even when multiple nodes use the same kind. It checks each component's
-routes before building the next node. A configuration or route error stops
-further construction. Earlier factory calls are not rolled back.
+routes before building the next node. Only the built component can tell
+whether an edge or explicit exit names a declared route and whether strict
+mode needs another exit. A configuration or route error stops further
+construction. Earlier factory calls are not rolled back.
 
 `error.path()` and `error.info().path()` identify the
 original definition field, such as `edges[2].route` or `nodes[1].join[0]`.
@@ -428,6 +435,12 @@ run. For `decision` compilation and execution failures, `std::error::Error::sour
 exposes the underlying `rules::Error` with its rule ID and location. Compilation
 errors have a node and no step.
 
+Decode `error.info()` snapshots as `flows::error::Info`. The snapshot, its
+nested rule `source`, `source.location` and join records reject unknown fields
+and positional arrays. A `missing` join still carries an ordered array of names
+in `data`. Older snapshots may omit `path`. Keep host metadata in an outer
+object and upgrade readers before sending new fields.
+
 Import `flows::flow::{Node, BoxFuture}` when implementing `Component`.
 Read the invocation identity with `ctx.id()` and `ctx.step()`. For business
 variables, use `ctx.vars().get("tenant")` or `ctx.vars().values()`.
@@ -452,6 +465,29 @@ such as `[1,{}]` and extra fields such as `meta` or `bytes` are rejected.
 A payload can be any JSON value, including `null`. Metadata must be an
 object and may contain arbitrary JSON values. These rules also apply to
 messages inside completions and outputs.
+
+A `Completion` is a named object, including when read from
+`Output.completions`. Fields may arrive in any order. The following objects
+show the required fields in output order.
+
+```json
+[
+  {"type":"complete","node":"end","message":{"payload":1,"metadata":{}}},
+  {"type":"unhandled","node":"check","route":"retry","message":{"payload":2,"metadata":{}}}
+]
+```
+
+Positional records, repeated names and extra fields are rejected. Only
+`unhandled` accepts a `route`, and it must be a nonempty, trimmed string.
+Business fields named `route` or `type` inside the message remain valid.
+
+A `Vars` record requires exactly one field named `variables`. Use
+`{"variables":{"tenant":"a","tags":[1,2]}}` or `{"variables":{}}` for an
+empty map. Positional arrays and extra fields beside `variables` are rejected.
+Inside the map, any variable name is allowed, including `variables` itself.
+Each value can be any JSON type. The two enclosing objects count toward
+transport depth. Local admission checks each value's depth and charges only
+the compact nonempty map against `max_vars_bytes`.
 
 Payloads, metadata and variables preserve literal keys such as
 `"$serde_json::private::Number"` even with `serde_json/arbitrary_precision`.

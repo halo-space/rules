@@ -94,5 +94,53 @@ fn shared_counts_keep_source_indexes_in_policy_order() {
         Event::Action {rule_id: first,action_index:0},
         Event::Action {rule_id: second,action_index:0},
         Event::Error {..}
-    ] if first == "high" && second == "low"));
+    ] if first.as_ref() == "high" && second.as_ref() == "low"));
+}
+
+#[test]
+fn empty_event_count_wins_before_bytes_and_later_templates() {
+    let actions = [
+        json!({"type":"event","event":"first"}),
+        json!({"type":"event","event":"next","payload":{}}),
+        json!({"type":"event","event":"last","payload":{"v":"{{touch()}}"}}),
+    ];
+    let (engine, _) = build(limits(2), &actions[..2]);
+    let decision = engine.execute(item("a")).unwrap();
+    let mut bytes = serde_json::to_vec(&decision.matched[0]).unwrap().len();
+    for (index, event) in decision.events.iter().enumerate() {
+        bytes += serde_json::to_vec(event).unwrap().len();
+        for (count, resource, attempted) in [
+            (index, "events", index + 1),
+            (index + 1, "decision bytes", bytes),
+        ] {
+            let mut config = limits(count);
+            config.run.max_decision_bytes = bytes - 1;
+            let (engine, calls) = build(config, &actions);
+            let mut log = Collector::new();
+            let error = engine
+                .execute_with_observer(item("a"), &mut log)
+                .unwrap_err();
+            let location = error.location().unwrap();
+            assert_eq!(location.phase(), rules::error::Phase::Limit);
+            assert_eq!(location.path(), resource);
+            assert_eq!(error.code(), Code::ResourceLimitExceeded);
+            assert_eq!(error.rule_id(), Some("price"));
+            assert_eq!(error.path().unwrap(), format!("rules[0].then[{index}]"));
+            assert!(error.message().ends_with(&format!("attempted {attempted}")));
+            assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+            let [
+                Event::Start { .. },
+                Event::Hit { .. },
+                completed @ ..,
+                Event::Error { .. },
+            ] = log.events()
+            else {
+                panic!("unexpected observer sequence")
+            };
+            assert_eq!(completed.len(), index);
+            for (i, action) in completed.iter().enumerate() {
+                assert!(matches!(action, Event::Action { action_index, .. } if *action_index == i));
+            }
+        }
+    }
 }

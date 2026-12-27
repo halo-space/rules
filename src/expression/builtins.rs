@@ -13,11 +13,10 @@ type Args<'a> = [Operand<'a, 'a>];
 
 pub(super) fn call<'a, 'input: 'a>(
     function: Builtin,
-    values: Vec<Operand<'a, 'input>>,
+    args: &[Operand<'a, 'input>],
     bounds: Bounds,
 ) -> Result<Operand<'a, 'input>, Error> {
     let name = function.name();
-    let args = values.as_slice();
     require_arity(name, args, function.arity())?;
     let result = match function {
         Builtin::StringContains => string_binary(name, args, |value, part| value.contains(part)),
@@ -35,7 +34,7 @@ pub(super) fn call<'a, 'input: 'a>(
             string_map(name, args, |value| Ok(Value::String(value.to_uppercase())))
         }
         Builtin::StringTrim => return trim(name, &args[0], bounds),
-        Builtin::ListContains => list::contains(name, values),
+        Builtin::ListContains => list::contains(name, &args[0], &args[1]),
         Builtin::ListLength => list::length(name, &args[0]),
         Builtin::DateBefore => date_binary(name, args, std::cmp::Ordering::is_lt),
         Builtin::DateAfter => date_binary(name, args, std::cmp::Ordering::is_gt),

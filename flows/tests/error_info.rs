@@ -1,3 +1,6 @@
+#[path = "error_info/wire.rs"]
+mod wire;
+
 use flows::{Error, Message, Registry, Runner, error::Code};
 use serde_json::json;
 

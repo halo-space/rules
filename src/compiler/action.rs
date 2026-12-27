@@ -21,6 +21,15 @@ pub(super) fn compile(
                     format!("rules[{}].then[{index}].{field}", rule.sequence),
                 )
             };
+            let object = |fields, field| {
+                template::object(
+                    fields,
+                    names,
+                    &rule.id,
+                    compiler,
+                    &Path::Action(rule.sequence, index, field),
+                )
+            };
             match action {
                 typed::Action::Assign { target, value } => {
                     let target = target::parse(target, names.bindings, &compiler.limits.compile)
@@ -31,42 +40,14 @@ pub(super) fn compile(
                         .map_err(|error| at(error, "value"))?;
                     Ok(compiled::Action::Assign { target, value })
                 }
-                typed::Action::Event { name, payload } => {
-                    let payload = payload
-                        .as_ref()
-                        .map(|value| {
-                            template::compile(
-                                value,
-                                names,
-                                &rule.id,
-                                compiler,
-                                &Path::Action(rule.sequence, index, "payload"),
-                            )
-                        })
-                        .transpose()?;
-                    Ok(compiled::Action::Event {
-                        event: name.clone(),
-                        payload,
-                    })
-                }
-                typed::Action::Invoke { name, args } => {
-                    let args = args
-                        .as_ref()
-                        .map(|value| {
-                            template::compile(
-                                value,
-                                names,
-                                &rule.id,
-                                compiler,
-                                &Path::Action(rule.sequence, index, "args"),
-                            )
-                        })
-                        .transpose()?;
-                    Ok(compiled::Action::Invoke {
-                        name: name.clone(),
-                        args,
-                    })
-                }
+                typed::Action::Event { name, payload } => Ok(compiled::Action::Event {
+                    event: name.clone(),
+                    payload: object(payload, "payload")?,
+                }),
+                typed::Action::Invoke { name, args } => Ok(compiled::Action::Invoke {
+                    name: name.clone(),
+                    args: object(args, "args")?,
+                }),
             }
         })
         .collect()

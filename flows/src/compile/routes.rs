@@ -34,32 +34,43 @@ pub(super) fn index(
         targets.push(edge.target);
     }
 
-    let mut exits = HashSet::with_capacity(unhandled.len());
-    for (index, label) in unhandled.iter().enumerate() {
-        let at = |error: Error| error.at(format!("nodes[{node}].unhandled[{index}]"));
-        let route = Route::new(label).map_err(at)?;
-        let targets = routes
-            .get(&route)
-            .ok_or_else(|| at(invalid(format!("unknown unhandled route '{route}'"))))?;
-        if !matches!(targets, Targets::Exit) {
-            return Err(at(invalid(format!(
-                "connected route '{route}' cannot be unhandled"
-            ))));
-        }
-        if !exits.insert(label.as_str()) {
-            return Err(at(invalid(format!("duplicate unhandled route '{route}'"))));
-        }
-    }
-    if strict {
-        // Diagnose missing edges in declaration order.
-        for route in declared {
-            if matches!(routes[route], Targets::Exit) && !exits.contains(route.as_str()) {
-                return Err(invalid(format!(
-                    "route '{route}' needs a target or an explicit unhandled exit"
-                ))
-                .at(format!("nodes[{node}].unhandled")));
-            }
-        }
+    if strict || !unhandled.is_empty() {
+        coverage(node, declared, &routes, unhandled, strict)?;
     }
     Ok(routes)
+}
+
+fn coverage(
+    node: usize,
+    declared: &[Route],
+    routes: &HashMap<Route, Targets>,
+    unhandled: &[String],
+    strict: bool,
+) -> Result<(), Error> {
+    let mut unknown: HashSet<_> = unhandled.iter().map(String::as_str).collect();
+    let mut missing = None;
+    for route in declared {
+        let listed = unknown.remove(route.as_str());
+        if strict && !listed && missing.is_none() && matches!(routes[route], Targets::Exit) {
+            missing = Some(route);
+        }
+    }
+
+    // Explicit errors precede missing coverage. Diagnose in source order.
+    if !unknown.is_empty()
+        && let Some((index, label)) = unhandled
+            .iter()
+            .enumerate()
+            .find(|(_, label)| unknown.contains(label.as_str()))
+    {
+        return Err(invalid(format!("unknown unhandled route '{label}'"))
+            .at(format!("nodes[{node}].unhandled[{index}]")));
+    }
+    if let Some(route) = missing {
+        return Err(invalid(format!(
+            "route '{route}' needs a target or an explicit unhandled exit"
+        ))
+        .at(format!("nodes[{node}].unhandled")));
+    }
+    Ok(())
 }

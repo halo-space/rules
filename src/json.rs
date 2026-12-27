@@ -5,12 +5,14 @@ mod document;
 mod encode;
 mod key;
 mod reader;
+pub(crate) mod record;
 mod source;
 
 pub(crate) use document::Document;
 pub use encode::encode;
-pub(crate) use reader::Data;
 pub use reader::field;
+pub(crate) use reader::{Data, object};
+pub(crate) use record::record;
 use serde_json::Value;
 pub use source::Source;
 

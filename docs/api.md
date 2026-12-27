@@ -12,7 +12,7 @@
 | 决策结果 | `Decision`, `Matched`, `Event`, `Update`, `Command`, `FactRef`, `Stats` |
 | 策略和模式 | `Policy`, `Mode` |
 | 错误 | `Error`, `error::Info`, `error::Code`, `error::Phase`, `error::Location` |
-| 观察 | `Observer`, `observer::Collector`, `observer::Event`, `observer::Tracing`（需要 `tracing` 特性） |
+| 观察 | `Observer`, `observer::Collector`, `observer::Rule`, `observer::Event`, `observer::Tracing`（需要 `tracing` 特性） |
 | 静态检查 | `Compiler::validate`, `inspect::Plan`, `inspect::Rule`, `inspect::Pattern`, `inspect::Action`, `inspect::Binding`, `inspect::Deps`, `inspect::Disabled` |
 | 解释 | `Engine::explain`, `explain::Report`, `explain::Failure`, `explain::Step`, `explain::Rule`, `explain::Pattern`, `explain::Reason` |
 | 缓存 | `Compiler::compile_cached`, `Cache`, `Cache::clear` |
@@ -34,13 +34,15 @@
 
 即使启用了 `serde_json/arbitrary_precision`，`json::decode` 也会把 `{"$serde_json::private::Number":"21"}` 保留为只有一个字段的对象。真正的数字 `21` 仍是数字。规则和 Flow 构建入口遵守相同约定。若业务数据可能包含此类键，请直接传原始文本，或先用 `rules::json::decode` 构造 `Value`。其他解码器提前转换过的值无法还原。
 
-错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 `error::Info` 快照。规则和 Flow 均可通过 `Error::path()` 和 `error::Info::path()` 读取[定义路径](error-contract.md#定义路径)。Flow 的执行错误还可指向[决策节点输入](error-contract.md#决策节点输入)，例如 `payload[1].id`。
+错误分类、`source()`、取消、截止时间和宿主重试责任见[错误与控制契约](error-contract.md)。跨进程传输使用 `Error::info()` 生成独立的 [`error::Info` 快照](error-contract.md#错误信封)。读取时严格检查嵌套字段，宿主版本和扩展放在外层。规则和 Flow 均可通过 `Error::path()` 和 `error::Info::path()` 读取[定义路径](error-contract.md#定义路径)。Flow 的执行错误还可指向[决策节点输入](error-contract.md#决策节点输入)，例如 `payload[1].id`。
 
 ### 运行数据往返
 
 单个 `Fact`、`Vec<Fact>`、`Decision.facts` 和 Flow 决策节点的每条记录都使用[具名事实对象](rule-ir-schema.md#事实与匹配)。已有完整的 `Value` 时，`Fact::try_from(value)` 直接接管三个字段，避免复制或重新解码 `data`。结构错误返回 [`fact::Shape`](../src/fact/shape.rs)。`field()` 返回原始字段名，整条记录不是对象时返回 `None`。类型和 ID 的空白检查、身份唯一性、数据对象要求和资源预算由引擎负责。
 
 直接把原文解码成 `Fact`、`Decision`、`Message`、`Vars`、`Completion` 或 `Output`。解码器在事实数据、事件载荷、赋值结果、命令参数、消息载荷、元数据和变量中都保留字面键。启用 `serde_json/arbitrary_precision` 后，`{"$serde_json::private::Number":"21"}` 仍是对象，旁边的数字仍按数字读回。重复的业务键会报错，包括转义后重名的键。
+
+规则结果单独解码和嵌入 `Decision` 时遵循[同一结构](rule-ir-schema.md#决策)。记录必须是具名对象，拒绝位置数组和未知字段。命令参数 `args`、事件载荷 `payload` 的根必须是对象，内部键由业务定义。例如命令可以带 `"args":{"amount":42,"lines":[1,2]}`，把 `amount` 放到命令外层会触发[结果解码错误](error-contract.md#规则结果解码)。更新记录的 `value` 可以直接是数组或 `null`。
 
 Flow 的 `Message` 必须是对象，且只含 `payload` 和 `metadata`，两者必填、顺序不限。单条消息和 `Completion`、`Output` 中的消息遵循同一规则。`payload` 可以是任意 JSON 值，包括 `null` 和数组。`metadata` 必须是对象，其成员可以取任意 JSON 值。下面的消息合法，数组和 `bytes` 都是业务数据。
 
@@ -61,6 +63,27 @@ assert_eq!(fact.data["$serde_json::private::Number"], "21");
 宿主自定义结构体的 `serde_json::Value` 字段可以标注 `#[serde(deserialize_with = "rules::json::field")]`。该回调只读取当前字段，不对整份文档排序或计费。对象顺序遵循 `serde_json` 的 `preserve_order` 配置。需要限制文档字节和深度时用 `json::decode`。宿主应在反序列化前限制传输大小，执行时仍会检查各项资源预算。
 
 往返保证针对 JSON 数据类型与值。空白、转义写法和对象成员顺序可能变化。已有完整 `Value` 可以用 `serde_json::from_value` 转换。若中间步骤已将业务对象转成数字或丢失数位，后续无法还原。见[外部往返测试](../ci/consumer/tests/json/runtime.rs)。
+
+### Flow 完成记录
+
+单独解码 `Completion` 或读取 `Output.completions[i]` 时，每条记录必须是具名对象。输入字段可以乱序，`type` 也可以最后出现。按下表顺序输出，拒绝位置数组、未知字段和解转义后重名的字段。
+
+| `type` | 必填字段与输出顺序 | 路由约束 |
+|---|---|---|
+| `complete` | `type`、`node`、`message` | 不能提供 `route`，包括 `null` |
+| `unhandled` | `type`、`node`、`route`、`message` | 复用 `Route::new`，字符串非空且首尾无空白 |
+
+`message` 按[消息结构](#运行数据往返)读取，`payload` 和 `metadata` 内仍可使用 `type`、`route` 等业务键。见[完成记录解码错误](error-contract.md#完成记录解码)和[外部契约](../ci/consumer/tests/json/completion.rs)。
+
+### Flow 变量输入
+
+`Vars` 只接受一个名为 `variables` 的字段，其值必须是对象。空变量表写成 `{"variables":{}}`。表内可使用任意业务键，包括 `variables` 本身，值可以是任意 JSON 类型。
+
+```json
+{"variables":{"tenant":"a","tags":[1,2],"variables":null}}
+```
+
+位置数组、缺失字段和外层多余字段会触发[变量解码错误](error-contract.md#变量解码)。跨进程发送时，两层外部对象占用[信封深度](#json-信封深度)。本地预检和执行仍单独检查[每个值的深度](#flow-变量深度)和[整张表的字节数](#flow-变量字节)。见[外部契约](../ci/consumer/tests/json/vars.rs)。
 
 ### JSON 信封深度
 
@@ -124,7 +147,7 @@ let received: flows::Output = serde_json::from_slice(&bytes)?;
 ### Flow 接入
 
 1. 共享异步处理器用 `registry.bind(kind, routes, handler)`。节点需要独立配置时，用 `registry.register(kind, Stage::new)` 注册返回具体组件的[构造函数](../flows/examples/pipeline.rs)。需要控制组件共享方式时，传入实现 `Factory` 的对象。
-2. `let runner = Runner::build(graph, &registry)?;` 接收文本或 JSON 值。显式限制使用 `Runner::build_with(graph, &registry, limits)?`。两个入口都先检查图和全部节点的注册情况，再按 `nodes` 声明顺序构造组件。[缺少注册](runtime-architecture.md#flow-构建与调度)时不会调用任何工厂。构建成功后可以释放注册表。
+2. `let runner = Runner::build(graph, &registry)?;` 接收文本或 JSON 值。显式限制使用 `Runner::build_with(graph, &registry, limits)?`。两个入口都先检查图、汇聚来源和 `unhandled` 列表，再确认所有节点均已注册。任一步失败都不会调用工厂。通过后按 `nodes` 声明顺序构造组件，逐个检查[组件实际声明的路由](runtime-architecture.md#flow-构建与调度)。构建成功后可以释放注册表。
 3. 每条输入可以是 `Message` 或 `(Vars, Message)`。业务变量不会写入消息。`Options` 只承载控制项和观察器。
 
 | 场景 | 调用 |
@@ -278,7 +301,11 @@ Flow 的 `run::Options` 控制单次请求，并发宽度不能超过 `limits.ru
 
 `explain` 已执行一次。成功时直接用 `report.decision` 或 `report.output`，从中读取统计。再次执行会重复调用宿主函数或组件。失败时从 `failure.error` 和 `failure.steps` 定位问题，没有部分结果。
 
-规则的观察与解释分别使用独立入口。只有需要保留每条通知时才使用 `rules::observer::Collector`。Flow 可以把带观察器的 `Options` 传给 `explain`，回调反映组件实际返回顺序，报告按逻辑步号排列。
+规则的观察与解释分别使用独立入口。只需要总数时读取 `Decision.stats`。需要保留每条通知时可用 [`rules::observer::Collector`](../src/observer/collector.rs)。`events()` 借出历史切片，跨次复用会追加记录。命中与动作的 `rule_id` 类型是 `Arc<str>`，可用 `rule_id.as_ref()` 比较。事件能在引擎释放后独立保留。见[示例](../examples/observer.rs)。
+
+自定义 `Observer` 的 `on_hit(&str)` 和 `on_action(&str, usize)` 用法保持不变。要保留共享 ID 时可实现 `on_rule`，匹配 `observer::Rule::Hit(id)` 或 `observer::Rule::Action(id, index)`，通过 `Arc::clone(id)` 留存。覆盖 `on_rule` 会接管这两类通知的分发，原回调不会再自动调用。开始、完成与错误通知独立。见[外部契约](../ci/consumer/tests/surface.rs)。
+
+Flow 可以把带观察器的 `Options` 传给 `explain`，回调反映组件实际返回顺序，报告按逻辑步号排列。
 
 ### 查看规则依赖
 

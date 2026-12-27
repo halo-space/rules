@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::Error;
 use crate::error::{Path, Phase};
@@ -8,7 +8,23 @@ use super::Compiler;
 use super::names::Names;
 use super::validation;
 
-pub(super) fn compile(
+pub(super) fn object(
+    fields: &Map<String, Value>,
+    names: &Names<'_>,
+    rule_id: &str,
+    compiler: &Compiler,
+    path: &Path<'_>,
+) -> Result<compiled::Fields, Error> {
+    fields
+        .iter()
+        .map(|(key, value)| {
+            let item = compile(value, names, rule_id, compiler, &Path::Key(path, key))?;
+            Ok((key.clone(), item))
+        })
+        .collect()
+}
+
+fn compile(
     value: &Value,
     names: &Names<'_>,
     rule_id: &str,
@@ -26,16 +42,9 @@ pub(super) fn compile(
             })
             .collect::<Result<Vec<_>, Error>>()
             .map(compiled::Template::Array),
-        Value::Object(values) => values
-            .iter()
-            .map(|(key, value)| {
-                Ok((
-                    key.clone(),
-                    compile(value, names, rule_id, compiler, &Path::Key(path, key))?,
-                ))
-            })
-            .collect::<Result<Vec<_>, Error>>()
-            .map(compiled::Template::Object),
+        Value::Object(values) => {
+            object(values, names, rule_id, compiler, path).map(compiled::Template::Object)
+        }
         value => Ok(compiled::Template::Value(value.clone())),
     }
 }

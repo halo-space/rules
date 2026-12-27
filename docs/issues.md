@@ -1,5 +1,29 @@
 # Rules 与 Flow 问题清单
 
+## 已完成 · 0.14.0 与 0.12.0 发布后复查
+
+基线 `ab1116c`。本轮 8 项改动纳入 [`halo-rules 0.15.0` 和 `halo-flows 0.13.0`](release.md#halo-rules-0150-与-halo-flows-0130)。按输入、编译与缓存、匹配与动作、观察、Flow 调度和跨进程消费复查。优先处理单次请求的内存放大，再收紧可能丢失数据的边界。以下 JSON 复现使用独立消费工程，分别启用默认配置和高精度保序。性能项需先测量，再决定是否保留优化。
+
+### P0 · 观察成本
+
+- [x] **P0.1 重复保留规则 ID**　[内置收集器](../src/observer/collector.rs)直接共享编译计划的 ID，保留全部命中、动作下标、顺序和终态。64 KiB ID、512 次命中、16 字节决策上限时，新增堆峰值从 33,796,986 降到 242,554 字节。512 次赋值时从 33,836,037 降到 216,069 字节。3,584 组新旧记录逐字节一致。`observer::Event` 的两个 `rule_id` 字段改为 `Arc<str>`，原有字符串回调可继续使用。见[回归测试](../tests/collector.rs)、[测量记录](history/benchmarks.md#45-p01-观察事件规则-id)和[迁移说明](release.md#halo-rules-0150-与-halo-flows-0130)。
+
+### P1 · 跨进程数据完整性
+
+- [x] **P1.1 规则结果结构**　[统一解码](../src/json/record.rs)覆盖 `Decision`、`Matched`、`FactRef`、`Command`、`Event`、`Update` 和规则 `Stats`。单条与嵌套记录均拒绝位置数组和未知字段。命令 `args` 和事件 `payload` 必须是对象，内部成员与 `Update.value` 可取任意 JSON 值。默认、保序、高精度及组合配置下，576 组合法结果逐字节一致，40 组既有错误的路径、消息和行列一致。见[嵌套定位](../tests/decision/records.rs)、[外部契约](../ci/consumer/tests/json/records.rs)和[迁移说明](release.md#halo-rules-0150-与-halo-flows-0130)。
+- [x] **P1.2 Flow 完成记录**　[完成记录解码](../flows/src/output/completion/wire.rs)按变体拒绝位置数组、未知字段和重复键。`complete` 禁止 `route`，`unhandled` 必须提供合法路由。无效路由值定位到 `completions[i].route`，缺失时在记录上注明字段名。输入字段可乱序。默认、保序、高精度及组合配置覆盖两种记录的全部字段排列，2,880 份完整输出与改动前逐字节一致。见[路径测试](../flows/tests/completion.rs)、[外部契约](../ci/consumer/tests/json/completion.rs)和[迁移说明](release.md#halo-rules-0150-与-halo-flows-0130)。
+- [x] **P1.3 Flow 变量入口**　[Vars 解码](../flows/src/vars/wire.rs)只接受恰含一个 `variables` 对象的具名记录，拒绝位置数组和未知字段。表内复用[业务字段读取](../flows/src/fields.rs)，保留任意变量名、数字精度和重复键诊断。四组 JSON 配置下，672 组合法输入的输出字节和准入结果、64 组深度边界及 40 组既有错误均与改动前一致。见[路径测试](../flows/tests/vars/wire.rs)、[深度与释放](../flows/tests/depth/vars.rs)、[字节预算](../flows/tests/vars.rs)和[迁移说明](release.md#halo-rules-0150-与-halo-flows-0130)。
+
+### P2 · 编译与诊断
+
+- [x] **P2.1 出口声明预检**　[出口预检](../flows/src/compile/exits.rs)在图和汇聚校验后、查询注册表前，按节点和列表顺序拒绝空白、重名及与本节点出边冲突的标签。保留节点 ID 和 `nodes[i].unhandled[j]`。双节点图的末节点声明错误时，工厂调用从 2 次降到 0 次。32 组静态错误的信封与改动前一致，480 组[组件路由检查](../flows/src/compile/routes.rs)的结果和调用次数保持不变。见[多错与扇出回归](../flows/tests/factories/exits.rs)、[外部契约](../ci/consumer/tests/api/exits.rs)和[构建顺序](runtime-architecture.md#flow-构建与调度)。
+- [x] **P2.2 错误信封拼写**　[规则](../src/error/info.rs)和 [Flow](../flows/src/error/info.rs) 只读声明的具名字段，递归检查 `source.location` 和 [汇聚详情](../flows/src/error/join/wire.rs)。未知新增字段和 `ruleID`、`sourcee` 等误拼均报错，保留缺省的可选字段。宿主扩展放在外层，框架新增字段时先升级读取端。四组 JSON 配置下，13 个异常样本的误接收数均从 12 降到 0，344 组合法结果逐字节一致。旧版两个库生成的 6 份快照也完整往返。见[版本边界](error-contract.md#错误信封)、[嵌套定位](../flows/tests/error_info/wire.rs)和[外部契约](../ci/consumer/tests/api/envelope.rs)。
+
+### P3 · 常用路径成本
+
+- [x] **P3.1 字面量列表成员判断**　`in`、`not in` 和 `list.contains` [借用已求值的元素](../src/expression/equality/list.rs)，已有 JSON 数组保留直接比较路径。默认配置下，64 项、每项 32 KiB 的列表在首项命中、末项命中和未命中时，两种运算均少 64 次分配，新增堆峰值从 2,100,625 降至 3,473 字节，完整执行延迟下降 5.6% 至 7.1%。四组 JSON 配置下，38,760 组决策或错误信封及宿主调用记录逐字节一致。见[顺序与限额回归](../tests/membership/literal.rs)、[样本](../ci/resource-bench/examples/list/literal.rs)和[实测记录](history/benchmarks.md#46-p31-字面量列表成员判断)。
+- [x] **P3.2 空事件构造**　[事件动作](../src/runtime/action.rs)先查名额，省略 `payload` 和传入 `{}` 都跳过作用域和预算预检。[事件记录](../src/runtime/output/record.rs)按原字段顺序计费，通过后才复制规则 ID 和名称。默认配置下，128 个绑定、128 条空事件少 128 次分配，执行中位数降低约 91%。单绑定下 64 KiB 名称超出字节预算时，新增堆峰值从 67,172 降到 1,628 字节。四组 JSON 配置共 77,900 组结果、诊断、依赖和调用记录逐字节一致。见[名额优先级](../tests/quota/order.rs)、[字节边界](../tests/quota/identity.rs)、[事件与观察顺序](../tests/events.rs)和[实测记录](history/benchmarks.md#47-p32-空事件构造)。
+
 ## 已完成 · 0.13.0 与 0.11.0 发布后复查
 
 基线 `e3fe0cf`。本轮 8 项改动纳入 [`halo-rules 0.14.0` 和 `halo-flows 0.12.0`](release.md#halo-rules-0140-与-halo-flows-0120)。从使用者的 JSON 接入、计算结果与错误诊断，以及框架的编译、缓存、匹配、动作、Flow 调度和资源限制两方面复查。优先控制单次请求可放大的内存，再处理静默数据变化和接入差异，最后优化常规执行成本。初查使用 macOS arm64、Rust 1.101.0、调试构建和 `serde_json/arbitrary_precision,preserve_order`。[分配计数器](../ci/resource-bench/src/meter.rs)从输入和引擎备好后开始，测量执行期间相对起点的堆分配峰值。结果不等于进程 RSS。
@@ -16,7 +40,7 @@
 
 ### P2 · 接入契约
 
-- [x] **P2.1 消息输入形状**　[消息读取器](../flows/src/message/wire.rs)只接受恰含 `payload` 和 `metadata` 的对象，拒绝位置数组及外层 `meta`、`bytes` 等未知字段。嵌套消息沿用同一校验，保留业务字段、高精度数字和重复键诊断。四种 JSON 特性组合共 2,624 组合法输入的新旧输出逐字节一致。见[嵌套定位](../flows/tests/message.rs)、[外部契约](../ci/consumer/tests/json/runtime.rs)和[迁移说明](release.md#halo-rules-0140-与-halo-flows-0120)。
+- [x] **P2.1 消息输入形状**　[消息读取器](../flows/src/record.rs)只接受恰含 `payload` 和 `metadata` 的对象，拒绝位置数组及外层 `meta`、`bytes` 等未知字段。嵌套消息沿用同一校验，保留业务字段、高精度数字和重复键诊断。四种 JSON 特性组合共 2,624 组合法输入的新旧输出逐字节一致。见[嵌套定位](../flows/tests/message.rs)、[外部契约](../ci/consumer/tests/json/runtime.rs)和[迁移说明](release.md#halo-rules-0140-与-halo-flows-0120)。
 - [x] **P2.2 超大整数算术**　高精度输入 `o.a = 18446744073709551617` 时，`o.a + 0 == o.a` 已恢复为真，`o.a % 2` 返回整数 `1`。[整数运算](../src/expression/arithmetic/integer.rs)保留常规溢出检查，宽整数按 `i128` 精确求值，越界报错。非零余数与被除数同号。[浮点运算与除法](../src/expression/arithmetic.rs)拒绝有损的整数转换。38,345 组独立对照一致，覆盖整数、浮点结果及错误分支。见[算术边界](expression-language.md#字面量与算术)、[常规回归](../tests/arithmetic.rs)、[高精度契约](../ci/consumer/tests/precision/arithmetic.rs)和[升级说明](release.md#halo-rules-0140-与-halo-flows-0120)。
 
 ### P3 · 常用路径成本

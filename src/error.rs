@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::json::record;
+
 mod code;
 pub(super) mod failure;
 mod info;
@@ -11,12 +13,13 @@ pub use code::Code;
 pub use info::Info;
 pub(crate) use path::Path;
 
-/// Stable phase and path information attached to a compiler or runtime error.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Location {
-    phase: Phase,
-    path: String,
+record! {
+    /// Stable phase and path information attached to a compiler or runtime error.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Location {
+        phase: Phase,
+        path: String,
+    }
 }
 
 /// Execution phase that produced an error.

@@ -302,6 +302,49 @@ fn observer_adapters_and_callbacks_have_distinct_roles() -> Result<(), rules::Er
 }
 
 #[test]
+fn retained_ids_do_not_require_borrowing_the_plan() -> Result<(), rules::Error> {
+    use rules::observer::Rule;
+
+    #[derive(Default)]
+    struct Audit(Vec<Arc<str>>);
+
+    impl rules::Observer for Audit {
+        fn on_rule(&mut self, notice: Rule<'_>) {
+            let (Rule::Hit(id) | Rule::Action(id, _)) = notice;
+            self.0.push(Arc::clone(id));
+        }
+    }
+
+    let engine = Engine::build(json!({"schemaVersion":"1.0","id":"shop","rules":[{
+        "id":"price","when":[{"type":"order","as":"o"}],
+        "then":[{"type":"assign","target":"o.total","value":"7"}]
+    }]}))?;
+    let order = || Fact::new("order", "o1", json!({}));
+    let mut audit = Audit::default();
+    engine.execute_with_observer(order(), &mut audit)?;
+    let mut log = rules::observer::Collector::new();
+    engine.execute_with_observer(order(), &mut log)?;
+    drop(engine);
+    let [
+        ObserverEvent::Start { .. },
+        ObserverEvent::Hit { rule_id: hit },
+        ObserverEvent::Action {
+            rule_id: action,
+            action_index: 0,
+        },
+        ObserverEvent::Complete { .. },
+    ] = log.events()
+    else {
+        panic!("expected a hit and one action");
+    };
+    assert_eq!(hit.as_ref(), "price");
+    assert_eq!(audit.0.len(), 2);
+    assert!(Arc::ptr_eq(hit, action));
+    assert!(audit.0.iter().all(|id| Arc::ptr_eq(id, hit)));
+    Ok(())
+}
+
+#[test]
 fn variable_bytes_use_the_inner_map_and_report_the_entry() -> Result<(), Box<dyn std::error::Error>>
 {
     let graph = r#"{"id":"vars","entry":"start","nodes":[{"id":"start","kind":"echo"}]}"#;

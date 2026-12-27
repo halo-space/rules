@@ -1,20 +1,23 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::{Error, depth, size};
 
+mod wire;
+
 /// Immutable business variables supplied to a Flow run.
+///
+/// JSON requires a single `variables` field holding an object. Names inside
+/// that object are business keys and values may be any JSON type.
 ///
 /// Each value may contain up to 127 nested arrays or objects. Admission
 /// checks the compact JSON size of the nonempty [map](Self::values) against
 /// [`max_vars_bytes`](crate::limits::Run::max_vars_bytes) once per input.
 /// Dropping unchecked variables is safe, even without polling the run.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Vars {
-    #[serde(deserialize_with = "crate::fields::read")]
     variables: BTreeMap<String, Value>,
 }
 

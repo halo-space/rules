@@ -18,6 +18,16 @@ pub fn field<'de, D: Deserializer<'de>>(input: D) -> Result<Value, D::Error> {
     input.deserialize_any(Reader)
 }
 
+/// Keep the business keys open while requiring an object at the root.
+pub(crate) fn object<'de, D: Deserializer<'de>>(input: D) -> Result<Value, D::Error> {
+    let Data(value) = super::record::read(input)?;
+    if value.is_object() {
+        Ok(value)
+    } else {
+        Err(de::Error::custom("expected a JSON object"))
+    }
+}
+
 /// Untyped data read from JSON text or a normalized definition.
 #[derive(Debug)]
 pub(crate) struct Data(pub(crate) Value);

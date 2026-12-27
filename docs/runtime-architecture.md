@@ -36,7 +36,9 @@
 
 规则在 `Fact`、`Event`、`Update` 和 `Command` 的业务字段上使用该回调，`Decision` 直接组合这些类型。
 
-Flow 的[消息读取器](../flows/src/message/wire.rs)只接收对象，将原始映射交给 [`Parts`](../flows/src/message.rs) 检查两个必填字段并拒绝额外字段。`payload` 交给 `json::field`，[字段表](../flows/src/fields.rs)逐项读取元数据和变量并判重。业务对象的键名保持自由。[完成记录](../flows/src/output/completion.rs)直接从原始解码器读取 `Message`，即使 `type` 排在消息之后也能识别真实的高精度数字。若先把整条记录缓存为无类型的 Serde 数据，字面键和数字令牌会变得无法区分。
+Flow 的[记录读取器](../flows/src/record.rs)只接收对象，消息和错误信封共享这个入口。[错误信封](error-contract.md#错误信封)直接读取规则来源。[汇聚详情](../flows/src/error/join/wire.rs)按字段到达顺序校验标签和数据，保留嵌套错误位置。
+
+消息将原始映射交给 [`Parts`](../flows/src/message.rs) 检查两个必填字段并拒绝额外字段。`payload` 交给 `json::field`，[字段表](../flows/src/fields.rs)逐项读取元数据和变量并判重。业务对象的键名保持自由。[完成记录](../flows/src/output/completion.rs)直接从原始解码器读取 `Message`，即使 `type` 排在消息之后也能识别真实的高精度数字。若先把整条记录缓存为无类型的 Serde 数据，字面键和数字令牌会变得无法区分。
 
 [绑定解码](../src/model/bindings.rs)只负责 `Matched` 和 `Command` 的事实引用表。读取每个键时在目标 `BTreeMap` 定位条目，重名立即报错，空位在 `FactRef` 解码成功后写入。判重在 Serde 的键回调内完成，路径追踪器能保留解转义后的名字。序列化仍由原记录和有序表负责。
 
@@ -126,6 +128,8 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [参数收集](../src/expression/items.rs)按源码顺序检查深度和完整紧凑编码，记录已求出的操作数。表达式数组中的字段可继续借用。[列表函数](../src/expression/builtins/list.rs)能直接访问已收集的元素，`string.trim` 可借用原字符串的切片。执行宿主函数时先检查调用次数，再将操作数转换成连续的 `Value`，签名保持 `&[Value]`。[阶段预算](../src/expression/budget.rs)在宿主调用前检查次数，调用成功后检查返回值。各类函数共用[参数字节和结果限制](expression-language.md#求值预算)。见[列表测量](benchmarks.md#内置列表函数)。
 
+[成员判断](../src/expression/equality/list.rs)只接收已完成求值和计费的操作数。`in`、`not in` 和 `list.contains` 直接借用列表、字符串切片和查找值。两边都是已有 JSON 时直接走[相等比较](../src/expression/equality.rs)。遇到字面量数组时，按下标成对访问，先比较长度，再进入元素。搜索仅在当前调用内复用遍历栈，上一项失配后丢弃未访问的同级元素。见[列表对照](benchmarks.md#字面量列表成员判断)。
+
 [作用域](../src/expression/scope.rs)最多记录一份已通过[单值检查](../src/expression/bounds.rs)的不可变数组引用。路径直接或经变量指向同一输入数组时才复用检查。准备阶段可修改的值和变量槽持有的自有数组均不进入记录。该引用随作用域释放，计划和缓存不保存检查状态。比较结果、函数调用和容器计费仍逐次处理。
 
 [求值栈](../src/expression/eval/stack.rs)独立检查[等待中的操作数](expression-language.md#等待中的操作数)。启用上限时，每个栈帧记录到该层的在用总额，弹出后直接恢复外层总额。重新压入一个参数组时只使用当前累计值。求值栈就地保存首个待处理操作，嵌套操作按需扩展。求值器迭代处理长变量链，失败时从栈顶回溯到最近的变量声明。见[归因测试](../tests/diagnostics.rs)和[长链测试](../tests/vars.rs)。
@@ -188,9 +192,11 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 
 [动作执行](../src/runtime/action.rs)通过当前命中的 [Actions](../src/runtime/output/actions.rs) 申请对应的 [Slot](../src/runtime/output/slot.rs)。名额可用时才创建作用域、求值或渲染。每个 `Slot` 独占借用对应的结果集合，最多提交一条记录。若提交前失败，集合长度和累计字节数保持不变。详见[动作名额](rule-ir-schema.md#动作名额)。
 
-`invoke` 借用当前 `Matched` 的规则 ID 和有序绑定表。[命令记录](../src/runtime/output/record.rs)按 `name`、`args`、`ruleId`、`bindings` 编码。`assign` 只更新事实的 `data`，因此身份保持不变。每次渲染参数都从当前事实创建独立作用域，同一规则的其他命中也各自持有绑定。见[更新与顺序回归](../tests/commands.rs)。
+[模板编译](../src/compiler/template.rs)把事件的 `payload` 和命令的 `args` 编译为有序字段。省略和 `{}` 都生成零个字段，显式 `null` 和非对象仍报错。零字段动作直接提交空对象，省去作用域和预算副本。非空模板在渲染字段前用预算副本检查包含空对象的完整记录。每次渲染都从当前事实创建独立作用域。
 
-参数非空时，先用预算副本预检含全部绑定的空参数命令，空间足够才渲染。省略 `args` 或传入 `{}` 时直接提交空参数命令。每条完整命令都按编码顺序独立计费，通过后才复制绑定。完成所有动作后仍校验包含事实、统计和外层结构的完整决策。见[身份计费回归](../tests/quota/identity.rs)。
+[事件与命令记录](../src/runtime/output/record.rs)借用当前 `Matched` 的规则 ID 和计划中的名称。`event` 按 `ruleId`、`name`、`payload` 编码。`invoke` 还借用有序绑定，按 `name`、`args`、`ruleId`、`bindings` 编码。`assign` 只更新事实的 `data`，身份保持不变。见[更新与顺序回归](../tests/commands.rs)。
+
+每条记录提交时独立计费，成功后才复制名称和身份并通知观察器。全部动作完成后，仍独立校验包含事实、统计和外层结构的完整决策。见[逐字节回归](../tests/quota/identity.rs)和[事件顺序](../tests/events.rs)。
 
 静态值借自计划，变量按需求值，后续动作能看到先前的写入。失败时不交付部分决策。
 
@@ -202,6 +208,8 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 | `Observer` | 输入校验通过后发送开始通知，全部选中命中的通知先于首个动作。每个成功动作通知一次。最终只发送一次完成或错误通知，完成回调借用决策中的统计。 |
 | [解释](../src/explain/trace.rs) | 进入规则时按声明顺序合并此前的禁用行，执行选中命中时累计选择数，成功后补齐末尾禁用行。输入被拒时不会创建规则行。 |
 
+[编译计划](../src/model/compiled.rs)为每条启用规则持有一个 `Arc<str>` 标识。[运行时](../src/runtime/hooks.rs)只在观察模式下借出 `observer::Rule`，[默认分发](../src/observer/hooks.rs)把它转给已有字符串回调。[内置收集器](../src/observer/collector.rs)直接保留共享标识，单条事件无需复制或比较完整 ID。持有事件不会延长编译计划、表达式或宿主闭包的生命周期。事件数组仍按通知条数增长，宿主负责管理跨次留存。见[事件归属与错误回归](../tests/collector.rs)。
+
 [生命周期回归](../tests/lifecycle.rs)对照三个入口的结果和错误。[解释回归](../tests/explain.rs)检查模式短路、禁用规则和原始错误下标。
 
 [模板路径](../src/error/path.rs)在递归遍历时借用父路径，仅出错时拼接完整字符串。诊断字段见[错误契约](error-contract.md)，报告字段见[规则解释](api.md#解释规则结果)。
@@ -211,10 +219,11 @@ JSON → Raw → Typed → Compiled → Plan → Engine
 [构建入口](../flows/src/run/build.rs)把图交给[编译器](../flows/src/compile.rs)。构建按以下顺序执行。
 
 1. [记录检查](../flows/src/definition/schema/records.rs)只约束图、节点和边，`config` 由组件工厂解释。[定义解码](../flows/src/definition/schema.rs)保留原始字段路径。检查编译限制、[图结构](../flows/src/compile/graph.rs)和[汇聚来源](../flows/src/compile/joins.rs)。
-2. [节点编译](../flows/src/compile/nodes.rs)按 `nodes` 声明顺序从注册表借用工厂。遇到首个未注册类型就返回 `UnknownComponent`，标明节点，不分配运行步号。前两步失败均不会调用工厂。
-3. 注册齐全后按同一顺序调用工厂，每个节点调用一次。工厂直接借用归一化后的原始 `config`。[决策配置](../flows/src/decision/config.rs)只校验外层字段，把 `rules` 原样交给规则编译器。每次构造后立即校验组件声明的出口并建立[路由索引](../flows/src/compile/routes.rs)。配置或出口错误会阻止后续构造，已发生的宿主调用不会回滚。
+2. [出口预检](../flows/src/compile/exits.rs)按节点和列表顺序检查 `unhandled`，拒绝空字符串、首尾空白、同一节点内重名和与本节点出边冲突的标签。只检查有声明的节点，临时集合借用标签，每个节点检查完即释放。入边和其他节点可以使用相同标签。
+3. [节点编译](../flows/src/compile/nodes.rs)按 `nodes` 声明顺序从注册表借用工厂。遇到首个未注册类型就返回 `UnknownComponent`，标明节点，不分配运行步号。前三步失败均不会调用工厂。
+4. 注册齐全后按同一顺序调用工厂，每个节点调用一次。工厂直接借用归一化后的原始 `config`。[决策配置](../flows/src/decision/config.rs)只校验外层字段，把 `rules` 原样交给规则编译器。每次构造后立即校验组件声明的出口并建立[路由索引](../flows/src/compile/routes.rs)。配置或出口错误会阻止后续构造，已发生的宿主调用不会回滚。
 
-边按起点分组时保留原始下标，出口校验失败时使用定义中的 `edges[i].route`。[错误信封](error-contract.md#定义路径)同时保留 Flow 定义路径与内嵌规则自己的位置。临时工厂列表受 `max_nodes` 限制。计划只保留建好的组件与路由等执行数据，运行时无需查注册表。
+边按起点分组时保留原始下标。组件未声明边所用的路由时，定位到 `edges[i].route`。显式出口错误定位到 `nodes[i].unhandled[j]`，严格模式遗漏出口时定位到整个 `nodes[i].unhandled`。见[工厂调用与首错测试](../flows/tests/factories/exits.rs)。[错误信封](error-contract.md#定义路径)同时保留 Flow 定义路径与内嵌规则自己的位置。临时工厂列表受 `max_nodes` 限制。计划只保留建好的组件与路由等执行数据，运行时无需查注册表。
 
 | 模块 | 职责 |
 |---|---|

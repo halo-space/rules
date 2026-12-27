@@ -1,13 +1,19 @@
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::Error;
 use crate::error::Code;
 
-pub(super) fn object(value: Option<&Value>, name: &str, rule_id: &str) -> Result<(), Error> {
-    if value.is_some_and(|value| !value.is_object()) {
-        return Err(schema(format!("{name} must be an object"), rule_id));
+/// Missing action fields and an empty object have identical semantics.
+pub(super) fn object(
+    value: Option<Value>,
+    name: &str,
+    rule_id: &str,
+) -> Result<Map<String, Value>, Error> {
+    match value {
+        None => Ok(Map::new()),
+        Some(Value::Object(fields)) => Ok(fields),
+        Some(_) => Err(schema(format!("{name} must be an object"), rule_id)),
     }
-    Ok(())
 }
 
 pub(super) fn name(value: &str, name: &str, rule_id: &str) -> Result<(), Error> {

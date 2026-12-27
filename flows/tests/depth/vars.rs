@@ -98,6 +98,31 @@ fn deep_borrows_preserve_ownership_and_batch_priority() {
 }
 
 #[test]
+fn the_two_wire_objects_do_not_reduce_local_depth() {
+    let runner = single(Limits::default(), Outcome::Complete);
+    for depth in MAX - 2..=MAX {
+        let wire = json!({"variables":{"x":arrays(depth),"y":objects(depth)}});
+        let vars: Vars = serde_json::from_value(wire).unwrap();
+        let bytes = serde_json::to_vec(&vars).unwrap();
+        let encoded = rules::json::encode(&vars, bytes.len());
+        let decoded = serde_json::from_slice::<Vars>(&bytes);
+        if depth == MAX - 2 {
+            assert_eq!(encoded.unwrap(), bytes);
+            assert_eq!(decoded.unwrap(), vars);
+        } else {
+            assert_eq!(
+                encoded.unwrap_err().location().unwrap().path(),
+                "JSON depth"
+            );
+            assert!(decoded.unwrap_err().to_string().contains("recursion limit"));
+        }
+        let pair = (vars, Message::new(1));
+        runner.check(&pair).unwrap();
+        block_on(runner.run(pair)).unwrap();
+    }
+}
+
+#[test]
 fn decoded_values_are_checked_at_admission() {
     let wire = json!({"variables":{"x":arrays(MAX + 1)}});
     let vars: Vars = serde_json::from_value(wire.clone()).unwrap();

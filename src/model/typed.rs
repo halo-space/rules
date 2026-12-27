@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{Mode, Policy};
 
@@ -44,10 +44,10 @@ pub(crate) enum Action {
     },
     Event {
         name: String,
-        payload: Option<Value>,
+        payload: Map<String, Value>,
     },
     Invoke {
         name: String,
-        args: Option<Value>,
+        args: Map<String, Value>,
     },
 }

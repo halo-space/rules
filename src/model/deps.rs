@@ -35,9 +35,9 @@ impl Deps {
         deps.finish()
     }
 
-    pub(crate) fn template(template: Option<&Template>) -> Self {
+    pub(crate) fn fields(fields: &[(String, Template)]) -> Self {
         let mut deps = Self::default();
-        if let Some(template) = template {
+        for (_, template) in fields {
             deps.walk(template);
         }
         deps.finish()

@@ -1,5 +1,6 @@
 use rules::{Cache, Compiler, Engine, Fact};
-use serde_json::json;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 #[cfg(feature = "precision")]
 #[path = "precision"]
@@ -18,12 +19,18 @@ mod precision {
 mod bindings;
 #[path = "json/cache.rs"]
 mod cache;
+#[path = "json/completion.rs"]
+mod completion;
 #[path = "precision/keys.rs"]
 mod keys;
+#[path = "json/records.rs"]
+mod records;
 #[path = "json/runtime.rs"]
 mod runtime;
 #[path = "json/text.rs"]
 mod text;
+#[path = "json/vars.rs"]
+mod vars;
 #[path = "json/wire.rs"]
 mod wire;
 
@@ -31,6 +38,15 @@ const SOURCE: &str = r#"{"id":"prices","schemaVersion":"1.0","payloads":[
     {"name":"obj","value":{"z":1,"a":2}},{"name":"min","type":"number","value":1.25}],
     "rules":[{"id":"check","when":[{"type":"order","as":"o","where":"o.price >= min"}],
     "then":[{"type":"event","event":"audit","payload":{"text":"value={{obj}}"}}]}]}"#;
+
+fn reject<T: DeserializeOwned>(input: &Value) {
+    let text = input.to_string();
+    assert!(serde_json::from_str::<T>(&text).is_err(), "{text}");
+    assert!(serde_json::from_slice::<T>(text.as_bytes()).is_err());
+    assert!(serde_json::from_reader::<_, T>(text.as_bytes()).is_err());
+    assert!(T::deserialize(input).is_err());
+    assert!(serde_json::from_value::<T>(input.clone()).is_err());
+}
 
 fn fact() -> Fact {
     Fact::new("order", "1", json!({"price":1.25}))

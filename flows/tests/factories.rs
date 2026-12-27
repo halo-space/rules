@@ -7,6 +7,9 @@ use flows::{
 };
 use serde_json::{Value, json};
 
+#[path = "factories/exits.rs"]
+mod exits;
+
 struct Forward(Route);
 
 impl Component for Forward {

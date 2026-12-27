@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.14.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.15.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.14.0" }
+rules = { package = "halo-rules", version = "=0.15.0" }
 serde_json = "1"
 ```
 
@@ -153,6 +153,12 @@ Positional records are rejected. For an intact owned `serde_json::Value`,
 on a malformed record. The engine checks nonblank identity, uniqueness,
 object data and limits during preflight or execution.
 
+When reading a decision or a standalone result record, use named objects
+with only the declared fields. This also applies to fact references inside
+bindings and to rule statistics. Put business fields such as `amount` inside
+a command's `args` or an event's `payload`. Both must be objects. Their
+members and an update's `value` can hold any JSON value, including arrays.
+
 The decoder preserves literal keys such as `"$serde_json::private::Number"` alongside
 high-precision numbers. It rejects duplicate business keys after unescaping.
 The decoder also requires unique binding names per match or command.
@@ -220,6 +226,11 @@ its budget name in `error.location()`. For example, with `max_facts = 1`,
 a second Fact exceeds the `facts` limit at `facts[1]`. Both `check` and
 `execute` preserve this index in the error snapshot.
 
+For transport, serialize `error.info()` and decode it as `rules::error::Info`.
+The snapshot and its `location` require named objects with known fields.
+Use `ruleId` exactly. Keep host versions and metadata outside the snapshot.
+Optional fields may be absent. Upgrade readers before sending new fields.
+
 ### Pure functions
 
 Register trusted callbacks on a local `rules::Compiler` before calling
@@ -244,6 +255,14 @@ For live metrics, pass a caller-owned `rules::Observer`. Use
 `rules::observer::Collector` to retain events or `rules::observer::Tracing`
 to forward them with the `tracing` feature enabled. Both adapters implement
 the same observer trait.
+
+Hit and action events retained by the collector share
+the compiled rule ID as `Arc<str>`. Compare `rule_id.as_ref()` with a string
+literal. Existing `on_hit` and `on_action` callbacks still receive `&str`.
+To keep IDs beyond the run, override `on_rule` and clone the shared ID in
+`rules::observer::Rule::Hit` or `Rule::Action`. Overriding `on_rule` replaces
+the default dispatch to those two callbacks. A reused collector keeps its
+previous events. Use a fresh collector to limit the history to one execution.
 
 ```rust
 struct Metrics;

@@ -7,8 +7,9 @@ use crate::{Error, Limits, Registry, Runner, compile};
 impl Runner {
     /// Builds a reusable runner from text or an owned JSON value with default limits.
     ///
-    /// Both build methods validate the graph and resolve all component kinds
-    /// before calling any factory. Factories run in node declaration order.
+    /// Both build methods validate the graph, joins and explicit exits before
+    /// resolving all component kinds. Invalid, repeated or connected exit labels
+    /// stop construction before any factory runs. Factories run in node order.
     /// Each component's routes are checked before building the next node.
     ///
     /// # Errors

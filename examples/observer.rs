@@ -41,17 +41,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         }) if rule_set_id == "observed_rules"
     ));
     assert!(
-        collector
-            .events()
-            .iter()
-            .any(|event| matches!(event, Event::Hit { rule_id } if rule_id == "mark_review"))
+        collector.events().iter().any(
+            |event| matches!(event, Event::Hit { rule_id } if rule_id.as_ref() == "mark_review")
+        )
     );
     assert!(collector.events().iter().any(|event| matches!(
         event,
         Event::Action {
             rule_id,
             action_index: 0
-        } if rule_id == "mark_review"
+        } if rule_id.as_ref() == "mark_review"
     )));
     assert!(
         collector

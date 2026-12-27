@@ -67,7 +67,7 @@ impl<'a, 'input: 'a> Items<'a, 'input> {
                 });
             }
             Kind::Call(Function::Builtin(f)) => {
-                return builtins::call(*f, self.values, budget.values);
+                return builtins::call(*f, &self.values, budget.values);
             }
             Kind::Call(Function::Custom(f)) => {
                 budget.call(f, self.values.into_iter().map(Operand::into_owned))?

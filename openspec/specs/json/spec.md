@@ -184,3 +184,99 @@ wire representation, and runtime admission limits unchanged.
 - **WHEN** a measured message receives a malformed replacement
 - **THEN** the original data and measurement remain intact
 - **AND** a subsequent valid replacement carries no prior measurement
+
+### Requirement: Rule results require named fields
+
+Decision, Matched, FactRef, Command, Event, Update and rule Stats SHALL decode
+only from objects with the declared wire fields. They SHALL reject positional
+arrays and unknown fields for standalone and embedded records, including
+references inside binding maps. Decision version MAY be absent or null.
+Path-aware readers SHALL retain the containing field, index and binding name
+and identify an unknown member. Existing duplicate and type errors SHALL
+retain their source location and precedence.
+
+#### Scenario: Invalid second command
+
+- **WHEN** the second command is a positional array or contains an unknown amount field
+- **THEN** decoding fails at commands[1] or commands[1].amount respectively for a path-aware reader
+
+#### Scenario: Nested reference
+
+- **WHEN** a matched binding contains a positional fact reference
+- **THEN** decoding fails at the named binding including its containing match index
+
+### Requirement: Business data in rule results
+
+Command args and Event payload SHALL be JSON objects. Their members and
+Update value SHALL accept arbitrary JSON values. Valid results SHALL retain
+the supported numeric precision, literal business keys, duplicate-key checks,
+binding order and serialized field order.
+
+#### Scenario: Open business objects
+
+- **WHEN** arguments and payloads contain arrays, wide numbers or keys resembling framework fields or number markers
+- **THEN** their values survive decoding and re-encoding with the active JSON features
+
+#### Scenario: Invalid business root
+
+- **WHEN** an argument or payload root is an array, scalar or null
+- **THEN** decoding fails at that field while the same value remains valid as an update value
+
+### Requirement: Flow completions require variant-specific named fields
+
+A standalone Completion or a completion in Output SHALL be an object. The
+complete variant SHALL contain exactly type, node and message. The unhandled
+variant SHALL also require route. Fields MAY appear in any order. Unknown
+members, repeated decoded names, positional arrays and other tags SHALL fail.
+Decoding SHALL retain the existing Message semantics, supported precision and
+business keys. Encoding SHALL retain the order type, node, optional route,
+message and the existing byte accounting.
+
+#### Scenario: Extra field or positional completion
+
+- **WHEN** a completion contains an extra field or is a positional array
+- **THEN** a path-aware reader reports the extra field or the containing record with its output index
+
+#### Scenario: Invalid route value
+
+- **WHEN** an unhandled record has a null, non-string, blank or untrimmed route
+- **THEN** decoding fails at the route field even when type follows route
+- **AND** a missing route is reported by name on the containing record
+
+#### Scenario: Conflicting fields
+
+- **WHEN** a complete tag and a route occur in one record
+- **THEN** the reader rejects the conflict at the second of those fields
+
+#### Scenario: Tag after message
+
+- **WHEN** message precedes type and contains nested arrays, literal number-marker keys and numeric tokens
+- **THEN** business values and valid compact output order survive a round trip for both variants
+
+### Requirement: Flow variables require a named envelope
+
+Vars SHALL decode only from an object containing exactly one variables member
+whose value is an object. Unknown and repeated outer keys and positional arrays
+SHALL fail, including inside a host record. Within the variable map arbitrary
+business names and JSON values SHALL remain valid. Existing duplicate-key
+diagnostics, numeric precision, literal keys and compact serialization order
+SHALL be preserved.
+
+#### Scenario: Misplaced variable
+
+- **WHEN** a tenant key appears beside variables
+- **THEN** decoding fails at the unexpected member for a path-aware reader
+- **AND** the same name is valid inside variables
+
+#### Scenario: Business objects and repeated names
+
+- **WHEN** a variable is named variables or uses a literal number marker
+- **THEN** its value survives a round trip with the active JSON features
+- **AND** a name repeated after unescaping still fails before reading its second value
+
+#### Scenario: Envelope and local admission have separate budgets
+
+- **WHEN** a host decodes an intact variable map and submits it to the runner
+- **THEN** local depth is checked per value before charging the compact map
+- **AND** the empty map costs zero bytes and the outer envelope is excluded from local billing
+- **AND** the text transport limit still counts both outer containers

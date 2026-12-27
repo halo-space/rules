@@ -92,3 +92,54 @@ fn a_visit_can_fail_before_the_condition_is_reached() -> Result<(), rules::Error
     }
     Ok(())
 }
+
+#[test]
+fn snapshots_and_locations_require_known_fields() {
+    use rules::error::{Info, Location};
+
+    let mut input = json!({"code":"invalid_fact","message":"bad fact","ruleId":"one",
+        "location":{"phase":"fact","path":"facts[0]"}});
+    for (key, path) in [
+        ("ruleID", "ruleID"),
+        ("version", "version"),
+        ("phaze", "location.phaze"),
+    ] {
+        let mut invalid = input.clone();
+        if key == "phaze" {
+            invalid["location"][key] = json!("action");
+            assert!(serde_json::from_value::<Location>(invalid["location"].clone()).is_err());
+        } else {
+            invalid[key] = json!(null);
+        }
+        let wire = invalid.to_string();
+        let mut reader = serde_json::Deserializer::from_str(&wire);
+        for error in [
+            serde_path_to_error::deserialize::<_, Info>(&mut reader).unwrap_err(),
+            serde_path_to_error::deserialize::<_, Info>(&invalid).unwrap_err(),
+            serde_path_to_error::deserialize::<_, Info>(invalid).unwrap_err(),
+        ] {
+            assert_eq!(error.path().to_string(), path, "{error}");
+            assert!(error.inner().to_string().contains(key), "{error}");
+        }
+    }
+    input["location"] = json!(["fact", "facts[0]"]);
+    assert!(serde_json::from_value::<Info>(input).is_err());
+    assert!(
+        serde_json::from_value::<Info>(json!(["invalid_fact", "bad fact", null, null, null]))
+            .is_err()
+    );
+    assert!(serde_json::from_value::<Location>(json!(["fact", "facts[0]"])).is_err());
+}
+
+#[test]
+fn null_does_not_mask_a_repeated_rule_field() {
+    let error = serde_json::from_str::<rules::error::Info>(
+        r#"{"code":"invalid_fact","message":"bad","ruleId":null,"ruleId":"late"}"#,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("duplicate field `ruleId`"),
+        "{error}"
+    );
+    assert!(error.column() > 0);
+}

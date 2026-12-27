@@ -15,12 +15,12 @@ pub(super) fn execute(
         let selection = Selection::new(hit, &ctx.memory)?;
         let mut actions = output
             .select(selection)
-            .map_err(|error| error.with_rule_id(rule.id.clone()))?;
+            .map_err(|error| error.with_rule_id(rule.id.as_ref()))?;
 
         hooks.matched(rule.sequence);
         for (action_index, action) in rule.actions.iter().enumerate() {
             action::execute(action, action_index, hit, ctx, &mut actions).map_err(|error| {
-                error.with_rule_id(rule.id.clone()).at(
+                error.with_rule_id(rule.id.as_ref()).at(
                     Phase::Action,
                     format!("rules[{}].then[{action_index}]", rule.sequence),
                 )

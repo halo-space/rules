@@ -7,11 +7,14 @@ use super::number;
 use super::value::{eval_error, type_name};
 use crate::Error;
 
+mod list;
+pub(super) use list::List;
+
 pub(super) fn equal(left: &Value, right: &Value) -> Result<bool, Error> {
     compare(left, right, &mut Vec::new())
 }
 
-pub(super) fn contains(values: &[Value], expected: &Value) -> Result<bool, Error> {
+fn contains(values: &[Value], expected: &Value) -> Result<bool, Error> {
     let mut stack = Vec::new();
     for value in values {
         if compare(value, expected, &mut stack)? {
@@ -78,11 +81,7 @@ fn compare<'a>(
                 }
             }
             _ => {
-                return Err(eval_error(format!(
-                    "cannot compare {} and {} for equality",
-                    type_name(left),
-                    type_name(right)
-                )));
+                return Err(mismatch(type_name(left), type_name(right)));
             }
         }
 
@@ -97,4 +96,8 @@ fn compare<'a>(
             stack.pop();
         }
     }
+}
+
+fn mismatch(left: &str, right: &str) -> Error {
+    eval_error(format!("cannot compare {left} and {right} for equality"))
 }

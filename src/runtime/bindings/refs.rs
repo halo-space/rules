@@ -23,7 +23,7 @@ pub(in crate::runtime) enum Refs<'a> {
 
 impl<'a> Refs<'a> {
     pub(in crate::runtime) fn new(hit: &Hit<'a>, memory: &'a Memory) -> Result<Self, Error> {
-        let rule_id = hit.rule.id.as_str();
+        let rule_id = hit.rule.id.as_ref();
         let entry = |name: &'a str, handle| {
             let fact =
                 resolve(memory, name, handle).map_err(|error| error.with_rule_id(rule_id))?;

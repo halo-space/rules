@@ -2,13 +2,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::OnceLock;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::{Error, depth, size};
 
 mod count;
-mod wire;
 
 /// A payload and its transport metadata.
 ///
@@ -21,7 +20,7 @@ mod wire;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Message {
-    #[serde(deserialize_with = "wire::read")]
+    #[serde(deserialize_with = "read")]
     parts: Parts,
     // Only a complete measurement of both immutable parts permits ordinary drop.
     #[serde(skip)]
@@ -37,6 +36,10 @@ struct Parts {
     payload: Value,
     #[serde(deserialize_with = "crate::fields::read")]
     metadata: BTreeMap<String, Value>,
+}
+
+fn read<'de, D: Deserializer<'de>>(input: D) -> Result<Parts, D::Error> {
+    crate::record::read(input, "a message object with payload and metadata")
 }
 
 impl Message {

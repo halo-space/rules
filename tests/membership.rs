@@ -1,3 +1,6 @@
+#[path = "membership/literal.rs"]
+mod literal;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

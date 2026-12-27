@@ -4,6 +4,9 @@ use std::hint::black_box;
 use rules::{Engine, Fact};
 use serde_json::{Value, json};
 
+#[path = "list/literal.rs"]
+mod literal;
+
 #[cfg(feature = "alloc")]
 #[path = "../src/meter.rs"]
 mod meter;
@@ -67,4 +70,5 @@ fn main() {
     let text = json!({"x":vec!["x".repeat(64);1024]});
     sample("text", &text, "list.length(o.x) == 1024", 1);
     sample("needle", &text, "list.contains([], o.x)", 0);
+    literal::run();
 }

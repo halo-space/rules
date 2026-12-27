@@ -55,6 +55,7 @@ pub(super) fn validate(definition: &Definition, limits: Compile) -> Result<Graph
     validate_acyclic(incoming, &edges)?;
 
     let joins = super::joins::compile(definition, &indexes, &edges)?;
+    super::exits::check(&definition.nodes, &edges)?;
     Ok(Graph {
         entry,
         edges,

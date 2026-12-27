@@ -140,18 +140,16 @@ fn normalize_action(value: &Value, rule_id: &str) -> Result<typed::Action, Error
         Some("event") => {
             let input::Event { name, payload, .. } =
                 schema::record(value, "action", rule_id, &["event"])?;
-            let payload = payload.map(|data| data.0);
             validation::name(&name, "event", rule_id).map_err(|error| error.with_path("event"))?;
-            validation::object(payload.as_ref(), "event payload", rule_id)
+            let payload = validation::object(payload.map(|data| data.0), "event payload", rule_id)
                 .map_err(|error| error.with_path("payload"))?;
             Ok(typed::Action::Event { name, payload })
         }
         Some("invoke") => {
             let input::Invoke { name, args, .. } =
                 schema::record(value, "action", rule_id, &["name"])?;
-            let args = args.map(|data| data.0);
             validation::name(&name, "invoke", rule_id).map_err(|error| error.with_path("name"))?;
-            validation::object(args.as_ref(), "invoke args", rule_id)
+            let args = validation::object(args.map(|data| data.0), "invoke args", rule_id)
                 .map_err(|error| error.with_path("args"))?;
             Ok(typed::Action::Invoke { name, args })
         }

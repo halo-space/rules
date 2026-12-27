@@ -1,9 +1,7 @@
-use serde_json::{Map, Value};
-
 use crate::Error;
 use crate::error::Path;
 use crate::expression::evaluate;
-use crate::model::{Event, compiled};
+use crate::model::compiled;
 
 use super::bindings;
 use super::context::Context;
@@ -36,30 +34,23 @@ pub(super) fn execute(
             slot.commit(assign::execute(target, value, hit, &mut ctx.memory)?)
         }
         compiled::Action::Event { event, payload } => {
-            let slot = output.event()?;
-            let mut item = Event {
-                rule_id: hit.rule.id.clone(),
-                name: event.clone(),
-                payload: Value::Object(Map::new()),
-            };
-            item.payload = template::object(
-                payload.as_ref(),
-                &scope()?,
-                slot.preview(&item)?,
-                &Path::Action(hit.rule.sequence, index, "payload"),
-            )?;
+            let (slot, mut item) = output.event(event)?;
+            if !payload.is_empty() {
+                item.payload = template::object(
+                    payload,
+                    &scope()?,
+                    slot.preview(&item)?,
+                    &Path::Action(hit.rule.sequence, index, "payload"),
+                )?;
+            }
             slot.commit(item)
         }
         compiled::Action::Invoke { name, args } => {
             let (slot, mut item) = output.command(name)?;
-            // With no fields to render, committing the empty envelope is the
-            // only required byte check. No action scope is needed.
-            if let Some(args) = args
-                && !matches!(args, compiled::Template::Object(fields) if fields.is_empty())
-            {
+            if !args.is_empty() {
                 let remaining = slot.preview(&item)?;
                 item.args = template::object(
-                    Some(args),
+                    args,
                     &scope()?,
                     remaining,
                     &Path::Action(hit.rule.sequence, index, "args"),

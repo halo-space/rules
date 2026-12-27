@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 
 #[path = "decision/bindings.rs"]
 mod bindings;
+#[path = "decision/records.rs"]
+mod records;
 
 fn decision() -> Result<Decision, rules::Error> {
     let engine = Engine::build(json!({

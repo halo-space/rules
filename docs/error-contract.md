@@ -23,6 +23,38 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 
 两个库的 `Error::code()` 和 `error::Info::code()` 均按值返回各自的 `error::Code`。宿主实现 `rules::fact::Input` 时可用 `rules::Error::new(code, message).with_path("orders[2].id")` 指明字段。引擎保留该路径，填入 `Phase::Fact`。规则归属与执行阶段由引擎标注，预算错误仍可同时保留来源字段与限额名称。
 
+## 错误信封
+
+框架信封没有版本号。读取端无法判断 `ruleID` 是 `ruleId` 的误拼，还是发送端新增的键，因此只接受下表中的精确字段名。未知字段即使值为 `null` 也会报错。所有记录都要求具名对象并拒绝重复键。可选字段可以省略或传 `null`。
+
+| 记录 | 必填 | 可选 |
+|---|---|---|
+| [规则 Info](../src/error/info.rs)，包括 Flow 的 `source` | `code`、`message` | `path`、`ruleId`、`location` |
+| [规则 Location](../src/error.rs) | `phase`、`path` | 无 |
+| [Flow Info](../flows/src/error/info.rs) | `code`、`message` | `path`、`node`、`step`、`source`、`join` |
+| [汇聚详情](../flows/src/error/join.rs) | `type`、`data` | 无 |
+| `type = "input"` 的 `data` | `node`、`step` | 无 |
+
+`type = "missing"` 的 `data` 保留按声明顺序排列的节点名数组。两个字段可以乱序。若标签和数据形状冲突，错误定位到后读到的字段。已知标签为 `input` 时，位置数组在 `join.data` 失败。先读到数组时按缺失节点名读取，第二个元素类型错误会指向 `join.data[1]`。
+
+用 `serde_path_to_error` 从原文读取可保留错误位置和行列。误拼的 `sourcee`、`source.ruleID`、`source.location.phaze` 会指向对应键。缺失或重复字段定位到所属对象，诊断中给出键名。先转成 `serde_json::Value` 可能覆盖重名键或调整字段顺序。信封解码失败由 Serde 报告，宿主不能把无效来源当作空来源继续处理。
+
+合法信封保留各层独立的位置。例如 `path` 可为 `payload[1]`，`source.path` 为 `facts[1]`，`source.location.path` 为限额名 `facts`。序列化时只有缺省的 Flow `path` 被省略，其他缺省字段仍输出 `null`。
+
+### 版本与扩展
+
+宿主可将协议版本和扩展数据放在外层，直接把 `error` 解码为对应的 `Info`。外层键由宿主定义，不展平到框架信封中。
+
+```json
+{
+  "version": 1,
+  "error": {"code": "cancelled", "message": "cancelled", "node": "check"},
+  "metadata": {"request": "r-42", "retryable": false}
+}
+```
+
+框架新增字段时先升级读取端，再允许发送端写入。旧信封可以省略可选字段。例如，Flow 0.6 的信封没有 `path`，新读取端仍能还原。不支持该字段的旧端可能直接忽略它，严格读取端会拒绝未知键。见[旧版样本与外部契约](../ci/consumer/tests/api/envelope.rs)、[规则定位](../tests/error_info.rs)和 [Flow 嵌套定位](../flows/tests/error_info/wire.rs)。
+
 ## 定义路径
 
 规则和 Flow 都通过 `Error::path()` 和 `error::Info::path()` 返回定义位置。解析成同一份 JSON 值后，文本与结构化输入的路径一致。使用原始字段名和从零开始的下标。禁用规则、执行顺序和路由分组不会改变下标。带点号等特殊字符的键用 JSON 字符串下标表示，例如 `rules[1]["bad.key"]`。
@@ -41,9 +73,14 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 | 第二个动作缺少调用名 | `rules[0].then[1].name` | 指向缺失的字段 |
 | 规则的动作总量超限 | 例如 `rules[2].then[1]` | 指向第一个超额元素，`location.path` 仍为 `actions` |
 | 汇聚来源列表的第二项无效 | `nodes[2].join[1]` | 节点 ID 可用时保留 `node` |
+| 第二个节点的第三个显式出口为空、首尾有空白、重名或已连边 | `nodes[1].unhandled[2]` | `InvalidDefinition`，保留节点 ID，工厂调用次数为零 |
+| 组件未声明第二个显式出口 | `nodes[1].unhandled[1]` | 组件构造后按列表顺序检查 |
+| 严格模式下缺少出口 | `nodes[1].unhandled` | 错误指出组件声明顺序中第一个遗漏的路由 |
 | 组件未声明第三条边使用的出口 | `edges[2].route` | `node` 为起点 |
 | 宿主工厂拒绝配置 | 例如 `nodes[1].config` | 任意组件内部配置由宿主解释 |
 | 内嵌规则的 `rank` 类型错误 | `nodes[1].config.rules.rules[0].rank` | `source.path` 仍为 `rules[0].rank` |
+
+Flow 按[构建顺序](runtime-architecture.md#flow-构建与调度)报告首错。图和汇聚校验通过后，先检查所有显式出口的标签和连边冲突，再检查组件注册。例如 `unhandled: ["other", "other"]` 即使包含未声明的名称，也先报告下标 1 的重复项。组件构造成功后，依次检查组件重复声明、边使用的路由、显式出口名称和严格模式完整性。见[外部契约](../ci/consumer/tests/api/exits.rs)。
 
 内嵌规则路径中的 `config.rules` 指向整份规则集，后面的 `rules[0]` 指向其中的第一条规则。Flow 构建错误不填执行步号。执行期的 `path` 可指向[决策节点输入](#决策节点输入)。没有输入位置的执行错误会省略外层 `path`，内层规则错误仍可带自己的路径。
 
@@ -54,6 +91,24 @@ Flow 错误使用 `flows::error::Code`、`path()`、`node()` 和 `step()` 提供
 ## 消息解码
 
 `Message` 的结构错误由 Serde 在解码时报告。使用 `serde_path_to_error` 读取 `Output` 时，第二条完成记录的位置数组会定位到 `completions[1].message`，额外字段 `meta` 会定位到 `completions[1].message.meta`，类型错误的元数据会定位到 `completions[1].message.metadata`。原文解码还可从 `serde_json::Error` 读取行列。此时尚未进入 Runner，不生成 Flow 运行错误信封。见[嵌套回归](../flows/tests/message.rs)。
+
+## 完成记录解码
+
+使用 `serde_path_to_error` 读取 `Output` 时，第二条完成记录的位置数组定位到 `completions[1]`，未知或重复字段定位到对应的键。路由按读取顺序校验。
+
+- `unhandled` 的 `route` 为 `null`、非字符串、空白或首尾带空白时，错误定位到 `completions[1].route`，包括先读到路由、后读到 `type` 的情况。完全缺少路由时，错误定位到记录并注明缺少 `route`。
+- `complete` 与有效路由同时出现时，在两者中后读到的字段报错。先读到 `complete` 时指向 `.route`，先读到有效路由时指向 `.type`。
+- `message` 的结构错误保留[消息内部路径](#消息解码)。原文还可从 `serde_json::Error` 读取行列。见[路径与首错测试](../flows/tests/completion.rs)。
+
+## 变量解码
+
+用 `serde_path_to_error` 读取 `Vec<Vars>` 时，第二项为位置数组或缺少 `variables` 会定位到 `[1]`。如果把 `tenant` 放在 `variables` 旁边，错误指向 `[1].tenant`。表本身为 `null` 或数组时，错误指向 `[1].variables`。
+
+原文中重复的 `variables` 字段、变量名或嵌套业务键会在读取第二个键时被拒绝，包括解转义后重名的情况。错误保留所属对象的路径、重复名称和原始行列。若上游已将重复键合并成 `Value`，接收方无法恢复被覆盖的数据。见[变量路径与首错测试](../flows/tests/vars/wire.rs)。
+
+## 规则结果解码
+
+宿主用 `serde_path_to_error` 读取 `Decision` 时，位置数组定位到所在记录，例如 `commands[1]` 或 `matched[1].bindings.o`。未知字段定位到解转义后的名字，例如 `commands[1].amount`，读取键时就会报错。参数或事件载荷的根类型错误定位到 `commands[1].args` 或 `events[1].payload`。原文和完整的 `Value` 具有相同的路径，原文还可以从 `serde_json::Error` 读取行列。这些错误发生在接收方解码时，由 Serde 返回。见[嵌套路径测试](../tests/decision/records.rs)。
 
 ## 绑定名解码
 
@@ -206,7 +261,7 @@ let json = serde_json::to_string(&envelope)?;
 ```
 
 跨进程传输时，宿主应保存 `Code`、消息、节点、步骤、规则阶段和路径等结构化
-字段，并根据业务协议补充 request、tenant 和幂等键。不要依赖 `Display` 文本
+字段，在[宿主外层](#版本与扩展)补充 request、tenant 和幂等键。不要依赖 `Display` 文本
 作为机器可读协议。
 
 ## 取消、截止时间和批量

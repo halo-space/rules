@@ -88,6 +88,21 @@ cargo run --manifest-path "$manifest" --release --example list --features "alloc
 
 编译和事实构造在测量前完成。测量包含完整执行、命中数校验和结果释放。每个样本预热 5 次，取随后 31 次的中位数。对照时固定同一份样本、工具链和依赖。分别保存优化前后的二进制，按轮交换运行顺序，单独复测分配。见[测量记录](history/benchmarks.md#38-p31-内置列表函数)。
 
+### 字面量列表成员判断
+
+同一条 `list` 命令还运行[字面量列表样本](../ci/resource-bench/examples/list/literal.rs)。输出行名为 `literal/数据集/位置/操作`。每条事实只有 `key` 和 `other` 两个字段，表达式中多次读取它们。按同一位置、同一运算比较前后结果。
+
+| 数据集 | 项数 | 字段及构造 |
+|---|---:|---|
+| `small` | 4 | 两个 8 字节字符串 |
+| `wide` | 64 | 两个 32 KiB 字符串，逻辑列表中的文本共 2 MiB |
+| `nested` | 64 | `key` 为含一个 8 KiB 字符串的数组，其余项用 `[o.other]` 构造 |
+| `object` | 64 | 两个单字段对象，分别含数字 1 和 0 |
+
+三个位置为 `first`、`last`、`miss`。命中时在相应位置使用 `o.key`，未命中时全部读取另一字段。每个位置分别执行 `in`、`not in`（标为 `not`）和 `list.contains`（标为 `contains`），按预期布尔结果核对命中数。后者还要对整个参数数组计费。普通 JSON 数组对照使用上面的[等值与成员比较](#等值与成员比较)。
+
+对照旧实现时，保持两边的 `ci/resource-bench/examples/list.rs`、`list/literal.rs` 和宿主依赖锁文件一致。各自使用独立的构建目录，分别保存计时和分配程序。每轮交换两个计时程序的运行顺序，取六轮中位数。分配版重复执行并核对输出，计时过程中不要运行编译任务。见[实测记录](history/benchmarks.md#46-p31-字面量列表成员判断)。
+
 ## JSON 文本准入
 
 [独立样本](../ci/resource-bench/examples/text.rs)将上限设为 256 字节，分别传入 1 KiB 和 8 MiB 的空白文本。输入本身无法解析，样本逐次断言优先报告原文字节超限，并核对实际字节数和空缓存。`decode`、`cache` 传 `&String`，`rules`、`flow` 传 `&str`。
@@ -335,6 +350,28 @@ cargo run --manifest-path ci/resource-bench/Cargo.toml --example identity --rele
 [宿主样本](../ci/resource-bench/examples/identity.rs)每组只编译一次，给同一条事实按逆序设置不同绑定名。`reject` 使用 256 KiB 的 ID 和 256 字节的决策上限。`accept` 用 12 字节 ID 和 1 MiB 上限，核对成功返回的绑定数。两组都测 1、16、128 个绑定。`command/16` 的上限为 `16 × (262144 + 64) + 256` 字节，允许命中记录通过，拒绝随后携带相同身份的命令。拒绝场景核对限额、规则和动作位置。
 
 每组预热两次，再执行九次取中位数。每次在测量前准备好输入，测量包含校验、匹配、计费和结果释放。默认报告纳秒。`alloc` 构建分别报告分配调用次数和相对起点的存活分配峰值（字节）。在命令末尾追加 `-- reject/128` 可单独执行一组。macOS 上测进程峰值 RSS 时，先构建不带 `alloc` 的版本，再执行 `/usr/bin/time -l ci/resource-bench/target/release/examples/identity reject/128`。若自定义 Cargo 输出目录，使用实际产物路径。见[测量记录](history/benchmarks.md#32-p13-命中身份计费)。
+
+## 观察事件规则 ID
+
+```bash
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example collector
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example collector --features alloc
+```
+
+[宿主样本](../ci/resource-bench/examples/collector.rs)标签依次表示执行方式、规则 ID 字节数、命中数和每个命中的动作数。`silent` 使用普通执行，`collect` 使用内置收集器。规则 ID 为 8 或 65,536 字节。一次选中 512 个命中时设置 16 字节的决策上限，所有命中都应通知，第一条记录计费失败。单次命中执行 512 次赋值时使用默认限额，并检查成功动作数。另有短 ID、单命中、单动作对照。
+
+每组在编译和准备输入之后开始测量，包含执行、结果和事件数量检查及释放。预热 2 次，再取 9 次中位数。默认构建报告纳秒，`alloc` 另测分配次数（含重新分配）和新增存活堆峰值字节。比较旧版时，将同一宿主样本复制到对应检出的 `ci/resource-bench/examples/` 目录，两份代码使用相同依赖版本和独立构建目录。见[测量记录](history/benchmarks.md#45-p01-观察事件规则-id)。
+
+## 空事件构造
+
+```bash
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example events
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example events --features alloc
+```
+
+[宿主样本](../ci/resource-bench/examples/events.rs)每行依次给出场景、绑定数、事件数和名称字节数。同一条事实绑定 1 或 128 次，只产生一个选中命中。`Omitted` 省略 `payload`，`Empty` 使用 `{}`，`Field` 渲染 `{{x0.qty}}`。零事件用作对照。长名称组含 16 条 64 KiB 名称的事件。拒绝组只发一条，决策上限 16 KiB，`Quota` 同时设置零个事件名额，`Bytes` 保留默认名额。两者均检查首错资源和动作下标。
+
+每组预热 4 次，取 21 次完整执行的中位数。编译和事实构造在测量外，计入输入校验、匹配、动作、结果计量、断言和释放。默认报告纳秒，`alloc` 单独报告分配调用次数（含重新分配）和相对起点新增的存活堆峰值字节。高精度保序对照将特性设为 `serde_json/arbitrary_precision,serde_json/preserve_order`，分配测试再加 `,alloc`。见[分项与版本对照](history/benchmarks.md#47-p32-空事件构造)。
 
 ## 命令绑定复用
 

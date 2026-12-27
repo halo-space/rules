@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use super::hit::Hit;
+use crate::observer::Rule;
 use crate::{Decision, Error, Observer, explain::Trace};
 
 /// Only explicitly explained runs collect pattern rows.
@@ -26,7 +29,7 @@ impl<'plan> Hooks<'_, 'plan> {
         if let Self::Observe(observer) = self {
             // All hit notifications precede the first action, even on failure.
             for hit in hits {
-                observer.on_hit(&hit.rule.id);
+                observer.on_rule(Rule::Hit(&hit.rule.id));
             }
         }
     }
@@ -38,9 +41,9 @@ impl<'plan> Hooks<'_, 'plan> {
         }
     }
 
-    pub(super) fn action(&mut self, id: &str, index: usize) {
+    pub(super) fn action(&mut self, id: &Arc<str>, index: usize) {
         if let Self::Observe(observer) = self {
-            observer.on_action(id, index);
+            observer.on_rule(Rule::Action(id, index));
         }
     }
 

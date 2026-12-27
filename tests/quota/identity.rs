@@ -11,6 +11,15 @@ use super::{build, item, limits};
 #[derive(Default)]
 struct Writes(Vec<usize>);
 
+impl Writes {
+    fn pair<T: serde::Serialize>(&mut self, first: &T, second: &T) -> usize {
+        serde_json::to_writer(&mut *self, first).unwrap();
+        let end = *self.0.last().unwrap();
+        serde_json::to_writer(self, second).unwrap();
+        end
+    }
+}
+
 impl Write for Writes {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let end = self.0.last().copied().unwrap_or_default() + bytes.len();
@@ -28,16 +37,29 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
     let kind = "row\"雪\\";
     let id = "r\n\"\\界";
     let fact = || Fact::new(kind, "a\t\u{0001}\\\"文", json!({}));
-    for when in [
-        json!([{"type":"absent","as":"missing","mode":"not"}]),
-        json!([{"type":kind,"as":"only"}]),
-        json!([{"type":kind,"as":"z"},{"type":kind,"as":"a10"},{"type":kind,"as":"a1"}]),
+    let commands = json!([
+        {"type":"invoke","name":"send\n\""},
+        {"type":"invoke","name":"next\\界","args":{}}
+    ]);
+    let events = json!([
+        {"type":"event","event":"send\n\""},
+        {"type":"event","event":"next\\界","payload":{}}
+    ]);
+    let one = json!([{"type":kind,"as":"only"}]);
+    for (when, actions) in [
+        (
+            json!([{"type":"absent","as":"missing","mode":"not"}]),
+            &commands,
+        ),
+        (one.clone(), &commands),
+        (
+            json!([{"type":kind,"as":"z"},{"type":kind,"as":"a10"},{"type":kind,"as":"a1"}]),
+            &commands,
+        ),
+        (one, &events),
     ] {
         let rule = json!({"schemaVersion":"1.0","id":"test","rules":[{
-            "id":id,"when":when,"then":[
-                {"type":"invoke","name":"send\n\""},
-                {"type":"invoke","name":"next\\界","args":{}}
-            ]
+            "id":id,"when":when,"then":actions
         }]});
         let engine = |bytes| {
             let mut limits = Limits::default();
@@ -46,14 +68,17 @@ fn staged_bytes_match_the_owned_records_at_every_cut() {
         };
         let decision = engine(usize::MAX).execute(fact()).unwrap();
         let record = &decision.matched[0];
-        let command = &decision.commands[0];
-        assert_eq!(record.bindings, command.bindings);
         let mut writes = Writes::default();
         serde_json::to_writer(&mut writes, record).unwrap();
         let selected = *writes.0.last().unwrap();
-        serde_json::to_writer(&mut writes, command).unwrap();
-        let first = *writes.0.last().unwrap();
-        serde_json::to_writer(&mut writes, &decision.commands[1]).unwrap();
+        let first = match (decision.commands.as_slice(), decision.events.as_slice()) {
+            ([a, b], []) => {
+                assert_eq!(record.bindings, a.bindings);
+                writes.pair(a, b)
+            }
+            ([], [a, b]) => writes.pair(a, b),
+            _ => panic!("expected two commands or two events"),
+        };
         let mut start = 0;
         for end in writes.0 {
             for limit in start..end {
@@ -142,7 +167,7 @@ fn a_rejected_hit_preserves_selection_order_and_earlier_actions() {
         Event::Start {..}, Event::Hit {rule_id: a}, Event::Hit {rule_id: b},
         Event::Hit {rule_id: c}, Event::Action {rule_id: done, action_index: 0},
         Event::Error {message}
-    ] if a == "small" && b == "large" && c == "last" && done == a && message == &error.to_string()));
+    ] if a.as_ref() == "small" && b.as_ref() == "large" && c.as_ref() == "last" && done == a && message == &error.to_string()));
 }
 
 #[test]

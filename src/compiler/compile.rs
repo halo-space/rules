@@ -32,7 +32,7 @@ fn compile(typed: Typed, compiler: &Compiler) -> Result<Compiled, Error> {
             rules.push(entry);
         } else {
             disabled.push(compiled::Disabled {
-                id: entry.id,
+                id: rule.id,
                 index: entry.sequence,
                 rank: entry.rank,
             });
@@ -68,7 +68,7 @@ fn compile_entry(
         when,
         actions,
         vars: compiled::Vars::bind(vars),
-        id: rule.id.clone(),
+        id: rule.id.as_str().into(),
         rank: rule.rank,
         sequence: rule.sequence,
     })

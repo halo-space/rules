@@ -13,6 +13,9 @@ use futures_util::StreamExt;
 use pollster::block_on;
 use serde_json::{Value, json};
 
+#[path = "vars/wire.rs"]
+mod wire;
+
 fn runner(limits: Limits) -> Runner {
     let mut registry = Registry::new();
     registry
@@ -81,9 +84,12 @@ fn zero_disables_only_nonempty_maps() {
     let runner = runner(budget(0));
     runner.check(&Message::new(1)).unwrap();
     block_on(runner.run(Message::new(1))).unwrap();
-    let empty = input(Vars::new());
-    runner.check(&empty).unwrap();
-    block_on(runner.run(empty)).unwrap();
+    let decoded: Vars = serde_json::from_str(r#"{"variables":{}}"#).unwrap();
+    for vars in [Vars::new(), decoded] {
+        let empty = input(vars);
+        runner.check(&empty).unwrap();
+        block_on(runner.run(empty)).unwrap();
+    }
     let vars = Vars::from(BTreeMap::from([(String::new(), Value::Null)]));
     rejected(&block_on(runner.run(input(vars))).unwrap_err());
 }

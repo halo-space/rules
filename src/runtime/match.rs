@@ -74,10 +74,10 @@ pub(super) fn r#match<'a>(
             &mut budget,
             trace.as_deref_mut(),
         )
-        .map_err(|error| error.with_rule_id(rule.id.clone()))?;
+        .map_err(|error| error.with_rule_id(rule.id.as_ref()))?;
 
         reserve_bounded(&mut hits, rule_bindings.len(), limits.max_hits, "hits")
-            .map_err(|error| error.with_rule_id(rule.id.clone()))?;
+            .map_err(|error| error.with_rule_id(rule.id.as_ref()))?;
 
         // Selection relies on declaration order, then binding generation order.
         for bindings in rule_bindings {

@@ -12,17 +12,12 @@ mod text;
 /// The caller already reserved the surrounding action, including an empty
 /// object. Only its fields need space in this rendering pass.
 pub(super) fn object(
-    template: Option<&Template>,
+    items: &[(String, Template)],
     scope: &Scope<'_>,
     mut budget: Budget,
     path: &Path<'_>,
 ) -> Result<Value, Error> {
-    match template {
-        Some(Template::Object(items)) => fields(items, scope, &mut budget, path, 1)
-            .map_err(|error| path.locate(error, Phase::Action)),
-        None => Ok(Value::Object(Map::new())),
-        Some(_) => unreachable!("action templates are validated as objects"),
-    }
+    fields(items, scope, &mut budget, path, 1).map_err(|error| path.locate(error, Phase::Action))
 }
 
 fn fields(

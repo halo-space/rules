@@ -17,10 +17,15 @@ impl Route {
     /// whitespace.
     pub fn new(label: impl Into<String>) -> Result<Self, Error> {
         let label = label.into();
+        Self::check(&label)?;
+        Ok(Self(label))
+    }
+
+    pub(crate) fn check(label: &str) -> Result<(), Error> {
         if label.is_empty() || label.trim() != label {
             return Err(invalid("route must be non-empty and trimmed"));
         }
-        Ok(Self(label))
+        Ok(())
     }
 
     #[must_use]

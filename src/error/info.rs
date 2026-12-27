@@ -1,17 +1,18 @@
-use serde::{Deserialize, Serialize};
-
 use super::{Code, Location};
 use crate::Error;
+use crate::json::record;
 
-/// A stable, serializable snapshot of one rules error.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Info {
-    code: Code,
-    message: String,
-    path: Option<String>,
-    rule_id: Option<String>,
-    location: Option<Location>,
+record! {
+    /// A stable, serializable snapshot of one rules error.
+    /// Unknown fields are rejected. Keep host extensions outside this object.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Info {
+        code: Code,
+        message: String,
+        path: Option<String>,
+        rule_id: Option<String>,
+        location: Option<Location>,
+    }
 }
 
 impl Info {

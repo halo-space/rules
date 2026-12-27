@@ -2,39 +2,20 @@ use serde_json::Value;
 
 use super::{count, type_error};
 use crate::Error;
-use crate::expression::{equality, operand::Operand};
+use crate::expression::{equality::List, operand::Operand};
 
 pub(super) fn length(name: &str, value: &Operand<'_, '_>) -> Result<Value, Error> {
-    match value {
-        Operand::Array { items, .. } => count(items.len()),
-        other => count(list(name, other)?.len()),
-    }
+    count(list(name, value)?.len())
 }
 
-pub(super) fn contains(name: &str, args: Vec<Operand<'_, '_>>) -> Result<Value, Error> {
-    let [values, needle] = args
-        .try_into()
-        .unwrap_or_else(|_| unreachable!("arity checked before dispatch"));
-    let needle = needle.resolve();
-    if let Operand::Array { items, .. } = values {
-        for item in items {
-            if equality::equal(&item.resolve(), &needle)? {
-                return Ok(Value::Bool(true));
-            }
-        }
-        return Ok(Value::Bool(false));
-    }
-    Ok(Value::Bool(equality::contains(
-        list(name, &values)?,
-        &needle,
-    )?))
+pub(super) fn contains(
+    name: &str,
+    values: &Operand<'_, '_>,
+    needle: &Operand<'_, '_>,
+) -> Result<Value, Error> {
+    list(name, values)?.contains(needle).map(Value::Bool)
 }
 
-fn list<'a>(name: &str, value: &'a Operand<'a, 'a>) -> Result<&'a [Value], Error> {
-    match value {
-        Operand::Input(Value::Array(items))
-        | Operand::Local(Value::Array(items))
-        | Operand::Owned(Value::Array(items)) => Ok(items),
-        _ => Err(type_error(name, "array", value)),
-    }
+fn list<'a>(name: &str, value: &'a Operand<'a, 'a>) -> Result<List<'a>, Error> {
+    List::read(value).ok_or_else(|| type_error(name, "array", value))
 }

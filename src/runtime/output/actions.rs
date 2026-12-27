@@ -2,7 +2,7 @@ use crate::limits::Run;
 use crate::size::Budget;
 use crate::{Command, Error, Event, Matched, Update};
 
-use super::record::Invoke;
+use super::record::{Emit, Invoke};
 use super::slot::Slot;
 
 /// Only the selected record and the output slots of its actions are accessible.
@@ -25,8 +25,12 @@ impl Actions<'_> {
         )
     }
 
-    pub(in crate::runtime) fn event(&mut self) -> Result<Slot<'_, Event>, Error> {
-        Slot::new(self.events, self.staged, self.limits.max_events, "events")
+    pub(in crate::runtime) fn event<'a>(
+        &'a mut self,
+        name: &'a str,
+    ) -> Result<(Slot<'a, Event>, Emit<'a>), Error> {
+        let slot = Slot::new(self.events, self.staged, self.limits.max_events, "events")?;
+        Ok((slot, Emit::new(name, self.matched)))
     }
 
     pub(in crate::runtime) fn command<'a>(

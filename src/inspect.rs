@@ -94,11 +94,11 @@ fn action(action: &compiled::Action) -> Action<'_> {
         },
         compiled::Action::Event { event, payload } => Action::Event {
             name: event,
-            deps: Deps::template(payload.as_ref()),
+            deps: Deps::fields(payload),
         },
         compiled::Action::Invoke { name, args } => Action::Invoke {
             name,
-            deps: Deps::template(args.as_ref()),
+            deps: Deps::fields(args),
         },
     }
 }

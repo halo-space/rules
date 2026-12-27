@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use crate::runtime::bindings::Refs;
 use crate::runtime::hit::Hit;
 use crate::runtime::memory::Memory;
-use crate::{Command, Error, Matched};
+use crate::{Command, Error, Event, Matched};
 
 /// The borrowed wire shape of `Matched`. Resolve handles before charging any bytes.
 #[derive(Serialize)]
@@ -28,6 +28,35 @@ impl From<Selection<'_>> for Matched {
         Self {
             rule_id: item.rule_id.to_owned(),
             bindings: item.bindings.into(),
+        }
+    }
+}
+
+/// Match the public event's wire order. Only admitted records own names.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::runtime) struct Emit<'a> {
+    rule_id: &'a str,
+    name: &'a str,
+    pub(in crate::runtime) payload: Value,
+}
+
+impl<'a> Emit<'a> {
+    pub(super) fn new(name: &'a str, matched: &'a Matched) -> Self {
+        Self {
+            rule_id: &matched.rule_id,
+            name,
+            payload: Value::Object(Map::new()),
+        }
+    }
+}
+
+impl From<Emit<'_>> for Event {
+    fn from(item: Emit<'_>) -> Self {
+        Self {
+            rule_id: item.rule_id.to_owned(),
+            name: item.name.to_owned(),
+            payload: item.payload,
         }
     }
 }

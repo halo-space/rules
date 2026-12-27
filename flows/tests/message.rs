@@ -90,8 +90,8 @@ fn nested_errors_retain_the_message_path() {
         assert_eq!(error.path().to_string(), path, "{error}");
         assert!(serde_json::from_value::<Output>(record).is_err());
         for completion in [
-            json!(["complete", "n", invalid]),
-            json!(["unhandled", "n", "out", invalid]),
+            json!({"type":"complete","node":"n","message":invalid}),
+            json!({"type":"unhandled","node":"n","route":"out","message":invalid}),
         ] {
             assert!(serde_json::from_value::<Completion>(completion).is_err());
         }

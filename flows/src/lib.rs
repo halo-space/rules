@@ -21,6 +21,7 @@ pub mod observer;
 mod outcome;
 mod output;
 mod plan;
+mod record;
 mod registry;
 mod route;
 pub mod run;

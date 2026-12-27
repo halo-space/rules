@@ -108,7 +108,7 @@ fn run<'a, 'input>(
                     | BinaryOp::Mul
                     | BinaryOp::Div
                     | BinaryOp::Rem => arithmetic::evaluate(&left.resolve(), op, &value.resolve())?,
-                    _ => compare::evaluate(&left.resolve(), op, &value.resolve())?,
+                    _ => compare::evaluate(left, op, value)?,
                 })?,
                 Frame::Boolean => Value::Bool(value.boolean()?),
                 Frame::Items(mut group, rest) => {

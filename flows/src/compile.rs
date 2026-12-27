@@ -7,6 +7,7 @@ use crate::limits::check;
 use crate::plan::Plan;
 use crate::{Error, Limits, Registry};
 
+mod exits;
 mod graph;
 mod joins;
 mod nodes;

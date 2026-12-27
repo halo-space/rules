@@ -1,5 +1,7 @@
 mod vars;
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use super::{Mode, Policy};
@@ -25,7 +27,7 @@ pub struct Disabled {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Rule {
-    pub id: String,
+    pub id: Arc<str>,
     pub rank: i32,
     pub sequence: usize,
     pub when: Vec<Pattern>,
@@ -75,19 +77,12 @@ pub(crate) enum Step {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
-    Assign {
-        target: Target,
-        value: Expr,
-    },
-    Event {
-        event: String,
-        payload: Option<Template>,
-    },
-    Invoke {
-        name: String,
-        args: Option<Template>,
-    },
+    Assign { target: Target, value: Expr },
+    Event { event: String, payload: Fields },
+    Invoke { name: String, args: Fields },
 }
+
+pub(crate) type Fields = Vec<(String, Template)>;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Template {
@@ -95,7 +90,7 @@ pub(crate) enum Template {
     Expression(Expr),
     Interpolation(Vec<TemplatePart>),
     Array(Vec<Template>),
-    Object(Vec<(String, Template)>),
+    Object(Fields),
 }
 
 #[derive(Debug, Clone)]
