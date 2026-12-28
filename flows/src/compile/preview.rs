@@ -1,11 +1,11 @@
 use rules::json::Source;
 use serde_json::Value;
 
-use super::{Prepared, graph, nodes, prepare};
+use super::{Prepared, graph, nodes, prepare, routes};
 use crate::definition;
 use crate::inspect::{Check, Edge, Graph, Node};
 use crate::registry::Registration;
-use crate::{Error, Registry, limits::Compile, plan::Targets};
+use crate::{Error, Registry, limits::Compile};
 
 pub(crate) fn preview<'r>(
     input: Source<'_>,
@@ -20,17 +20,18 @@ pub(crate) fn preview<'r>(
     let entries = registry
         .map(|registry| nodes::resolve(&definition.nodes, registry))
         .transpose()?;
+    let mut indexer = routes::Index::new(definition.strict, definition.nodes.len());
     let mut nodes = Vec::with_capacity(definition.nodes.len());
     for (index, (node, edges)) in definition.nodes.into_iter().zip(graph.edges).enumerate() {
         let check = match &entries {
             None => Check::Unchecked,
             Some(entries) => check(
+                &mut indexer,
                 entries[index],
                 &source["nodes"][index]["config"],
                 index,
                 &node,
                 edges,
-                definition.strict,
             )?,
         };
         nodes.push(Node {
@@ -59,12 +60,12 @@ pub(crate) fn preview<'r>(
 }
 
 fn check<'r>(
+    indexer: &mut routes::Index,
     entry: &'r Registration,
     config: &Value,
     index: usize,
     node: &definition::Node,
     edges: Vec<graph::Edge>,
-    strict: bool,
 ) -> Result<Check<'r>, Error> {
     let Some(routes) = entry
         .routes(config)
@@ -72,10 +73,7 @@ fn check<'r>(
     else {
         return Ok(Check::Deferred);
     };
-    let targets = nodes::index_routes(index, node, routes, edges, strict)?;
-    let exits = routes
-        .iter()
-        .filter(|route| matches!(targets[*route], Targets::Exit))
-        .collect();
+    let wiring = indexer.node(index, node, entry, routes, edges)?;
+    let exits = wiring.exits(routes);
     Ok(Check::Checked { routes, exits })
 }

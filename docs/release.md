@@ -2,6 +2,24 @@
 
 ## 版本迁移
 
+### halo-rules 0.18.0 与 halo-flows 0.16.0
+
+从 `halo-rules 0.17.0` 和 `halo-flows 0.15.0` 升级时，重点检查字段清单、决策表表头和用例脚本。两个库的最低 Rust 版本仍为 1.97.0。
+
+[发布前复测](history/benchmarks.md#58-发布前性能复测)覆盖宽关联、全部变量读取和同级选择。关联只在可证明读取范围的简单等值条件下缩小作用域，决策计费复用已确认的记录大小。输出次序和超限诊断保持不变。
+
+[规则覆盖](../tools/cases/README.md#规则遮蔽)新增 `policy`、每条规则的 `rank` 和可选 `shadow`。严格解析命令输出的脚本需接受这些字段。诊断只使用成功样例，不改变原有状态或退出码。
+
+Flow 固定处理器的节点现在[共享路由声明](history/benchmarks.md#56-p31-flow-共享路由)。工厂仍按节点构建，路由校验、执行顺序和预览结构保持不变。`halo-cases compare` 在[宽绑定回放](history/benchmarks.md#57-p32-回放绑定)中复用相同前缀，原始命中与选中批次仍各自执行[逻辑绑定上限](../tools/cases/README.md#绑定预算)。两项优化均无需调整宿主配置。
+
+[决策表](../tools/table/README.md#赋值表头)现在用 [`Compiler::validate_target`](api.md#赋值目标预检) 预检所有赋值列。请一并修正历史表格中整列留空的非法目标。接入脚本应按第 1 行和原始列号定位目标错误，此时不会生成 `rules[i].then[j].target` 路径。值表达式的诊断仍使用数据行和生成路径。
+
+使用 `Compiler::with_fields` 的宿主升级前请重新校验[嵌套数组赋值](api.md#规则字段检查)。此前可能通过编译的 `[['x']]` 及其变量别名，赋给数字二维数组时现在会返回 `InvalidSchema`，位置为 `rules[i].then[j].value`。未提供相关字段清单时仍按原有动态语义执行。
+
+[`halo-cases` 报告](../tools/cases/README.md#报告上限)逐项编码。断言和版本对比的用例内容超过 1 MiB 后使用自动清理的系统临时文件。请为运行工具的宿主配置合适的临时目录。`cases` 数组超过 32 MiB 时返回退出码 2，标准输出为空，标准错误包含首个超限位置和最终计数。接入脚本应先检查退出码，再读取 JSON。
+
+源码工具 [`halo-cases`](../tools/cases/README.md#数字精度) 与决策表导入器使用相同的高精度 JSON 模式。请重新构建工具，重跑含超大整数的断言、版本对比和覆盖分析。此前被舍入的相邻整数现在可以区分，输出中的 `1.00` 和 `1.0` 也可能产生差异。两个库的默认特性和表达式运算规则保持不变。
+
 ### halo-rules 0.17.0 与 halo-flows 0.15.0
 
 从 `halo-rules 0.16.0` 和 `halo-flows 0.14.0` 升级时，重点检查表达式等待额度、Flow 截止时间与取消后的资源释放。两个包的最低 Rust 版本仍为 1.97.0。
@@ -228,10 +246,10 @@
 
 | Cargo 包 | Rust 库 | 发布版本 | 使用范围 |
 |---|---|---|---|
-| `halo-rules` | `rules` | [0.17.0](https://crates.io/crates/halo-rules/0.17.0) | 单独执行规则、生成决策和命令 |
-| `halo-flows` | `flows` | [0.15.0](https://crates.io/crates/halo-flows/0.15.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
+| `halo-rules` | `rules` | [0.18.0](https://crates.io/crates/halo-rules/0.18.0) | 单独执行规则、生成决策和命令 |
+| `halo-flows` | `flows` | [0.16.0](https://crates.io/crates/halo-flows/0.16.0) | 调度宿主提供的异步组件，可注册 `decision` 执行规则 |
 
-上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.17.0"`。两个包分别包含源码、示例、测试、基准和 README。
+上表与两份 README 的注册表示例一致，接口见[公开 API](api.md)。Flow 在工作区依赖本地规则库，打包后使用 `halo-rules = "0.18.0"`。两个包分别包含源码、示例、测试、基准和 README。
 
 - [能力矩阵](capabilities.md)说明可用功能与宿主职责。
 - [计划生命周期](plan-lifecycle.md)说明切换、失效和旧请求排空。

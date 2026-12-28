@@ -11,14 +11,13 @@ use super::{
 
 use crate::Result;
 
-pub(super) fn compare(old: &Sample<'_>, new: &Sample<'_>) -> Result<Changes> {
-    let mut changes = Changes::default();
+pub(super) fn compare(changes: &mut Changes<'_>, old: &Sample<'_>, new: &Sample<'_>) -> Result<()> {
     let (a, b) = (&old.trace, &new.trace);
     if let (Some(left), Some(right)) = (&a.hits, &b.hits) {
-        order::compare(&mut changes, Channel::Hits, left, right, |hit| hit.rule_id);
+        order::compare(changes, Channel::Hits, left, right, |hit| hit.rule_id)?;
     }
     if let (Some(left), Some(right)) = (&a.selected, &b.selected) {
-        let pairs = actions(&mut changes, left, right, &a.actions, &b.actions);
+        let pairs = actions(changes, left, right, &a.actions, &b.actions)?;
         if let (Ok(left), Ok(right)) = (&old.outcome, &new.outcome) {
             let before = records::ordered(&a.actions, left)?;
             let after = records::ordered(&b.actions, right)?;
@@ -34,7 +33,7 @@ pub(super) fn compare(old: &Sample<'_>, new: &Sample<'_>) -> Result<Changes> {
                     Some(b.actions[j].rule_id),
                     Some(&serde_json::to_value(&before[i])?),
                     Some(&serde_json::to_value(&after[j])?),
-                );
+                )?;
             }
         }
     }
@@ -49,7 +48,7 @@ pub(super) fn compare(old: &Sample<'_>, new: &Sample<'_>) -> Result<Changes> {
                         None,
                         Some(&left.data),
                         Some(&right.data),
-                    );
+                    )?;
                 }
             }
         }
@@ -59,26 +58,26 @@ pub(super) fn compare(old: &Sample<'_>, new: &Sample<'_>) -> Result<Changes> {
             let rule = right.or(left).and_then(|f| f.info.rule_id());
             let a = left.map(serde_json::to_value).transpose()?;
             let b = right.map(serde_json::to_value).transpose()?;
-            changes.values(&mut "error".to_owned(), rule, a.as_ref(), b.as_ref());
+            changes.values(&mut "error".to_owned(), rule, a.as_ref(), b.as_ref())?;
         }
     }
-    Ok(changes)
+    Ok(())
 }
 
 // Align actions through their owning selection, even when several input
 // facts match the same rule. Identical selections need no extra keys.
 fn actions(
-    changes: &mut Changes,
+    changes: &mut Changes<'_>,
     left: &[Hit<'_>],
     right: &[Hit<'_>],
     old: &[Step<'_>],
     new: &[Step<'_>],
-) -> Vec<(usize, usize)> {
+) -> Result<Vec<(usize, usize)>> {
     let remapped;
     let keyed = if left == right {
         new
     } else {
-        let selected = order::compare(changes, Channel::Selected, left, right, |hit| hit.rule_id);
+        let selected = order::compare(changes, Channel::Selected, left, right, |hit| hit.rule_id)?;
         // Common bindings use the old selection index on both sides. New
         // bindings get disjoint keys, even if they run the same rule.
         let mut keys = (left.len()..left.len() + right.len()).collect::<Vec<_>>();

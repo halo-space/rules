@@ -1,6 +1,7 @@
 use super::*;
 
 mod errors;
+mod shadow;
 
 const ROUTING: &str = include_str!("../../orders/coverage.json");
 const SAMPLES: &str = include_str!("../../orders/samples.json");

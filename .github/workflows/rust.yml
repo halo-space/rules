@@ -65,7 +65,7 @@ jobs:
         cargo fmt -- --check
         cargo clippy --all-targets -- -D warnings
         cargo test
-        cargo test --features serde_json/arbitrary_precision,serde_json/preserve_order
+        cargo test --features serde_json/preserve_order
         cargo run --quiet -- orders/rules.json orders/cases.json
         cargo run --quiet -- compare orders/rules.json orders/rules.json orders/cases.json
         cargo run --quiet -- coverage orders/coverage.json orders/samples.json

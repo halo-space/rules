@@ -344,3 +344,35 @@ fn indexed_numeric_join_state_is_rebuilt_for_each_execution() {
     assert_eq!(first.matched[0].bindings["order"].id, "order-1");
     assert_eq!(second.matched[0].bindings["order"].id, "order-2");
 }
+
+#[test]
+fn a_single_equality_reads_any_prefix_and_keeps_all_bindings() {
+    for (condition, key) in [("i.key == u.key", "a"), ("o.key == i.key", "b")] {
+        let source = json!({"schemaVersion":"1.0","id":"wide","rules":[{
+            "id":"join","when":[
+                {"type":"user","as":"u"},{"type":"order","as":"o"},
+                {"type":"item","as":"i","where":condition}
+            ],"then":[{"type":"event","event":"selected",
+                "payload":{"path":"{{u.key}}/{{o.key}}/{{i.key}}"}}]
+        }]});
+        let engine = Engine::build(source).unwrap();
+        let run = |other| {
+            engine.execute(vec![
+                Fact::new("user", "user", json!({"key":"a"})),
+                Fact::new("order", "order", json!({"key":"b"})),
+                Fact::new("item", "skip", json!({"key":other})),
+                Fact::new("item", "chosen", json!({"key":key})),
+            ])
+        };
+        let decision = run(json!("c")).unwrap();
+        // Two prefix visits, both index entries, then the chosen candidate.
+        assert_eq!(decision.stats.visits, 5);
+        assert_eq!(decision.matched[0].bindings.len(), 3);
+        assert_eq!(decision.matched[0].bindings["i"].id, "chosen");
+        assert_eq!(decision.events[0].payload["path"], format!("a/b/{key}"));
+        let error = run(json!(1)).unwrap_err();
+        assert_eq!(error.code(), Code::ExpressionEvaluation);
+        assert_eq!(error.location().unwrap().path(), "rules[0].when[2].where");
+        assert_eq!(run(json!("c")).unwrap(), decision);
+    }
+}

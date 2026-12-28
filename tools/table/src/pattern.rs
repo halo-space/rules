@@ -27,6 +27,10 @@ impl<'a> Pattern<'a> {
         })
     }
 
+    pub fn binding(self) -> (&'a str, Mode) {
+        (self.binding, self.mode)
+    }
+
     pub fn build(self, text: &str) -> Result<Value, &'static str> {
         let mut pattern = json!({"type": self.kind, "as": self.binding});
         if self.mode != Mode::One {

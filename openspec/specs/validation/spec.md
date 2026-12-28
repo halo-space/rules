@@ -496,3 +496,124 @@ An independent host tool SHALL convert a bounded UTF-8 CSV sheet into the existi
 - **WHEN** CSV structure, metadata, a template, the generated definition or a resource limit is invalid
 - **THEN** the tool exits with a diagnostic, including available coordinates, and no partial definition or map
 - **AND** input and expanded output are bounded independently
+
+### Requirement: Exact JSON integers in case files
+
+The standalone case runner SHALL preserve JSON integer digits beyond the native integer range when reading rule definitions, facts, fixed stub responses and expectations. All commands SHALL use the same numeric mode as the standalone table importer. This MUST NOT change the default features of the two libraries.
+
+#### Scenario: Distinct output identifiers
+
+- **WHEN** an expected event contains `18446744073709551617` and the actual value is `18446744073709551616`
+- **THEN** the assertion fails with the original nested field path and distinct value previews
+- **AND** replaying versions differing only by those values reports a change and exits with status 1
+
+#### Scenario: Facts and stubs reach the engine intact
+
+- **WHEN** an order value is exactly one above a fixed integer threshold beyond `u64::MAX`
+- **THEN** the greater-than condition matches in the case and coverage runners
+- **AND** an equal value does not satisfy that condition
+
+#### Scenario: Identical output and literal keys
+
+- **WHEN** the imported rule and a hand-written rule emit the same large integer and an object with a literal `$serde_json::private::Number` key
+- **THEN** replay succeeds without differences
+- **AND** a numeric value remains distinct from a quoted string and from the object
+
+### Requirement: Bounded assertion and comparison reports
+
+The standalone case runner SHALL bound retained report data independently of engine budgets and fixture limits. It SHALL retain only a bounded staging buffer in memory and move large reports into automatically removed temporary storage. The compact UTF-8 `cases` array SHALL be limited to 32 MiB, including brackets, separators, escaped strings, summaries and all retained details.
+
+#### Scenario: A complete report fits
+
+- **WHEN** the encoded cases array fits, including an exact fit, even if the one MiB memory threshold is crossed
+- **THEN** the runner emits the same ordered report and exit status as before, including original rule IDs, paths, previews and per-channel truncation indicators
+- **AND** the runner does not keep an in-memory history of completed cases or a list of owned strings for every comparison detail
+
+#### Scenario: An array crosses the limit
+
+- **WHEN** the first byte over the allowance occurs in a case
+- **THEN** the runner stops retaining further report data, still grades each remaining case once, and counts all failures or changed cases, including later ones
+- **AND** it exits 2 with no JSON on stdout and a bounded diagnostic identifying the first crossing case, actual and allowed array bytes, final totals and a way to obtain complete details
+- **AND** even a suite with no differences cannot be reported as passed when its report is incomplete
+
+#### Scenario: Temporary storage is unavailable
+
+- **WHEN** temporary storage cannot be created or written while collecting a report
+- **THEN** the runner reports a tool failure with the I/O cause, no partial stdout and exit status 2
+- **AND** normal small reports do not require a temporary file
+
+### Requirement: Nested array assignments with declared fields
+
+For rules with applicable host field declarations, the compiler SHALL follow known array item types through nested assignment literals, variable aliases and indexed references. It SHALL inspect the same stored list at most once at each target depth per assignment.
+
+#### Scenario: Known incompatible inner type
+
+- **WHEN** a field expects arrays of numbers and a literal or aliased row contains an inferred string item type
+- **THEN** compilation rejects the first known incompatible row in declaration order with `InvalidSchema`, the source rule ID and the original `rules[i].then[j].value` path in the compile phase
+- **AND** invalid assignment targets and existing validation errors within the source expression still take precedence
+
+#### Scenario: Incomplete evidence
+
+- **WHEN** an array contains an empty row, a row with no common item kind, or an unknown result type
+- **THEN** the checker does not assume unknown item types, lengths or host return values
+- **AND** it still checks other independently typed rows and any known array dimensions
+
+#### Scenario: No relevant declarations
+
+- **WHEN** the host provides no field declarations for the rule
+- **THEN** assignment compilation and execution retain dynamic behavior, including the order and number of host calls
+
+### Requirement: Validate assignment headers before importing data rows
+
+The table importer SHALL validate every assignment target in source column order after parsing the complete header and before processing any data row. The rule compiler SHALL provide standalone target validation sharing the normal writable path grammar and compile limits.
+
+#### Scenario: An invalid declaration has no generated action
+
+- **WHEN** an assignment target is malformed, read-only, optional, unbound, bound only by exists or not, or exceeds its expression budget
+- **THEN** both rule and map output fail with no partial output, row 1 and the original one-based column, even when the cells are blank
+- **AND** the error retains the compiler cause without a synthetic rule ID or generated action path
+
+#### Scenario: Valid declarations and compacted action indices
+
+- **WHEN** a target refers to a later one-mode binding or action columns repeat
+- **THEN** valid empty cells produce no action, consume no action count and keep their original header positions
+- **AND** emitted actions and map cells retain source order and invalid value expressions point to the original data cell and generated value path
+
+#### Scenario: Standalone checks have no data or rule context
+
+- **WHEN** a host checks one target against named fact modes
+- **THEN** only one-mode bindings can be written, the path must identify a writable business field and no rule is executed
+- **AND** declaration uniqueness, schema-specific fields, value expressions and action counts remain the responsibility of full rule validation
+
+### Requirement: Compact replay identity
+
+The host comparison runner SHALL reuse rule binding names and shared prefixes of input indices without changing the identity of any match, the callback sequence or the number of rule executions.
+
+#### Scenario: Equivalent layouts and changing input indices
+
+- **WHEN** the same rule ID and binding name to input index mapping occur with different declaration orders, iterator orders or storage layouts
+- **THEN** the comparison treats them as the same identity, serializes bindings in ascending name order and aligns equal occurrences in observation order
+- **AND** a changed name or input index remains detectable even when the prefix is shared
+- **AND** each compiled side executes once per input, preserving selection and completed action order
+
+#### Scenario: Independent logical budgets
+
+- **WHEN** matching or selection captures shared rows on either side of a comparison
+- **THEN** each batch accepts exactly 1,000,000 logical entries and counts every repeated prefix in full
+- **AND** the next entry fails that comparison with the case and side, exit status 2 and no partial report
+
+### Requirement: Observed rule shadowing
+
+The host coverage report SHALL attribute a successful case with matches and no selection to competing selected rules under first or priority. It SHALL count affected cases and hits by rule, distinguish higher rank from earlier declaration, and identify a deterministic sample and winning rule positions with bounded detail.
+
+#### Scenario: Competing rules
+
+- **WHEN** first chooses a higher rank or an earlier declaration at equal rank, or priority chooses the highest rank group
+- **THEN** each suppressed rule records the cause and the winning rule positions in declaration order, with an explicit omitted count if capped
+- **AND** a rule selected in other successful cases is partially shadowed, while one never selected is fully shadowed only for the observed sample
+
+#### Scenario: Excluded cases
+
+- **WHEN** a declaration is disabled, unreached, unmatched, selected with more hits than selections, or part of a failed case
+- **THEN** it contributes no shadow for that case
+- **AND** all and unique never imply cross-rule shadowing, and the tool does not execute cases again or change exit status

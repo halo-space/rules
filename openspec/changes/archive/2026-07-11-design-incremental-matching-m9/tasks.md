@@ -25,7 +25,8 @@
 - [x] Add cold stateless and localized mutation Criterion baselines.
 - [x] Review measured Rete/Phreak optimizations before adopting lazy or segment
   scheduling.
-- [ ] Replace and remove the scan matcher only after parity and benchmark
-  acceptance; do not retain a production compatibility backend.
+- **Withdrawn.** The proposed replacement of the scan matcher was cancelled.
+  The decision to retire incremental matching keeps the scan matcher as the
+  sole production path.
 - [x] Synchronize canonical architecture and roadmap documentation.
 - [x] Run full Rust and OpenSpec validation before implementation is archived.

@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::Error;
 use crate::error::{Code, Phase};
 use crate::expression;
-use crate::model::{Mode, compiled, typed};
+use crate::model::{compiled, typed};
 
 use super::Compiler;
 use super::names::Names;
@@ -70,7 +70,7 @@ pub(super) fn compile<'a>(
             )
         })?;
 
-        if pattern.mode == Mode::One {
+        if pattern.mode.binds() {
             exposed_bindings.insert(pattern.binding.as_str());
         }
 

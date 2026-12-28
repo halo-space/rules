@@ -3,15 +3,15 @@ use crate::Error;
 use crate::expression::{BinaryOp, Builtin, Expr, Function, UnaryOp};
 
 impl<'a> Scope<'a> {
-    // Only a variable can expose a literal array to a later indexed path.
-    // Store its item hints once. Aliases copy the slot, never the whole array.
-    pub(super) fn variable(&mut self, expr: &Expr) -> Result<Hint<'a>, Error> {
+    // Preserve individual items for indexed reads and assignments. Aliases
+    // share the same slot without copying the item hints.
+    pub(super) fn capture(&mut self, expr: &Expr) -> Result<Hint<'a>, Error> {
         let Expr::Array(items) = expr else {
             return self.expr(expr);
         };
         let mut hints = Vec::with_capacity(items.len());
         let item = common(items, |expr| {
-            let hint = self.variable(expr)?;
+            let hint = self.capture(expr)?;
             hints.push(hint);
             Ok(hint.kind())
         })?;

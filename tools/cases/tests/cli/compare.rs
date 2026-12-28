@@ -1,5 +1,6 @@
 use super::*;
 
+mod bindings;
 mod errors;
 mod results;
 

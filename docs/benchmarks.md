@@ -27,6 +27,57 @@ cargo bench -p halo-flows --bench schedule
 | `halo-flows` | [schedule](../flows/benches/schedule.rs) | 分支、批次、等待和观测开销 |
 | `halo-flows` | [window](../flows/benches/window.rs) | 分组调度与窗口方案的实验对照，公开调度语义见 [Flow](../flows/README.md#concurrency-and-batches) |
 
+## 用例报告
+
+[`halo-cases`](../tools/cases/README.md#报告上限) 在独立进程中验证断言和版本对比。以下命令在临时目录生成数据，避免将 Cargo 编译计入报告内存。首个参数改为 `160`、`480`、`514` 可复现[对照数据](history/benchmarks.md#55-p11-用例报告)。示例采用 macOS 的 `/usr/bin/time -l`，Linux 可改用 `/usr/bin/time -v` 并将峰值 RSS 的 KiB 换算为字节。
+
+```bash
+work=$(mktemp -d)
+CARGO_TARGET_DIR="$work/build" cargo build --release --manifest-path tools/cases/Cargo.toml
+python3 - 480 "$work" <<'PY'
+from pathlib import Path
+import json, sys
+
+n, root = int(sys.argv[1]), Path(sys.argv[2])
+def save(name, value):
+    (root / name).write_text(json.dumps(value), encoding="utf-8")
+
+for x in (1, 2):
+    rule = {"id": "r" * 65536, "when": [{"type": "order", "as": "o"}],
+            "then": [{"type": "event", "event": "note", "payload": {"x": x}}]}
+    save(f"v{x}.json", {"schemaVersion": "1.0", "id": "test", "rules": [rule]})
+cases = [{"name": f"c{i}", "facts": [{"type": "order", "id": "o", "data": {}}]}
+         for i in range(n)]
+save("inputs.json", {"cases": cases})
+for case in cases:
+    case["expect"] = {"events": []}
+save("checks.json", {"cases": cases})
+PY
+bin="$work/build/release/halo-cases"
+/usr/bin/time -l "$bin" "$work/v1.json" "$work/checks.json" > "$work/check.json"
+/usr/bin/time -l "$bin" compare "$work/v1.json" "$work/v2.json" "$work/inputs.json" > "$work/change.json"
+```
+
+两条命令均故意制造差异。160 和 480 个用例返回 1，逐字节比较新旧标准输出。514 个用例触发 32 MiB 明细上限，返回 2，检查标准输出为空、首个超限下标和最终计数。测量完毕后删除本次生成的临时目录。
+
+## 回放绑定
+
+用[宿主脚本](../ci/replay_bench.py)在 macOS 或 Linux 上启动已构建的 `halo-cases compare`。只传一个二进制时自检并测量该版本。传入旧版和新版时，脚本交替启动两者，逐次核对标准输出、标准错误和退出码。旧版二进制应在更新前另存，使用相同 Rust 工具链和依赖。
+
+```bash
+work=$(mktemp -d)
+CARGO_TARGET_DIR="$work/build" cargo build --release --manifest-path tools/cases/Cargo.toml
+python3 -B ci/replay_bench.py "$work/build/release/halo-cases"
+# 有旧版二进制时执行配对测量
+if [ -n "${before:-}" ]; then
+  python3 -B ci/replay_bench.py "$before" "$work/build/release/halo-cases"
+fi
+```
+
+两侧读取相同规则和事实。`width` 是每个宽命中的绑定数，`wide_hits` 是该规则的命中数。每个固定模式匹配同一条 `Root` 事实，`Tail` 模式依次匹配不同事实，`trailing` 是 `Tail` 后的固定模式数。`entries` 为每侧原始批次的逻辑绑定总数，超限组额外命中一个单绑定规则。策略固定为 `first`，成功时每侧只选中一行，无动作。
+
+每组每版预热一次，单绑定测 32 轮，其余测 8 轮，取中位数。`rss_bytes` 来自 `wait4` 的独立子进程峰值，`elapsed_ns` 从启动进程前计到子进程结束。两者包括读取输入、编译、两侧执行、比较和写出报告。生成输入、Cargo 构建与宿主核对均在窗口外。测量后可删除本次临时目录。见[配对记录](history/benchmarks.md#57-p32-回放绑定)。
+
 ## 匹配数据集
 
 `matcher` 在计时区间外构建引擎，预先生成事实，在 `iter_batched` 的准备阶段复制输入。计时覆盖 `Engine::execute`，包含输入校验、类型索引、匹配、策略、空动作遍历和决策构建。
@@ -209,6 +260,12 @@ cargo run --offline --manifest-path ci/resource-bench/Cargo.toml --example keys 
 [样本](../ci/resource-bench/examples/keys.rs)准备 1 个前缀和 1,024 个候选，列值为 1,028 位整数。重复等式（`Repeated`）、相同候选字段关联多个前序字段（`Shared`）、不同字段逐一关联（`Distinct`）分别执行。24 列的后两组在未命中时仅最后一列与中间候选不符。命中时校验选中的候选 ID。
 
 每行输出场景、等式数、分配与重新分配次数、相对起点的新增在用堆峰值字节、访问次数和命中数。引擎和输入准备好后重置计数，在 `execute` 返回后读取。对照时在独立基线目录放入同一份样本，使用相同工具链、依赖版本和特性。见[测量记录](history/benchmarks.md#42-p11-复合索引键)。
+
+## 发布前复测
+
+按下文[关联未命中](#关联未命中)、[候选切换](#候选切换)、[策略选择](#策略选择)的命令构建相同样本。每次构建后先保存独立可执行文件。计时使用普通 release 构建，分配使用单独的 `alloc` 构建。每组交替运行两版 8 轮，奇数轮旧版先跑，偶数轮新版先跑。策略样本再反转首轮顺序重复 8 轮。取各轮样本中位数的中位数。
+
+复原本轮对照时，从 0.18.0 发布提交导出两个独立副本。仅在对照副本用 `ca066b2` 的 `src/expression/scope/facts.rs`、`src/model/plan.rs`、`src/runtime/match/join.rs`、`src/runtime/output.rs`、`src/runtime/policy.rs`、`src/runtime/policy/cost.rs` 和 `src/runtime/run.rs` 替换相应文件。使用相同依赖锁和构建参数。历史发布版参照点和本轮对照分开列在[复测记录](history/benchmarks.md#58-发布前性能复测)。
 
 ## 关联未命中
 
@@ -522,6 +579,26 @@ cargo run --manifest-path "$manifest" --release --example stage --features alloc
 | `late`、`fit` | 上限分别比 256 条消息的总量少 1 字节或恰好相等，后者分发并完成全部消息 |
 
 计时前编译图、准备输入和所有回复。计时包括 `run_with`、从宿主槽位移出回复、调度、计量、结果检查和释放。计时后核对所有槽位已取空。失败检查错误码、节点、步号和完整诊断，成功检查步数和完成数。预热 2 次，随后取 15 次的中位样本。默认输出纳秒，开启 `alloc` 时输出分配与重新分配次数、相对开始时的峰值新增存活字节。组件生成回复的开销和原有消息占用不计入窗口。见[并发暂存对照](history/benchmarks.md#30-p32-flow-并发暂存)。
+
+## Flow 共享路由
+
+```bash
+manifest=ci/resource-bench/Cargo.toml
+for stage in build preview run; do
+  for width in 1 64 512; do
+    cargo run --release --manifest-path "$manifest" --example routes -- "$stage" 512 "$width"
+    cargo run --release --manifest-path "$manifest" --example routes --features alloc -- "$stage" 512 "$width"
+  done
+done
+```
+
+[路由样本](../ci/resource-bench/examples/routes.rs)的三个参数依次为阶段、节点数和每个处理器的声明数。所有节点复用一个 `bind` 处理器，只有 `route0` 连向链中的下一节点，最后一次发出该路由时产生未处理完成记录。另用 `1 1`、`16 4` 检查小图。
+
+- `build` 从文本构建计划，`preview` 从同一文本和注册表生成静态预览。输入与注册表提前准备，窗口包含共享索引的构建。每次新进程只测一次。
+- `run` 在准备好的计划上预热一次，测量第二次运行，包含消息构造。此时注册表已释放。
+- 输出前四列为阶段、节点数、声明数、定义的 UTF-8 字节数。默认版本最后一列为纳秒。`alloc` 版本最后三列为分配调用数（含重分配）、新增堆峰值字节和结果仍存活时的净新增堆字节。结果断言和释放在窗口外。
+
+测量 RSS 时直接启动构建好的 release 二进制，单独记录子进程的资源使用，避开 Cargo 编译进程。见[新旧对照](history/benchmarks.md#56-p31-flow-共享路由)。
 
 ## Flow 长序列回归
 

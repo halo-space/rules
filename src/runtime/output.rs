@@ -7,6 +7,8 @@ use crate::{Command, Decision, Error, Event, Fact, Stats, Update};
 mod actions;
 mod record;
 mod slot;
+#[cfg(test)]
+mod tests;
 pub(super) use actions::Actions;
 pub(super) use record::{Change, Selection};
 
@@ -47,6 +49,21 @@ impl<'a> Output<'a> {
         })
     }
 
+    fn fits(&self, frame: &Decision) -> bool {
+        let mut budget = self.staged;
+        for len in [
+            self.matched.len(),
+            self.events.len(),
+            self.updates.len(),
+            self.commands.len(),
+        ] {
+            if budget.reserve(len.saturating_sub(1)).is_err() {
+                return false;
+            }
+        }
+        budget.charge(frame).is_ok()
+    }
+
     pub(super) fn finish(
         self,
         plan: &Plan,
@@ -75,18 +92,31 @@ impl<'a> Output<'a> {
             commands: self.commands.len(),
             updates: self.updates.len(),
         };
-        let decision = Decision {
+        let frame = Decision {
             id: plan.id().to_owned(),
             version: plan.version().map(ToOwned::to_owned),
+            matched: Vec::new(),
+            events: Vec::new(),
+            updates: Vec::new(),
+            commands: Vec::new(),
+            facts,
+            stats,
+        };
+        // The staged budget includes every immutable record. The empty arrays
+        // supply the brackets, and the final facts include all assignments.
+        // With no staged records the wire check alone is sufficient.
+        let fits = self.staged.used() > 0 && self.fits(&frame);
+        let decision = Decision {
             matched: self.matched,
             events: self.events,
             updates: self.updates,
             commands: self.commands,
-            facts,
-            stats,
+            ..frame
         };
-        // Assignments can shrink facts. Check JSON framing and final facts only now.
-        Budget::new("decision bytes", self.limits.max_decision_bytes).charge(&decision)?;
+        if !fits {
+            // Preserve the first excess write in the actual field order.
+            Budget::new("decision bytes", self.limits.max_decision_bytes).charge(&decision)?;
+        }
         Ok(decision)
     }
 }

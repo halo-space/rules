@@ -1,6 +1,6 @@
 # 增量匹配实验记录
 
-实验已结束。以下内容保留移除前的设计、约束和阶段性测量结果，文中“当前”指当时的实现。
+[增量匹配提案](../../openspec/changes/archive/2026-07-11-design-incremental-matching-m9/proposal.md)中替换扫描匹配器的计划已随[实验移除](../../openspec/changes/archive/2026-12-25-retire-incremental/proposal.md)撤销。以下内容保留移除前的设计、约束和阶段性测量结果，文中“当前”指当时的实现。
 可查阅[历史源码](https://github.com/halo-space/rules/blob/c54135d0bf16abb81527659382c9a9603cf7a17f/src/runtime/incremental.rs)、[耗时与测量边界](benchmarks.md#16-p5-批量执行与增量匹配)和[现行匹配架构](../runtime-architecture.md#匹配模块)。
 
 当前通过[订单回放](../../tests/replay.rs)校验公开执行行为。宿主每次提交完整的事实集合，更新、撤回和重插由测试数据模拟。

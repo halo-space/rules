@@ -22,13 +22,16 @@ fn compile_once_and_explain_each_case_once() -> Result<()> {
         Ok(args[0].clone())
     })?;
     let source = json!({
-        "schemaVersion":"1.0","id":"orders",
+        "schemaVersion":"1.0","id":"orders","policy":"first",
         "payloads":[{"name":"cutoff","expression":"host.log(clock.now())"}],
         "rules":[{"id":"check","when":[{"type":"order","as":"o","where":"host.log(o.amount) > cutoff"}],
-            "then":[{"type":"assign","target":"o.amount","value":"host.log(0)"}]}]
+            "then":[{"type":"assign","target":"o.amount","value":"host.log(0)"}]},
+            {"id":"fallback","when":[{"type":"order","as":"o"}],"then":[]}]
     });
     let report = run(&source.to_string(), suite)?;
     assert!(report.complete());
+    let data = serde_json::to_value(report)?;
+    assert_eq!(data["rules"][1]["shadow"]["kind"], "partial");
     assert_eq!(*log.lock().expect("log"), [10, 12, 0, 9].map(Value::from));
     Ok(())
 }

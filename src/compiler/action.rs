@@ -32,8 +32,12 @@ pub(super) fn compile(
             };
             match action {
                 typed::Action::Assign { target, value } => {
-                    let target = target::parse(target, names.bindings, &compiler.limits.compile)
-                        .map_err(|error| at(error, "target"))?;
+                    let target = target::parse(
+                        target,
+                        |root| names.bindings.contains(root),
+                        &compiler.limits.compile,
+                    )
+                    .map_err(|error| at(error, "target"))?;
                     let value = compiler.parse(value).map_err(|error| at(error, "value"))?;
                     names
                         .check(&value, &rule.id)

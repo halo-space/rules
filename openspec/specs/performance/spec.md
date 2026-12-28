@@ -661,3 +661,33 @@ write deduplication, rollout controls or measurement dependencies to the runtime
 - **THEN** a versioned host report distinguishes synthetic and host-supplied distributions, successful latency percentiles, per-process peak RSS, backlog, rejection and write integrity
 - **AND** optional host limits may flag measured failures without imposing universal machine performance thresholds
 - **AND** invalid configurations, timed-out workers or incomplete evidence cannot yield a passing report
+
+### Requirement: Fixed route memory comparison
+
+Host benchmarks SHALL measure Flow construction and registered preview using a repeatable graph with many nodes, a shared handler and individually wired edges.
+
+#### Scenario: Increasing declaration width
+
+- **WHEN** comparing narrow and wide handlers on the same graph
+- **THEN** measurements distinguish retained heap bytes, peak heap bytes and allocation calls for plan and preview
+- **AND** reports disclose preparation, result lifetime and the cost of any shared lookup, with no absolute CI performance threshold
+
+### Requirement: Wide replay measurement
+
+Host measurements SHALL compare narrow and wide binding replays using identical inputs, policy and hit counts across runner versions.
+
+#### Scenario: Many matches share a prefix
+
+- **WHEN** the host compares the same versions under first with many raw hits and one selection
+- **THEN** the benchmark records per-process peak RSS and elapsed time, checks output and exit status and includes the logical binding limit
+- **AND** it identifies measurement scope without imposing a machine-specific speed or memory threshold
+
+### Requirement: Release performance controls
+
+The project SHALL retain reproducible full-hit joins, dense variable reads and equal-rank policy comparisons against fixed inputs, preserving policy order, resource accounting, host callback order and result identity.
+
+#### Scenario: Retesting small historical regressions
+
+- **WHEN** a maintainer compares historical and current execution
+- **THEN** the report distinguishes release references from a paired working-tree control and describes latency, allocation and counter checks
+- **AND** a change in raw timing alone does not relax any semantic or resource boundary

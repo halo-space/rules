@@ -14,6 +14,8 @@ mod hits;
 mod input;
 #[path = "api/inspect.rs"]
 mod inspect;
+#[path = "api/target.rs"]
+mod target;
 
 use flows::{Message, Registry, Runner, decision, run::Options};
 use rules::{Engine, Fact};

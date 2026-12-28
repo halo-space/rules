@@ -7,6 +7,7 @@ pub(crate) struct Plan {
     id: String,
     version: Option<String>,
     policy: Policy,
+    uniform_rank: bool,
     payload_bytes: usize,
     payloads: HashMap<String, Value>,
     declarations: Vec<crate::model::deps::Binding>,
@@ -21,6 +22,10 @@ impl Plan {
             id: compiled.id,
             version: compiled.version,
             policy: compiled.policy,
+            uniform_rank: compiled
+                .rules
+                .windows(2)
+                .all(|pair| pair[0].rank == pair[1].rank),
             payload_bytes: compiled.payloads.bytes,
             payloads: compiled.payloads.values,
             declarations: compiled.payloads.declarations,
@@ -40,6 +45,10 @@ impl Plan {
 
     pub(crate) const fn policy(&self) -> Policy {
         self.policy
+    }
+
+    pub(crate) const fn uniform_rank(&self) -> bool {
+        self.uniform_rank
     }
 
     /// Enabled declarations, including stages skipped by short-circuiting.

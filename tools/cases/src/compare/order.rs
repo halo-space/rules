@@ -6,6 +6,7 @@ use std::hash::Hash;
 use serde::Serialize;
 
 use super::changes::Changes;
+use crate::Result;
 
 #[derive(Serialize)]
 struct Position<'a, T> {
@@ -64,12 +65,12 @@ fn align<T: Eq + Hash>(old: &[T], new: &[T]) -> Vec<Pair> {
 
 /// Retain aligned selections for action identity and aligned actions for values.
 pub(super) fn compare<T: Eq + Hash + Serialize>(
-    changes: &mut Changes,
+    changes: &mut Changes<'_>,
     channel: Channel,
     old: &[T],
     new: &[T],
     rule: impl Fn(&T) -> &str,
-) -> Vec<(usize, usize)> {
+) -> Result<Vec<(usize, usize)>> {
     changes.channel();
     let name = match channel {
         Channel::Hits => "hits",
@@ -81,17 +82,17 @@ pub(super) fn compare<T: Eq + Hash + Serialize>(
         if channel != Channel::Hits {
             common.extend((0..old.len()).map(|i| (i, i)));
         }
-        return common;
+        return Ok(common);
     }
     for pair in align(old, new) {
         match pair {
             Pair::Removed(i) => {
                 let row = &old[i];
-                changes.record(&format!("{name}[{i}]"), Some(rule(row)), Some(row), None);
+                changes.record(&format!("{name}[{i}]"), Some(rule(row)), Some(row), None)?;
             }
             Pair::Added(j) => {
                 let row = &new[j];
-                changes.record(&format!("{name}[{j}]"), Some(rule(row)), None, Some(row));
+                changes.record(&format!("{name}[{j}]"), Some(rule(row)), None, Some(row))?;
             }
             Pair::Both {
                 old: i,
@@ -108,10 +109,10 @@ pub(super) fn compare<T: Eq + Hash + Serialize>(
                         Some(rule(row)),
                         Some(&Position { index: i, row }),
                         Some(&Position { index: j, row }),
-                    );
+                    )?;
                 }
             }
         }
     }
-    common
+    Ok(common)
 }

@@ -1,76 +1,125 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use crate::error::invalid;
-use crate::plan::Targets;
+use crate::definition::Node;
+use crate::plan::{Labels, Routes, Targets};
+use crate::registry::Registration;
 use crate::{Error, Route, error::Code};
 
-use super::graph::Edge;
+use super::{exits, graph::Edge};
 
-pub(super) fn index(
-    node: usize,
-    declared: &[Route],
-    edges: Vec<Edge>,
-    unhandled: &[String],
+#[cfg(test)]
+mod tests;
+
+/// Lives for one build or preview, so a kind always names the same handler.
+pub(super) struct Index {
+    fixed: Option<HashMap<String, Labels>>,
     strict: bool,
-) -> Result<HashMap<Route, Targets>, Error> {
+}
+
+impl Index {
+    pub(super) fn new(strict: bool, nodes: usize) -> Self {
+        Self {
+            fixed: (nodes > 1).then(HashMap::new),
+            strict,
+        }
+    }
+
+    pub(super) fn node(
+        &mut self,
+        index: usize,
+        node: &Node,
+        entry: &Registration,
+        declared: &[Route],
+        edges: Vec<Edge>,
+    ) -> Result<Routes, Error> {
+        let at = |error: Error| error.at_node(&node.id);
+        let routes = if let Some(fixed) = &mut self.fixed
+            && matches!(entry, Registration::Bound(_))
+            && !declared.is_empty()
+        {
+            let labels = labels(fixed, index, &node.kind, declared).map_err(at)?;
+            shared(labels, edges)
+        } else {
+            local(index, declared, edges)
+        }
+        .map_err(at)?;
+        if self.strict || !node.unhandled.is_empty() {
+            exits::coverage(index, declared, &routes, &node.unhandled, self.strict).map_err(at)?;
+        }
+        Ok(routes)
+    }
+}
+
+fn labels(
+    fixed: &mut HashMap<String, Labels>,
+    index: usize,
+    kind: &str,
+    declared: &[Route],
+) -> Result<Labels, Error> {
+    if let Some(labels) = fixed.get(kind) {
+        return Ok(Arc::clone(labels));
+    }
+    let mut labels = HashSet::with_capacity(declared.len());
+    for route in declared {
+        if !labels.insert(route.clone()) {
+            return Err(duplicate(index, route));
+        }
+    }
+    let labels = Arc::new(labels);
+    fixed.insert(kind.to_owned(), Arc::clone(&labels));
+    Ok(labels)
+}
+
+fn shared(labels: Labels, mut edges: Vec<Edge>) -> Result<Routes, Error> {
+    for edge in &edges {
+        if !labels.contains(&edge.route) {
+            return Err(unsupported(edge));
+        }
+    }
+    if edges.len() == 1
+        && let Some(edge) = edges.pop()
+    {
+        return Ok(Routes::Direct(labels, edge.route, edge.target));
+    }
+    let mut targets = HashMap::new();
+    for edge in edges {
+        targets
+            .entry(edge.route)
+            .or_insert(Targets::Exit)
+            .push(edge.target);
+    }
+    Ok(Routes::Shared(labels, targets))
+}
+
+fn local(index: usize, declared: &[Route], edges: Vec<Edge>) -> Result<Routes, Error> {
     let mut routes = HashMap::with_capacity(declared.len());
     for route in declared {
         if routes.insert(route.clone(), Targets::Exit).is_some() {
-            return Err(Error::new(
-                Code::InvalidConfiguration,
-                format!("component declares duplicate route '{route}'"),
-            )
-            .at(format!("nodes[{node}].config")));
+            return Err(duplicate(index, route));
         }
     }
     for edge in edges {
-        let targets = routes.get_mut(&edge.route).ok_or_else(|| {
-            Error::new(
-                Code::UnsupportedRoute,
-                format!("route '{}' is not declared by its component", edge.route),
-            )
-            .at(format!("edges[{}].route", edge.index))
-        })?;
-        targets.push(edge.target);
+        routes
+            .get_mut(&edge.route)
+            .ok_or_else(|| unsupported(&edge))?
+            .push(edge.target);
     }
-
-    if strict || !unhandled.is_empty() {
-        coverage(node, declared, &routes, unhandled, strict)?;
-    }
-    Ok(routes)
+    Ok(Routes::Local(routes))
 }
 
-fn coverage(
-    node: usize,
-    declared: &[Route],
-    routes: &HashMap<Route, Targets>,
-    unhandled: &[String],
-    strict: bool,
-) -> Result<(), Error> {
-    let mut unknown: HashSet<_> = unhandled.iter().map(String::as_str).collect();
-    let mut missing = None;
-    for route in declared {
-        let listed = unknown.remove(route.as_str());
-        if strict && !listed && missing.is_none() && matches!(routes[route], Targets::Exit) {
-            missing = Some(route);
-        }
-    }
+fn duplicate(node: usize, route: &Route) -> Error {
+    Error::new(
+        Code::InvalidConfiguration,
+        format!("component declares duplicate route '{route}'"),
+    )
+    .at(format!("nodes[{node}].config"))
+}
 
-    // Explicit errors precede missing coverage. Diagnose in source order.
-    if !unknown.is_empty()
-        && let Some((index, label)) = unhandled
-            .iter()
-            .enumerate()
-            .find(|(_, label)| unknown.contains(label.as_str()))
-    {
-        return Err(invalid(format!("unknown unhandled route '{label}'"))
-            .at(format!("nodes[{node}].unhandled[{index}]")));
-    }
-    if let Some(route) = missing {
-        return Err(invalid(format!(
-            "route '{route}' needs a target or an explicit unhandled exit"
-        ))
-        .at(format!("nodes[{node}].unhandled")));
-    }
-    Ok(())
+fn unsupported(edge: &Edge) -> Error {
+    Error::new(
+        Code::UnsupportedRoute,
+        format!("route '{}' is not declared by its component", edge.route),
+    )
+    .at(format!("edges[{}].route", edge.index))
 }

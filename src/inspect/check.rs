@@ -11,6 +11,7 @@ use crate::error::{Code, Phase};
 use crate::model::compiled::{Predicate, Rule};
 
 mod action;
+mod assign;
 mod expr;
 mod path;
 mod shape;
@@ -48,7 +49,7 @@ pub(crate) fn rule(
     if let Some(vars) = &rule.vars {
         for var in vars.declarations() {
             let hint = scope
-                .variable(&var.value)
+                .capture(&var.value)
                 .map_err(|error| error.at(Phase::Compile, &var.path))?;
             scope.names.insert(&var.name, hint);
         }

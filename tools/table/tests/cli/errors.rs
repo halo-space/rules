@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::{ORDERS, launch};
 
-fn reject(args: &[&str], text: &[u8]) -> Value {
+pub(super) fn reject(args: &[&str], text: &[u8]) -> Value {
     let result = launch(args, text);
     assert_eq!(result.status.code(), Some(2));
     assert_eq!(result.stdout, [] as [u8; 0]);
@@ -41,8 +41,6 @@ fn compiler_checks_disabled_rows_duplicate_ids_and_policy() {
     let error = reject(&["orders", "bogus"], ORDERS.as_bytes());
     assert_eq!(error["path"], "policy");
     assert!(error.get("row").is_none());
-    let bad = "id,when:Order:o,assign:o.id\nr,*,123";
-    assert_eq!(cell(bad, 2, 3)["path"], "rules[0].then[0].target");
     let alias = "id,when:Order:o,not:Hold:o\nr,*,*";
     assert_eq!(cell(alias, 2, 3)["path"], "rules[0].when[1].as");
 }

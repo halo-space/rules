@@ -1,17 +1,18 @@
 //! Translate borrowed observer rows into case-local identities. Names and
 //! action descriptors borrow the inspected plan, never business payloads.
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 
-use rules::{Engine, Observer, inspect::Action, observer::Hits};
+use rules::{Engine, Mode, Observer, inspect::Action, observer::Hits};
 use serde::Serialize;
 
+use super::bindings::{Batch, Bindings, Layout};
 use crate::Result;
 
 #[derive(PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Hit<'a> {
     pub rule_id: &'a str,
-    bindings: BTreeMap<&'a str, usize>,
+    bindings: Bindings<'a>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -32,46 +33,47 @@ pub(super) enum Op<'a> {
     Invoke { name: &'a str },
 }
 
+struct Rule<'a> {
+    layout: Layout<'a>,
+    steps: Vec<Op<'a>>,
+}
+
 pub(super) struct Index<'a> {
-    names: HashSet<&'a str>,
-    steps: HashMap<&'a str, Vec<Op<'a>>>,
+    rules: HashMap<&'a str, Rule<'a>>,
 }
 
 impl<'a> Index<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        let mut names = HashSet::new();
-        let mut steps = HashMap::new();
+        let mut rules = HashMap::new();
         for rule in engine.inspect().rules {
-            names.insert(rule.id);
-            names.extend(rule.patterns.iter().map(|pattern| pattern.binding));
-            let actions = rule.actions.into_iter().map(|action| match action {
-                Action::Assign { target, .. } => Op::Assign { target },
-                Action::Event { name, .. } => Op::Event { name },
-                Action::Invoke { name, .. } => Op::Invoke { name },
-            });
-            steps.insert(rule.id, actions.collect());
+            let names = rule
+                .patterns
+                .iter()
+                .filter(|pattern| pattern.mode == Mode::One)
+                .map(|pattern| pattern.binding);
+            let layout = Layout::new(names);
+            let steps = rule
+                .actions
+                .into_iter()
+                .map(|action| match action {
+                    Action::Assign { target, .. } => Op::Assign { target },
+                    Action::Event { name, .. } => Op::Event { name },
+                    Action::Invoke { name, .. } => Op::Invoke { name },
+                })
+                .collect();
+            rules.insert(rule.id, Rule { layout, steps });
         }
-        Self { names, steps }
+        Self { rules }
     }
 
-    fn batch(&self, hits: Hits<'_>) -> std::result::Result<Vec<Hit<'a>>, &'static str> {
-        // Many hits may share a very wide prefix inside the engine. Bound
-        // expansion independently for each host snapshot, before insertion.
-        let mut remaining = 1_000_000_usize;
-        let mut rows = Vec::with_capacity(hits.rows().len());
+    fn batch(&'a self, hits: Hits<'_>) -> std::result::Result<Vec<Hit<'a>>, &'static str> {
+        let mut batch = Batch::new();
+        let mut rows: Vec<Hit<'a>> = Vec::with_capacity(hits.rows().len());
         for (id, pairs) in hits.rows() {
-            let mut bindings = BTreeMap::new();
-            for (name, index) in pairs {
-                remaining = remaining
-                    .checked_sub(1)
-                    .ok_or("comparison exceeds 1000000 binding entries per batch")?;
-                let name = self.names.get(name).ok_or("unknown binding name")?;
-                bindings.insert(*name, index);
-            }
-            rows.push(Hit {
-                rule_id: self.names.get(id).ok_or("unknown rule ID")?,
-                bindings,
-            });
+            let (&rule_id, rule) = self.rules.get_key_value(id).ok_or("unknown rule ID")?;
+            let previous = rows.last().map(|row| &row.bindings);
+            let bindings = batch.capture(&rule.layout, pairs, previous)?;
+            rows.push(Hit { rule_id, bindings });
         }
         Ok(rows)
     }
@@ -128,7 +130,12 @@ impl Observer for Capture<'_> {
         if self.error.is_some() {
             return;
         }
-        let Some(op) = self.index.steps.get(id).and_then(|steps| steps.get(index)) else {
+        let Some(op) = self
+            .index
+            .rules
+            .get(id)
+            .and_then(|rule| rule.steps.get(index))
+        else {
             self.error = Some("unknown completed action");
             return;
         };

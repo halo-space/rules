@@ -8,7 +8,9 @@ mod admission;
 mod compare;
 mod coverage;
 mod errors;
+mod numbers;
 mod outputs;
+mod reports;
 
 const RULES: &str = include_str!("../../orders/rules.json");
 const CASES: &str = include_str!("../../orders/cases.json");

@@ -96,6 +96,8 @@ Flow 按[构建顺序](runtime-architecture.md#flow-构建与调度)报告首错
 | 赋值目标包含未知字段 | `ActionTargetNotFound` | `rules[0].then[0].target` |
 | 路径要求对象却得到字符串，或已知操作数、参数、赋值类型冲突 | `InvalidSchema` | `rules[0].vars[1].expression`、`rules[0].then[0].value` |
 
+检查赋值时先解析目标，再校验完整的值表达式，最后按源码顺序报告首个确定的类型冲突。数组字面量和变量别名的内层冲突都定位到赋值表达式，例如 `rules[0].then[1].value`。Flow 信封保留原错误，外层路径为 `nodes[0].config.rules.rules[0].then[1].value`。
+
 嵌套模板定位到具体字段和数组下标。Flow 决策节点把编译失败映射为 `InvalidConfiguration`，在原路径前加上节点配置位置，例如 `nodes[0].config.rules.rules[0].then[1].args.lines[0].price`。原始规则错误保留在 `source()` 和信封中。见[动作定位](../tests/fields/actions.rs)和[外部契约](../ci/consumer/tests/api/fields.rs)。
 
 ### 重复键定位

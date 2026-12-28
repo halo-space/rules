@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.17.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.18.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.17.0" }
+rules = { package = "halo-rules", version = "=0.18.0" }
 serde_json = "1"
 ```
 
@@ -271,8 +271,8 @@ cargo run --quiet --manifest-path tools/cases/Cargo.toml -- \
 
 The runner compiles once with fixed function stubs. It checks selected matches,
 updates, events, commands and expected errors without dispatching any work.
-It prints a JSON report and exits with 1 on assertion failures or 2 on setup
-errors. This standalone tool is available in the repository.
+It exits with 1 on assertion failures or 2 on setup and reporting errors.
+This standalone tool is available in the repository.
 
 To review a candidate against the same frozen facts and stubs, run the
 comparison from this source checkout.
@@ -288,6 +288,12 @@ same. The JSON report distinguishes all matches from policy selections,
 tracks action order across updates, events and commands, and compares
 final facts and errors. Exit 0 means identical behavior for the given inputs.
 Use the assertion command above to check business expectations.
+
+Both commands stage reports in memory and use an automatically removed
+temporary file beyond 1 MiB of encoded rows. If the JSON `cases` array
+exceeds 32 MiB, the tool finishes counting, exits with 2 and leaves stdout
+empty. The diagnostic on stderr identifies the first case over the limit
+and the final counts. Split the suite to retrieve the details.
 
 Use the same runner to find gaps in a suite. The example includes a missing
 fact type, a condition that never matches, a rule filtered out by policy and

@@ -28,17 +28,17 @@ pub(super) fn apply(
     let count = emissions.len();
     for emission in emissions {
         let (route, message) = emission.into_parts();
-        let (declared, targets) = node.routes.get_key_value(&route).ok_or_else(|| {
+        let (declared, targets) = node.routes.get(&route).ok_or_else(|| {
             Error::new(
                 Code::UnsupportedRoute,
                 format!("component emitted undeclared route '{route}'"),
             )
         })?;
-        match targets.as_slice().split_last() {
+        match targets.split_last() {
             Some((&last, others)) => buffer.enqueue(source, step, others, last, message)?,
             None => buffer.complete(&node.id, Some(route), message)?,
         }
-        routed(declared, targets.as_slice().len());
+        routed(declared, targets.len());
     }
     Ok(count)
 }

@@ -2,9 +2,11 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::{Component, Route};
+use crate::Component;
 
+mod routes;
 mod targets;
+pub(crate) use routes::{Labels, Routes};
 pub(crate) use targets::Targets;
 
 /// Maps an incoming node index to its declared position in the aggregate.
@@ -13,7 +15,7 @@ pub(crate) type Slots = HashMap<usize, usize>;
 pub(crate) struct Node {
     pub id: Arc<str>,
     pub component: Arc<dyn Component>,
-    pub routes: HashMap<Route, Targets>,
+    pub routes: Routes,
 }
 
 pub(crate) struct Plan {
@@ -36,8 +38,7 @@ impl fmt::Debug for Plan {
                 &self
                     .nodes
                     .iter()
-                    .flat_map(|node| node.routes.values())
-                    .map(|targets| targets.as_slice().len())
+                    .map(|node| node.routes.edges())
                     .sum::<usize>(),
             )
             .field("joins", &self.joins.len())

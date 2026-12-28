@@ -4,17 +4,22 @@ use crate::error::{Path, Phase};
 use crate::model::compiled::{Action, Fields, Template, TemplatePart};
 
 impl Scope<'_> {
-    pub(super) fn action(&self, action: &Action, rule: usize, index: usize) -> Result<(), Error> {
+    pub(super) fn action(
+        &mut self,
+        action: &Action,
+        rule: usize,
+        index: usize,
+    ) -> Result<(), Error> {
         let at = |name| Path::Action(rule, index, name);
         match action {
             Action::Assign { target, value } => {
                 let expected = self
                     .target(target)
                     .map_err(|error| at("target").locate(error, Phase::Compile))?;
-                let actual = self
-                    .expr(value)
+                let mismatch = self
+                    .assignment(expected, value)
                     .map_err(|error| at("value").locate(error, Phase::Compile))?;
-                if let Some((expected, actual)) = expected.assignment(actual) {
+                if let Some((expected, actual)) = mismatch {
                     return Err(at("value").locate(
                         conflict(format!(
                             "assignment to `{}` expects {}, found {}",

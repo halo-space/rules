@@ -27,7 +27,7 @@ fn execute<'a>(
     let (hits, scan) = r#match(plan.rules(), &ctx, limits, hooks.trace())?;
     hooks.matches(&hits);
     let count = hits.len();
-    let selected = policy::select(hits, plan.policy())?;
+    let selected = policy::select(hits, plan)?;
     hooks.selected(&selected);
     let mut output = Output::new(limits);
     executor::execute(&selected, &mut ctx, &mut output, hooks)?;

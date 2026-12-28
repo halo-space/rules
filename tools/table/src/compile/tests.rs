@@ -40,3 +40,27 @@ fn rule_count_and_compiler_limits_retain_coordinates() {
     assert_eq!(info["column"], 3);
     assert_eq!(info["path"], "rules[0].then[0]");
 }
+
+#[test]
+fn empty_actions_only_consume_target_expression_limits() {
+    let text = "id,assign:o.x,when:order:o,assign:o.item,event:tag,invoke:log\nr,,*,,,";
+    let mut limits = Compile {
+        max_actions: 0,
+        max_expression_bytes: "o.item".len(),
+        ..Compile::default()
+    };
+    let output = table("orders", "all", text, limits).unwrap();
+    let plain = table("orders", "all", "id,when:order:o\nr,*", limits).unwrap();
+    assert_eq!(output.rules, plain.rules);
+
+    limits.max_expression_bytes -= 1;
+    let error = table("orders", "all", text, limits)
+        .err()
+        .expect("target exceeds byte limit");
+    let info = serde_json::to_value(error).unwrap();
+    assert_eq!(info["row"], 1);
+    assert_eq!(info["column"], 4);
+    assert_eq!(info["source"]["code"], "resource_limit_exceeded");
+    assert_eq!(info["source"]["location"]["path"], "expression bytes");
+    assert!(info.get("path").is_none());
+}

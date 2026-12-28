@@ -1,5 +1,5 @@
 //! Header grammar. Each condition column owns a distinct fact binding.
-use rules::Mode;
+use rules::{Compiler, Mode};
 
 use crate::{Error, action::Action, pattern::Pattern};
 
@@ -13,7 +13,7 @@ pub enum Column<'a> {
     Action(Action<'a>),
 }
 
-pub fn parse(header: &[String]) -> Result<Vec<Column<'_>>, Error> {
+pub fn parse<'a>(header: &'a [String], compiler: &Compiler) -> Result<Vec<Column<'a>>, Error> {
     let mut columns = Vec::with_capacity(header.len());
     let mut id = false;
     let mut rank = false;
@@ -42,7 +42,24 @@ pub fn parse(header: &[String]) -> Result<Vec<Column<'_>>, Error> {
     if !id || !condition {
         return Err(Error::new("expected id and at least one fact column").row(1));
     }
+    targets(&columns, compiler)?;
     Ok(columns)
+}
+
+// Assignments may precede the patterns they write to.
+fn targets(columns: &[Column<'_>], compiler: &Compiler) -> Result<(), Error> {
+    let bindings = columns.iter().filter_map(|column| match column {
+        Column::When(pattern) => Some(pattern.binding()),
+        _ => None,
+    });
+    for (index, column) in columns.iter().enumerate() {
+        if let Column::Action(Action::Assign(target)) = column {
+            compiler
+                .validate_target(target, bindings.clone())
+                .map_err(|error| Error::from(error).at(1, index + 1))?;
+        }
+    }
+    Ok(())
 }
 
 fn unique(seen: &mut bool) -> Result<(), &'static str> {

@@ -1,6 +1,7 @@
 //! Aggregate one explanation at a time. Failed runs never supply a decision.
 mod pattern;
 mod rule;
+mod shadow;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +16,7 @@ const MAX_ERRORS: usize = 32;
 
 #[derive(Serialize)]
 pub struct Report {
+    policy: rules::Policy,
     cases: Cases,
     summary: Summary,
     rules: Vec<Rule>,
@@ -43,7 +45,9 @@ impl Report {
 
 pub fn run(source: &str, suite: Suite<()>) -> Result<Report> {
     let engine = suite.compiler.compile(source)?;
-    let mut rules = rule::declarations(engine.inspect());
+    let plan = engine.inspect();
+    let policy = plan.policy;
+    let mut rules = rule::declarations(plan);
     let mut cases = Cases {
         total: suite.cases.len(),
         ..Cases::default()
@@ -53,8 +57,9 @@ pub fn run(source: &str, suite: Suite<()>) -> Result<Report> {
         match engine.explain(case.facts) {
             Ok(report) => {
                 cases.succeeded += 1;
+                let example = shadow::example(&case.name, &report);
                 for row in report.rules {
-                    rules[row.index].record(&row);
+                    rules[row.index].record(&row, example.as_ref());
                 }
             }
             Err(failure) => {
@@ -72,6 +77,7 @@ pub fn run(source: &str, suite: Suite<()>) -> Result<Report> {
         }
     }
     Ok(Report {
+        policy,
         omitted: cases.failed - errors.len(),
         cases,
         summary: Summary::from_rules(&rules),

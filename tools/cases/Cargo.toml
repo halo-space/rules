@@ -8,8 +8,9 @@ publish = false
 [dependencies]
 rules = { package = "halo-rules", path = "../.." }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["arbitrary_precision"] }
 serde_path_to_error = "0.1.20"
+tempfile = { version = "3.27", default-features = false }
 
 [workspace]
 

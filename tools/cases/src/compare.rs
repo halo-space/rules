@@ -1,4 +1,5 @@
 //! A replay is a comparison, independent of the assertion verdict.
+mod bindings;
 mod changes;
 mod order;
 mod outputs;
@@ -7,30 +8,17 @@ mod records;
 mod tests;
 mod trace;
 
+use std::io::Write;
+
 use rules::{Decision, Engine, Fact, error::Info};
 use serde::Serialize;
 
 use crate::Result;
 use crate::diagnostic::Diagnostic;
+use crate::report::{Mode, Report};
 use crate::suite::{Stage, Suite};
 use changes::Changes;
 use trace::{Capture, Index, Trace};
-
-#[derive(Serialize)]
-pub struct Report {
-    pub changed: usize,
-    unchanged: usize,
-    cases: Vec<Row>,
-}
-
-#[derive(Serialize)]
-struct Row {
-    name: String,
-    before: Summary,
-    after: Summary,
-    #[serde(flatten)]
-    changes: Changes,
-}
 
 #[derive(Serialize)]
 struct Summary {
@@ -111,13 +99,12 @@ impl<'a> Plan<'a> {
     }
 }
 
-pub fn run(old: &str, new: &str, suite: Suite<()>) -> Result<Report> {
+pub fn run(old: &str, new: &str, suite: Suite<()>, out: impl Write) -> Result<bool> {
     let left = suite.compiler.compile(old);
     let right = suite.compiler.compile(new);
     let old = Plan::new(&left);
     let new = Plan::new(&right);
-    let mut count = 0;
-    let mut cases = Vec::with_capacity(suite.cases.len());
+    let mut report = Report::new();
     for case in suite.cases {
         let before = old
             .execute(case.facts.clone())
@@ -125,18 +112,29 @@ pub fn run(old: &str, new: &str, suite: Suite<()>) -> Result<Report> {
         let after = new
             .execute(case.facts)
             .map_err(|e| format!("{} (new): {e}", case.name))?;
-        let changes = outputs::compare(&before, &after)?;
-        count += usize::from(changes.any());
-        cases.push(Row {
-            name: case.name,
-            before: before.summary(),
-            after: after.summary(),
-            changes,
-        });
+        report.push(&case.name, |out| row(out, &case.name, &before, &after))?;
     }
-    Ok(Report {
-        changed: count,
-        unchanged: cases.len() - count,
-        cases,
-    })
+    report.finish(Mode::Compare, out)
+}
+
+// Stream each detail as soon as it is known. Only static delimiters are literal.
+fn row(
+    mut out: &mut dyn Write,
+    name: &str,
+    before: &Sample<'_>,
+    after: &Sample<'_>,
+) -> Result<bool> {
+    out.write_all(b"{\"name\":")?;
+    serde_json::to_writer(&mut out, name)?;
+    out.write_all(b",\"before\":")?;
+    serde_json::to_writer(&mut out, &before.summary())?;
+    out.write_all(b",\"after\":")?;
+    serde_json::to_writer(&mut out, &after.summary())?;
+    out.write_all(b",\"diffs\":[")?;
+    let mut changes = Changes::new(out);
+    outputs::compare(&mut changes, before, after)?;
+    let different = changes.any();
+    let truncated = changes.truncated();
+    write!(out, "],\"truncated\":{truncated}}}")?;
+    Ok(different)
 }

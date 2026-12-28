@@ -1,5 +1,9 @@
 # Change: Define Incremental Matching M9.4
 
+> Historical proposal. The December 2026 decision to retire incremental
+> matching supersedes the proposed switch to a persistent matcher.
+> Stateless execution continues to use the scan matcher.
+
 ## Why
 
 The current matcher is deliberately stateless: every `Engine::execute` builds

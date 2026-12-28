@@ -2,13 +2,14 @@ use std::cmp::Reverse;
 
 use crate::Error;
 use crate::error::Code;
-use crate::model::Policy;
+use crate::model::{Plan, Policy};
 
 use super::hit::Hit;
 
 /// The matcher already supplies the tie order for equal ranks.
-pub(super) fn select(mut hits: Vec<Hit<'_>>, policy: Policy) -> Result<Vec<Hit<'_>>, Error> {
-    if hits.len() < 2 {
+pub(super) fn select<'a>(mut hits: Vec<Hit<'a>>, plan: &Plan) -> Result<Vec<Hit<'a>>, Error> {
+    let policy = plan.policy();
+    if hits.len() < 2 || (plan.uniform_rank() && matches!(policy, Policy::All | Policy::Priority)) {
         return Ok(hits);
     }
 

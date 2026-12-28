@@ -1,17 +1,22 @@
 //! Source indexes include disabled declarations. A case can contribute many
 //! bindings but at most one observation to each rule or pattern counter.
+use std::rc::Rc;
+
 use rules::{Mode, explain, inspect};
 use serde::Serialize;
 
-use super::pattern::Pattern;
+use super::{pattern::Pattern, shadow};
 
 #[derive(Serialize)]
 pub(super) struct Rule {
     index: usize,
     id: String,
+    rank: i32,
     status: Status,
     #[serde(flatten)]
     counts: Counts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shadow: Option<shadow::Shadow>,
     patterns: Vec<Pattern>,
 }
 
@@ -38,6 +43,8 @@ struct Counts {
 pub(super) fn declarations(plan: inspect::Plan<'_>) -> Vec<Rule> {
     let enabled = plan.rules.into_iter().map(|row| Rule {
         index: row.index,
+        rank: row.rank,
+        shadow: None,
         id: row.id.to_owned(),
         status: Status::Unreached,
         counts: Counts::default(),
@@ -45,6 +52,8 @@ pub(super) fn declarations(plan: inspect::Plan<'_>) -> Vec<Rule> {
     });
     let disabled = plan.disabled.iter().map(|row| Rule {
         index: row.index,
+        rank: row.rank,
+        shadow: None,
         id: row.id.clone(),
         status: Status::Disabled,
         counts: Counts::default(),
@@ -56,7 +65,7 @@ pub(super) fn declarations(plan: inspect::Plan<'_>) -> Vec<Rule> {
 }
 
 impl Rule {
-    pub fn record(&mut self, row: &explain::Rule<'_>) {
+    pub fn record(&mut self, row: &explain::Rule<'_>, example: Option<&Rc<shadow::Example>>) {
         let Some(first) = row.patterns.first() else {
             return;
         };
@@ -75,6 +84,7 @@ impl Rule {
         counts.executed += usize::from(row.selected > 0);
         counts.hits += row.hits as u64;
         counts.selected += row.selected as u64;
+        shadow::record(&mut self.shadow, row, example, counts.executed);
         self.status = if counts.executed > 0 {
             Status::Executed
         } else if counts.matched > 0 {

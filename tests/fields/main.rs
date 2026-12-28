@@ -6,6 +6,7 @@ use rules::{
 use serde_json::{Value, json};
 
 mod actions;
+mod arrays;
 mod isolation;
 mod paths;
 mod types;

@@ -13,7 +13,7 @@
 | 策略和模式 | `Policy`, `Mode` |
 | 错误 | `Error`, `error::Info`, `error::Code`, `error::Phase`, `error::Location` |
 | 观察 | `Observer`, `observer::Hits`, `observer::Collector`, `observer::Rule`, `observer::Event`, `observer::Tracing`（需要 `tracing` 特性） |
-| 静态检查 | `Compiler::validate`, `Compiler::with_fields`, `inspect::Fields`, `inspect::Type`, `inspect::Plan`, `inspect::Rule`, `inspect::Pattern`, `inspect::Action`, `inspect::Binding`, `inspect::Deps`, `inspect::Disabled` |
+| 静态检查 | `Compiler::validate`, `Compiler::validate_target`, `Compiler::with_fields`, `inspect::Fields`, `inspect::Type`, `inspect::Plan`, `inspect::Rule`, `inspect::Pattern`, `inspect::Action`, `inspect::Binding`, `inspect::Deps`, `inspect::Disabled` |
 | 解释 | `Engine::explain`, `explain::Report`, `explain::Failure`, `explain::Step`, `explain::Rule`, `explain::Pattern`, `explain::Reason` |
 | 缓存 | `Compiler::compile_cached`, `Cache`, `Cache::clear` |
 | JSON 文档 | `json::decode`, `json::Source` |
@@ -24,7 +24,7 @@
 
 ### JSON 文本准入
 
-`json::decode`、`Engine::build`、`Compiler` 的校验与编译入口以及 `Runner::build`、`Runner::build_with` 共用 `json::Source<'a>`。传 `&str` 或 `&String` 时只在调用期间借用原文，传 `String` 时移交原缓冲区。解码后的值、编译结果、缓存计划和错误均可在原文释放后使用。显式构造 `Source` 的改动见[迁移说明](release.md#halo-rules-0110-与-halo-flows-090)。
+`json::decode`、`Engine::build`、`Compiler` 的整份定义校验与编译入口以及 `Runner::build`、`Runner::build_with` 共用 `json::Source<'a>`。传 `&str` 或 `&String` 时只在调用期间借用原文，传 `String` 时移交原缓冲区。解码后的值、编译结果、缓存计划和错误均可在原文释放后使用。显式构造 `Source` 的改动见[迁移说明](release.md#halo-rules-0110-与-halo-flows-090)。
 
 `json::decode(input, max_bytes)` 接受文本或 `serde_json::Value`，按键递归排序。规则与 Flow 定义最多嵌套 127 层对象或数组。规则字段和输出格式见[规则 JSON](rule-ir-schema.md)。
 
@@ -148,6 +148,20 @@ let received: flows::Output = serde_json::from_slice(&bytes)?;
 
 单条执行用 `engine.execute(facts)`，批量用 `engine.batch(inputs)`。只需判断本次输入能否开始处理时，使用[输入预检](#输入预检)。
 
+### 赋值目标预检
+
+宿主编辑器或[决策表](../tools/table/README.md#赋值表头)可在获得值表达式前单独检查写入路径。传入目标字符串和一组绑定名与模式，只有 `Mode::One` 提供可写事实。
+
+```rust
+use rules::{Compiler, Mode};
+
+let compiler = Compiler::new();
+let bindings = [("o", Mode::One), ("a", Mode::Exists)];
+compiler.validate_target("o.items[0].price", bindings)?;
+```
+
+预检复用规则编译器的目标语法和表达式限制。目标无效时返回 `ActionTargetNotFound`，超限时返回 `ResourceLimitExceeded`。调用方提供原始位置。完整定义仍需通过 `validate` 或 `compile` 检查声明冲突、字段清单、赋值表达式和动作总数。父容器是否存在及下标是否越界由执行阶段确认。见[外部契约测试](../ci/consumer/tests/api/target.rs)。
+
 ## 规则字段检查
 
 宿主按事实类型声明 `Fact.data` 的字段。下面的订单允许缺少 `hold`，每个明细的 `price` 都是数字，`extra` 接受扩展键。
@@ -175,6 +189,8 @@ let compiler = Compiler::new().with_fields("order", [
 可用 `let fields: Fields = pairs.into_iter().collect();` 从宿主配置生成清单。`Compiler::with_limits(limits)` 也能接 `.with_fields(...)`。多次调用可登记多个事实类型，同名类型以最后一次为准。未登记的类型保留动态字段。整条规则未用到已登记的类型时跳过检查。`Engine::build` 和未提供清单的编译器沿用动态语义。
 
 `validate`、`compile` 和 `compile_cached` 共用检查。每条规则先完成原有语法、作用域和动作编译，再依次检查变量、条件、赋值和事件或命令模板。禁用规则、未读取变量与未执行分支也会检查。检查器跟踪别名、数组下标和内置函数的已知类型，保留[原始错误路径](error-contract.md#规则字段检查)。检查以 JSON 类型为准。对数组成员和赋值会核对可确定的元素类型，整对象赋值不逐字段验证结构。集合相等比较的长度、键集合和逐项比较顺序留给运行时。混合列表的公共元素类型、开放对象的额外字段和宿主函数返回值无法确定时继续动态求值。编译仍照常准备静态值，字段检查不额外调用宿主函数。
+
+嵌套数组赋值按声明的维度逐层检查。字面量、多级变量别名和按下标取出的行共用同一套类型信息。以 `Type::Number.array().array()` 为例，`[[],[1]]` 通过，`[[],['x']]` 和 `[[1],['x']]` 都在第二行发现字符串冲突。空行、`Type::Any` 和无法推断公共元素类型的混合行保留动态语义，后续可确定的行仍会检查。见[数组赋值测试](../tests/fields/arrays.rs)。
 
 清单仅用于编译，不进入规则 JSON 或执行计划。`Engine::check` 保持原有输入预检范围。宿主负责保证实际数据、必填字段、业务约束和外部函数符合约定。运行时仍负责路径缺失、越界、日期解析和实际运算。切换清单后重新编译并替换引擎。Flow 决策节点用 `flows::decision::Factory::new(compiler)` 接入。见[订单示例](../examples/fields.rs)与[外部接入测试](../ci/consumer/tests/api/fields.rs)。
 

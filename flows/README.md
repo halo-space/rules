@@ -2,7 +2,7 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.17.0. The graph reader rejects duplicate keys
+depends on `halo-rules` 0.18.0. The graph reader rejects duplicate keys
 after JSON unescaping. For example, a second `qty` in the first node's
 configuration returns `InvalidJson` at `nodes[0].config.qty` before any factory
 runs. The message includes the second key's original line and column.
@@ -11,7 +11,7 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.15.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.16.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -64,7 +64,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.15.0" }
+flows = { package = "halo-flows", version = "=0.16.0" }
 pollster = "0.4"
 ```
 

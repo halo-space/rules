@@ -26,8 +26,10 @@ fn prepare_once_and_execute_each_runtime_case_once() -> Result<()> {
         log.lock().expect("test callback log").push(args[0].clone());
         Ok(args[0].clone())
     })?;
-    let report = check(&rules.to_string(), suite)?;
-    assert_eq!(report.failed, 2);
+    let mut output = Vec::new();
+    assert!(!check(&rules.to_string(), suite, &mut output)?);
+    let report: serde_json::Value = serde_json::from_slice(&output)?;
+    assert_eq!(report["failed"], 2);
     assert_eq!(
         *calls.lock().expect("callback log"),
         [json!(10), json!(11), json!(9)]

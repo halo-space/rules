@@ -32,7 +32,11 @@ pub fn table<'a>(
     let header = input
         .next()?
         .ok_or_else(|| Error::new("missing header").row(1))?;
-    let columns = column::parse(&header)?;
+    let compiler = Compiler::with_limits(Limits {
+        compile: limits,
+        ..Limits::default()
+    });
+    let columns = column::parse(&header, &compiler)?;
     let mut definition = Definition {
         schema_version: "1.0",
         id,
@@ -69,11 +73,8 @@ pub fn table<'a>(
     let rules = rules::json::encode(&definition, max)?;
     drop(definition);
     let source = std::str::from_utf8(&rules).map_err(|e| Error::new(e.to_string()))?;
-    Compiler::with_limits(Limits {
-        compile: limits,
-        ..Limits::default()
-    })
-    .validate(source)
-    .map_err(|cause| map.diagnostic(&cause))?;
+    compiler
+        .validate(source)
+        .map_err(|cause| map.diagnostic(&cause))?;
     Ok(Output { rules, map })
 }

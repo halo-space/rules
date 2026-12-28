@@ -12,10 +12,10 @@
 | JSON 发送检查 | `halo-rules` | `json::encode` | 借用规则、Flow 或宿主记录，按[完整信封](api.md#json-信封深度)限制深度和紧凑字节数，宿主负责收发 |
 | 规则校验、检查和计划查看 | `halo-rules` | `Compiler::validate`、`Engine::check`、`Engine::inspect` | [规则预检](api.md#规则输入)可借用单条事实或整组切片，不执行规则动作 |
 | 字段与类型检查 | `halo-rules` | `Compiler::with_fields`、`inspect::Fields`、`inspect::Type` | [按事实类型选择启用](api.md#规则字段检查)。编译时识别未知路径和已知类型冲突，宿主校验实际数据 |
-| CSV 决策表 | 独立宿主工具 | [halo-table](../tools/table/README.md) | 每行生成一条现有规则，另存单元格映射。宿主负责导出工作表、审核与部署，引擎按原策略执行 |
-| 规则测试 | 独立宿主工具 | [halo-cases](../tools/cases/README.md) | 按用例比较选中结果、更新、事件、命令及错误。自定义函数使用固定替身，宿主负责真实业务验收 |
+| CSV 决策表 | 独立宿主工具 | [halo-table](../tools/table/README.md) | 用 [`Compiler::validate_target`](api.md#赋值目标预检) 检查赋值表头。每行生成一条规则，另存单元格映射。宿主负责导出工作表、审核与部署 |
+| 规则测试 | 独立宿主工具 | [halo-cases](../tools/cases/README.md) | 按用例比较选中结果、更新、事件、命令及错误。三个命令统一[保留 JSON 大整数](../tools/cases/README.md#数字精度)。断言与对比共用[报告上限](../tools/cases/README.md#报告上限)。自定义函数使用固定替身，宿主负责真实业务验收 |
 | 版本对比 | 独立宿主工具 | [halo-cases compare](../tools/cases/README.md#版本对比) | 对比命中、选择、动作顺序、输出、事实及错误。宿主负责冻结输入和外部结果、评审、发布及回滚 |
-| 规则覆盖 | 独立宿主工具 | [halo-cases coverage](../tools/cases/README.md#规则覆盖) | 汇总启用规则的触达、命中与执行，按模式定位缺口。禁用声明和失败样例单列，宿主决定样例范围及验收阈值 |
+| 规则覆盖 | 独立宿主工具 | [halo-cases coverage](../tools/cases/README.md#规则覆盖) | 汇总触达、命中与执行，按模式定位缺口。按样例解释[规则遮蔽](../tools/cases/README.md#规则遮蔽)和胜出顺序。禁用声明与失败单列，宿主决定验收阈值 |
 | 负载与故障演练 | 独立宿主工具 | [ci/load.py](load.md) | 检查宽关联、冷启动、并发准入、慢依赖恢复和版本回滚。宿主提供脱敏分布、服务目标和生产环境的真实写入核验 |
 | 无状态规则执行 | `halo-rules` | `Engine::execute` | 每次执行独立创建 Memory 和预算 |
 | policy、assign、event、invoke | `halo-rules` | Rule IR 和 `Decision` | invoke 只生成 `commands`，不执行副作用 |

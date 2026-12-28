@@ -108,7 +108,7 @@ impl<'a> Hint<'a> {
     }
 
     /// Assigning null writes an explicit value even when a key can be absent.
-    pub(super) fn assignment(mut self, mut value: Self) -> Option<(Kind, Kind)> {
+    pub(super) fn mismatch(mut self, mut value: Self) -> Option<(Kind, Kind)> {
         loop {
             let (expected, actual) = (self.kind(), value.kind());
             if expected == Kind::Unknown || actual == Kind::Unknown {

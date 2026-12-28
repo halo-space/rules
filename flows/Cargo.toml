@@ -1,6 +1,6 @@
 [package]
 name = "halo-flows"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 rust-version = "1.97.0"
 description = "A bounded DAG runner for asynchronous Rust components."
@@ -16,7 +16,7 @@ name = "flows"
 event-listener = "5"
 futures-timer = "3"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
-rules = { package = "halo-rules", version = "0.17.0", path = ".." }
+rules = { package = "halo-rules", version = "0.18.0", path = ".." }
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true

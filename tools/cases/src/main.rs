@@ -3,6 +3,7 @@ mod compare;
 mod coverage;
 mod diagnostic;
 mod diff;
+mod report;
 mod run;
 mod suite;
 
@@ -47,9 +48,7 @@ fn cli() -> Result<bool> {
         [rules_path, cases] => {
             let source = rules(rules_path)?;
             let suite = suite::parse(&read(Path::new(cases), limit)?, limit)?;
-            let report = run::check(&source, suite)?;
-            write(&report)?;
-            Ok(report.failed == 0)
+            run::check(&source, suite, io::stdout().lock())
         }
         [mode, path, cases] if mode == "coverage" => {
             let source = rules(path)?;
@@ -62,9 +61,7 @@ fn cli() -> Result<bool> {
             let old = rules(old)?;
             let new = rules(new)?;
             let suite = suite::replay(&read(Path::new(cases), limit)?, limit)?;
-            let report = compare::run(&old, &new, suite)?;
-            write(&report)?;
-            Ok(report.changed == 0)
+            compare::run(&old, &new, suite, io::stdout().lock())
         }
         _ => Err(USAGE.into()),
     }

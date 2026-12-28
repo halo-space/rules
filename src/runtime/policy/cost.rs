@@ -25,23 +25,23 @@ fn selection() {
                 })
             })
             .collect::<Vec<_>>();
-        let input = json!({"schemaVersion":"1.0","id":"cost","rules":rules});
-        let plan = Compiler::new().plan(input.into()).expect("benchmark plan");
-        let limits = Run::default();
-        let facts = (0..FACTS)
-            .map(|i| Fact::new("item", i.to_string(), json!({})))
-            .collect();
-        let ctx = Context::new(facts, &limits, plan.payloads());
-        let handles = ctx.memory.candidate_handles("item");
-        let mut order: Vec<_> = (0..RULES).collect();
-        order.sort_by_key(|&i| (Reverse(i * 641 % ranks), i));
-
         for policy in [Policy::All, Policy::First, Policy::Priority, Policy::Unique] {
+            let input = json!({"schemaVersion":"1.0","id":"cost","policy":policy,"rules":rules});
+            let plan = Compiler::new().plan(input.into()).expect("benchmark plan");
+            let limits = Run::default();
+            let facts = (0..FACTS)
+                .map(|i| Fact::new("item", i.to_string(), json!({})))
+                .collect();
+            let ctx = Context::new(facts, &limits, plan.payloads());
+            let handles = ctx.memory.candidate_handles("item");
+            let mut order: Vec<_> = (0..RULES).collect();
+            order.sort_by_key(|&i| (Reverse(i * 641 % ranks), i));
+
             let run = || {
                 let (hits, _) = r#match(plan.rules(), &ctx, &limits, None).expect("match");
                 assert_eq!(hits.len(), RULES * FACTS);
                 let start = Instant::now();
-                let result = black_box(select(black_box(hits), black_box(policy)));
+                let result = black_box(select(black_box(hits), black_box(&plan)));
                 let elapsed = start.elapsed().as_nanos();
 
                 let count = match policy {
