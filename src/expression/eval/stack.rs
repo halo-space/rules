@@ -1,3 +1,4 @@
+use crate::expression::Budget;
 use crate::expression::ast::{BinaryOp, Expr, UnaryOp};
 use crate::expression::items::Items;
 use crate::expression::operand::Operand;
@@ -13,52 +14,65 @@ pub(super) enum Frame<'a, 'input> {
     Items(Items<'a, 'input>, &'a [Expr]),
 }
 
-/// Each frame remembers the total through this depth. Popping restores
-/// the previous total, even when a partial group is immediately suspended again.
+// Only the top frame may still need an exact measurement.
+enum Usage {
+    Exact(usize),
+    Deferred { previous: usize },
+}
+
 struct Entry<'a, 'input> {
     frame: Frame<'a, 'input>,
-    bytes: usize,
+    usage: Usage,
 }
 
 /// A scalar comparison only needs one pending operation at a time.
 /// Longer expressions and variable chains still grow on the heap.
 pub(super) struct Stack<'a, 'input> {
     max: usize,
+    single: usize,
     first: Option<Entry<'a, 'input>>,
     rest: Vec<Entry<'a, 'input>>,
 }
 
 impl<'a, 'input: 'a> Stack<'a, 'input> {
-    pub(super) fn new(max: usize) -> Self {
+    pub(super) fn new(budget: &Budget) -> Self {
         Self {
-            max,
+            max: budget.pending,
+            single: budget.values.bytes.maximum(),
             first: None,
             rest: Vec::new(),
         }
     }
 
-    fn total(&self, frame: &Frame<'a, 'input>) -> Result<usize, Error> {
+    fn usage(&mut self, frame: &Frame<'a, 'input>) -> Result<Usage, Error> {
         if self.max == usize::MAX {
-            return Ok(0);
+            return Ok(Usage::Exact(0));
         }
-        let previous = self
-            .rest
-            .last()
-            .or(self.first.as_ref())
-            .map_or(0, |e| e.bytes);
         let mut bytes = size::Budget::new("pending bytes", self.max);
-        bytes.reserve(previous)?;
-        match frame {
-            Frame::Right(_, left) => left.reserve(&mut bytes)?,
-            Frame::Items(group, _) => bytes.reserve(group.held())?,
-            Frame::Read(..) | Frame::Unary(_) | Frame::Left(..) | Frame::Boolean => {}
+        if let Some(top) = self.rest.last_mut().or(self.first.as_mut()) {
+            match top.usage {
+                Usage::Exact(total) => bytes.reserve(total)?,
+                Usage::Deferred { previous } => {
+                    bytes.reserve(previous)?;
+                    top.frame.charge(&mut bytes)?;
+                    top.usage = Usage::Exact(bytes.used());
+                }
+            }
         }
-        Ok(bytes.used())
+        // Every owned result already passed its single-value check. If even
+        // that upper bound fits, a direct right operand needs no second scan.
+        if matches!(frame, Frame::Right(_, Operand::Owned(_))) && bytes.fits(self.single) {
+            return Ok(Usage::Deferred {
+                previous: bytes.used(),
+            });
+        }
+        frame.charge(&mut bytes)?;
+        Ok(Usage::Exact(bytes.used()))
     }
 
     pub(super) fn push(&mut self, frame: Frame<'a, 'input>) -> Result<(), Error> {
         let entry = Entry {
-            bytes: self.total(&frame)?,
+            usage: self.usage(&frame)?,
             frame,
         };
         if self.first.is_none() {
@@ -87,5 +101,15 @@ impl<'a, 'input: 'a> Stack<'a, 'input> {
             }
         }
         error
+    }
+}
+
+impl Frame<'_, '_> {
+    fn charge(&self, bytes: &mut size::Budget) -> Result<(), Error> {
+        match self {
+            Self::Right(_, left) => left.reserve(bytes),
+            Self::Items(group, _) => bytes.reserve(group.held()),
+            Self::Read(..) | Self::Unary(_) | Self::Left(..) | Self::Boolean => Ok(()),
+        }
     }
 }

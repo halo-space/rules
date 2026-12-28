@@ -7,7 +7,8 @@ pub trait Observer: Send + Sync {
     /// Immediately before calling the component, after admission checks.
     fn on_start(&self, _call: Call<'_>) {}
 
-    /// Actual component return order, before staging or dispatch checks.
+    /// Actual invocation finish order, before staging or dispatch checks.
+    /// A suspended call stopped by the runner reports its control error.
     fn on_finish(&self, _call: Call<'_>, _result: Result<(), &Error>) {}
 
     /// Once per successfully dispatched emission in logical step order.

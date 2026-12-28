@@ -22,7 +22,7 @@ pub(crate) fn operand<'a, 'input>(
     expr: &'a Expr,
     scope: &'a Scope<'input>,
 ) -> Result<Operand<'a, 'input>, Error> {
-    let mut stack = Stack::new(scope.budget.pending);
+    let mut stack = Stack::new(scope.budget);
     run(expr, scope, &mut stack).map_err(|error| stack.locate(error))
 }
 

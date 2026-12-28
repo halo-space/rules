@@ -1,5 +1,30 @@
 # Rules 与 Flow 问题清单
 
+## 已完成 · 0.16.0 与 0.14.0 发布后复查
+
+基线 `32a5fa9`。本轮 9 项改动纳入 [`halo-rules 0.17.0` 和 `halo-flows 0.15.0`](release.md#halo-rules-0170-与-halo-flows-0150)。按受控生产接入、业务规则验证、负载与编排、配置体验排序。持久化、重试、幂等、监控和外部 I/O 仍由宿主负责。
+
+### P0 · 生产接入
+
+- [x] **P0.1 默认资源保护**　`max_pending_bytes` 编译默认 16 MiB，运行默认 32 MiB。按单个求值栈限制等待中的自有数据，进程总内存仍由宿主管理。1 MiB 输入、80 个变量的比较链提前拒绝，新增堆峰值从 79.0 MiB 降至 32.0 MiB。已验证[精确边界与宿主顺序](../tests/functions/pending/defaults.rs)、[短路、首错与缓存隔离](../tests/functions/pending.rs)。见[限制配置](api.md#限制配置)、[对照数据](history/benchmarks.md#53-p01-默认等待额度)和[迁移说明](release.md#halo-rules-0170-与-halo-flows-0150)。
+- [x] **P0.2 超时与取消**　[调用等待](../flows/src/run/options/wait.rs)在挂起时监听绝对截止时间和显式取消，超时不触发共享取消。旧版设置 30 ms 期限，130 ms 后手动轮询仍挂起。改后本机 20 次均主动唤醒并返回 `DeadlineExceeded`，中位 38.1 ms。实际延迟取决于执行器和系统调度。已验证[错误顺序、释放与批次隔离](../flows/tests/scheduling/deadline.rs)、[取消监听](../flows/tests/cancellation.rs)和[外部错误信封](../ci/consumer/tests/api/controls.rs)。跨请求并发、阻塞工作、单次 I/O 超时和外部副作用由宿主处理。见[控制约定](error-contract.md#取消截止时间和批量)和[示例](../flows/examples/timeout.rs)。
+
+### P1 · 业务规则验证
+
+- [x] **P1.1 字段与类型检查**　宿主用 [`Compiler::with_fields`](api.md#规则字段检查) 按事实类型启用编译检查，能拦住 `is_missing(o.hlod)` 一类拼写错误和已知类型冲突。覆盖[可选字段、开放对象、数组与别名](../tests/fields/paths.rs)、[内置函数](../tests/fields/types.rs)、[赋值与嵌套模板](../tests/fields/actions.rs)和 [Flow 错误信封](../ci/consumer/tests/api/fields.rs)。配置后[绕过共享缓存](../tests/fields/isolation.rs)，宿主继续校验实际数据。未配置时，四种 JSON 特性组合下 17,280 组新旧决策、错误、观察事件及宿主调用记录逐项一致。见[订单示例](../examples/fields.rs)。
+- [x] **P1.2 规则测试**　独立工具 [halo-cases](../tools/cases/README.md) 用固定函数替身编译一次，按用例独立核对选中规则与绑定、更新、事件、命令及编译或执行错误，不投递命令。JSON 报告包含用例名、可定位的规则 ID 和首处差异路径，退出码区分通过、断言失败和输入错误。[订单示例](../tools/cases/orders/cases.json) 4 项通过。将预期金额改为 999 后，准确定位到 `review` 的 `commands[0].args.items[0].amount`，其余 3 项仍通过。已验证[调用次数](../tools/cases/src/run/tests.rs)、[输出与顺序](../tools/cases/tests/cli/outputs.rs)、[错误阶段](../tools/cases/tests/cli/errors.rs)和[用例准入](../tools/cases/tests/cli/admission.rs)。
+- [x] **P1.3 回放与版本对比**　[halo-cases compare](../tools/cases/README.md#版本对比) 在同一组事实和固定替身下分别编译两版规则，每个可执行版本按样例运行一次。利用[借用的命中批次](api.md#匹配与选择批次)区分原始命中和策略选择，对比动作顺序、实际输出、最终事实与错误。宿主负责固定时间与外部结果、审核及回滚。[订单候选版](../tools/cases/orders/candidate.json) 4 项中 2 项变化，识别了阈值边界和事件、命令交换顺序。已验证[执行次数](../tools/cases/src/compare/tests.rs)、[重复绑定和结果](../tools/cases/tests/cli/compare/results.rs)、[失败阶段](../tools/cases/tests/cli/compare/errors.rs)及[观察顺序](../ci/consumer/tests/api/hits.rs)。
+- [x] **P1.4 规则覆盖**　[halo-cases coverage](../tools/cases/README.md#规则覆盖) 按成功样例将启用规则分为未触达、未命中、命中未选中和已执行。禁用声明与失败样例单列。规则按样例计数，命中与选中按绑定累计，模式记录到达、候选为空、通过及中断次数。[订单示例](../tools/cases/orders/coverage.json) 补入退款和大额审批样例后，已执行规则由 1/4 增至 3/4，`notify` 仍被策略过滤。已验证[单次编译与执行](../tools/cases/src/coverage/tests.rs)、[覆盖分类](../tools/cases/tests/cli/coverage.rs)和[失败隔离](../tools/cases/tests/cli/coverage/errors.rs)。四种策略各 512 组输入的计数与独立计算结果一致。
+
+### P2 · 容量与流程检查
+
+- [x] **P2.1 真实负载与故障测试**　[宿主工具](load.md)支持导入脱敏数值分布和可选服务目标，分别验证宽关联、计划冷启动、并发突发、慢依赖与版本回滚。按场景采集请求 p99、峰值 RSS、积压、拒绝率和重复写入。[三轮合成演练](history/benchmarks.md#54-p21-宿主负载与故障演练)每轮完成 125 次回滚，排空 250 个在途请求，拦截 125 次重复投递，内存日志无重复写入。已验证[场景行为](../ci/resource-bench/examples/load/tests.rs)和[报告与阈值](../ci/load_test.py)。上线验收仍需宿主提供脱敏分布和服务目标，在部署环境核验真实依赖和持久写入。
+- [x] **P2.2 Flow 静态检查与预览**　[`inspect::graph` 和 `graph_with`](api.md#flow-静态检查与预览) 复用构建校验，按声明顺序展示节点、边、汇聚来源和出口，省略配置。无注册表时只查图结构，提供注册表后检查全部类型和固定处理器，工厂节点标为待构建确认。已验证[预览顺序和配置隔离](../flows/tests/inspect/main.rs)、[限制与首错](../flows/tests/inspect/errors.rs)、[工厂与宿主函数零调用](../flows/tests/inspect/factories.rs)及[外部契约](../ci/consumer/tests/api/inspect.rs)。324 组固定处理器组合的静态检查与构建结果一致。另用 20,736 组文本和值输入对照改动前后的正式构建，错误信封和工厂调用顺序完全一致。实际分流和汇聚结果由运行时决定。见[订单示例](../flows/examples/inspect.rs)。
+
+### P3 · 配置体验
+
+- [x] **P3.1 决策表**　独立工具 [halo-table](../tools/table/README.md) 把 CSV 按行转换为规则 JSON，用现有编译器校验。`map` 单独保留表头、行列、规则 ID 和生成路径。[订单样表](../tools/table/orders/rules.csv)与[手写定义](../tools/table/orders/rules.json)按四种策略各回放 6 组输入，命中、选择、动作顺序、决策与错误全部一致。另用 512 行合成表逐项核对 1,711 个动作位置。已验证[策略与更新可见性](../tools/table/tests/cli/policy.rs)、[空动作列与多事实条件](../tools/table/tests/cli/main.rs)、[错误定位与输入限制](../tools/table/tests/cli/errors.rs)。工作簿导出、业务审核和发布由宿主负责。
+
 ## 已完成 · 0.15.0 与 0.13.0 发布后复查
 
 基线 `7f7f122`。本轮 7 项改动纳入 [`halo-rules 0.16.0` 和 `halo-flows 0.14.0`](release.md#halo-rules-0160-与-halo-flows-0140)。从宿主接入、JSON 往返、编译和缓存、表达式、匹配与动作、Flow 调度、诊断与资源边界复查。以下数据来自 macOS arm64、Rust 1.101.0、release 和独立消费工程。堆峰值从规则和输入准备完毕后开始计量。优先限制单次执行的内存放大，再处理同一数据产生不同结果、静默丢字段和接入诊断。

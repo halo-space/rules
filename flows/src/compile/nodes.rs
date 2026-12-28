@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::{graph::Edge, routes};
-use crate::{Error, Factory, Registry, definition, error::Code, plan};
+use crate::registry::Registration;
+use crate::{Error, Registry, Route, definition, error::Code, plan};
 
 pub(super) fn build(
     nodes: Vec<definition::Node>,
@@ -10,18 +13,13 @@ pub(super) fn build(
     strict: bool,
     registry: &Registry,
 ) -> Result<Vec<plan::Node>, Error> {
-    let factories = resolve(&nodes, registry)?;
+    let entries = resolve(&nodes, registry)?;
     let mut compiled = Vec::with_capacity(nodes.len());
     for (index, (node, edges)) in nodes.into_iter().zip(edges).enumerate() {
-        let component = factories[index]
+        let component = entries[index]
             .build(&source[index]["config"])
-            .map_err(|error| {
-                error
-                    .under(format!("nodes[{index}].config"))
-                    .at_node(&node.id)
-            })?;
-        let routes = routes::index(index, component.routes(), edges, &node.unhandled, strict)
-            .map_err(|error| error.at_node(&node.id))?;
+            .map_err(|error| config_error(index, &node.id, error))?;
+        let routes = index_routes(index, &node, component.routes(), edges, strict)?;
         compiled.push(plan::Node {
             id: node.id.into(),
             component,
@@ -31,13 +29,13 @@ pub(super) fn build(
     Ok(compiled)
 }
 
-fn resolve<'a>(
+pub(super) fn resolve<'a>(
     nodes: &[definition::Node],
     registry: &'a Registry,
-) -> Result<Vec<&'a dyn Factory>, Error> {
-    let mut factories = Vec::with_capacity(nodes.len());
+) -> Result<Vec<&'a Registration>, Error> {
+    let mut entries = Vec::with_capacity(nodes.len());
     for (index, node) in nodes.iter().enumerate() {
-        let factory = registry.get(&node.kind).ok_or_else(|| {
+        let entry = registry.get(&node.kind).ok_or_else(|| {
             Error::new(
                 Code::UnknownComponent,
                 format!("component kind '{}' is not registered", node.kind),
@@ -45,7 +43,22 @@ fn resolve<'a>(
             .at(format!("nodes[{index}].kind"))
             .at_node(&node.id)
         })?;
-        factories.push(factory);
+        entries.push(entry);
     }
-    Ok(factories)
+    Ok(entries)
+}
+
+pub(super) fn config_error(index: usize, id: &str, error: Error) -> Error {
+    error.under(format!("nodes[{index}].config")).at_node(id)
+}
+
+pub(super) fn index_routes(
+    index: usize,
+    node: &definition::Node,
+    declared: &[Route],
+    edges: Vec<Edge>,
+    strict: bool,
+) -> Result<HashMap<Route, plan::Targets>, Error> {
+    routes::index(index, declared, edges, &node.unhandled, strict)
+        .map_err(|error| error.at_node(&node.id))
 }

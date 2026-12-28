@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {"name": "empty", "facts": []},
+    {"name": "below", "facts": [{"type": "order", "id": "A", "data": {"amount": 499, "vip": false}}]},
+    {"name": "notice", "facts": [{"type": "order", "id": "B", "data": {"amount": 500, "vip": false}}]},
+    {"name": "threshold and tie", "facts": [{"type": "order", "id": "C", "data": {"amount": 1000, "vip": true}}]},
+    {"name": "two orders", "facts": [
+      {"type": "order", "id": "D", "data": {"amount": 1500, "vip": false}},
+      {"type": "order", "id": "E", "data": {"amount": 2500, "vip": true}}
+    ]},
+    {"name": "invalid amount", "facts": [{"type": "order", "id": "F", "data": {"amount": "1000", "vip": false}}]}
+  ]
+}

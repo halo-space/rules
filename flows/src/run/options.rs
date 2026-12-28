@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use super::cancellation::Cancellation;
 
+mod wait;
+
 /// Optional execution controls for one Flow run.
 #[derive(Clone)]
 pub struct Options {
@@ -56,12 +58,16 @@ impl Options {
         Ok(width)
     }
 
+    /// Sets one absolute deadline across branches and batch items. Suspended
+    /// calls are woken and dropped at expiry. A blocking poll cannot be preempted.
     #[must_use]
     pub const fn with_deadline(mut self, deadline: Instant) -> Self {
         self.deadline = Some(deadline);
         self
     }
 
+    /// Wakes suspended calls on explicit cancellation. The token is shared
+    /// by clones of these options and is never signalled by deadline expiry.
     #[must_use]
     pub fn with_cancellation(mut self, cancellation: Cancellation) -> Self {
         self.cancellation = Some(cancellation);
@@ -88,22 +94,25 @@ impl Options {
         }
     }
 
-    pub(crate) fn check(&self, node: &str, step: usize) -> Result<(), crate::Error> {
-        if self
-            .cancellation
+    pub(super) fn expired(&self) -> bool {
+        self.deadline.is_some_and(|at| Instant::now() >= at)
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancellation
             .as_ref()
             .is_some_and(Cancellation::is_cancelled)
-        {
+    }
+
+    pub(crate) fn check(&self, node: &str, step: usize) -> Result<(), crate::Error> {
+        if self.is_cancelled() {
             return Err(crate::Error::new(
                 crate::error::Code::Cancelled,
                 "flow execution was cancelled",
             )
             .with_context(node, Some(step)));
         }
-        if self
-            .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
-        {
+        if self.expired() {
             return Err(crate::Error::new(
                 crate::error::Code::DeadlineExceeded,
                 "flow execution deadline exceeded",

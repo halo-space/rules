@@ -15,20 +15,23 @@ mod vars;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
 
 use crate::expression::{self, Expr, Functions};
+use crate::inspect::Fields;
 use crate::json::Source;
 use crate::model::Plan;
 use crate::{Cache, Engine, Error, Limits};
 
-/// Validates and compiles definitions with reusable limits and local functions.
+/// Validates and compiles definitions with host limits, functions and field declarations.
 #[derive(Clone, Debug, Default)]
 pub struct Compiler {
     limits: Limits,
     functions: Functions,
+    fields: HashMap<String, Arc<Fields>>,
 }
 
 impl Compiler {
@@ -43,8 +46,21 @@ impl Compiler {
     pub fn with_limits(limits: Limits) -> Self {
         Self {
             limits,
-            functions: Functions::default(),
+            ..Self::default()
         }
+    }
+
+    /// Checks references to one fact type's data at compile time.
+    /// Repeat for different types. A later declaration replaces the same type.
+    /// Other fact types remain dynamic. No declarations are attached to the engine.
+    ///
+    /// Configured compilers bypass the shared plan cache, even for unrelated rules.
+    /// See [`Fields`] for closed and open objects and optional fields.
+    #[must_use]
+    pub fn with_fields(mut self, fact_type: impl Into<String>, fields: impl Into<Fields>) -> Self {
+        self.fields
+            .insert(fact_type.into(), Arc::new(fields.into()));
+        self
     }
 
     /// Registers a pure function with a fixed number of JSON arguments.
@@ -86,8 +102,8 @@ impl Compiler {
 
     /// Compiles using a caller-owned plan cache and this compiler's limits.
     ///
-    /// If any host function is registered, compilation bypasses the cache
-    /// entirely. Names and arities cannot identify the bound callbacks.
+    /// Host functions and field declarations bypass the cache entirely.
+    /// Neither is part of the shared plan key.
     /// Reuse the returned [`Engine`] for repeated executions.
     ///
     /// # Errors
@@ -98,7 +114,7 @@ impl Compiler {
         input: impl Into<Source<'a>>,
         cache: &Cache,
     ) -> Result<Engine, Error> {
-        if !self.functions.is_empty() {
+        if !self.functions.is_empty() || !self.fields.is_empty() {
             return self.compile(input);
         }
         let document = self.source(input.into())?;

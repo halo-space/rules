@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::Registry;
+use super::{Registration, Registry};
 use crate::flow::{BoxFuture, Node};
-use crate::{Component, Error, Factory, Message, Route, error::Code};
+use crate::{Component, Error, Message, Route, error::Code};
 
 impl Registry {
     /// Binds an async handler shared by all nodes of this kind.
@@ -29,22 +29,21 @@ impl Registry {
             .into_iter()
             .map(Route::new)
             .collect::<Result<_, _>>()?;
-        self.register(kind, Bound(Arc::new(Handler { routes, call })))
+        self.insert(
+            kind.into(),
+            Registration::Bound(Arc::new(Handler { routes, call })),
+        )
     }
 }
 
-struct Bound(Arc<dyn Component>);
-
-impl Factory for Bound {
-    fn build(&self, config: &Value) -> Result<Arc<dyn Component>, Error> {
-        if config.is_null() || config.as_object().is_some_and(serde_json::Map::is_empty) {
-            return Ok(Arc::clone(&self.0));
-        }
-        Err(Error::new(
-            Code::InvalidConfiguration,
-            "function nodes do not accept configuration",
-        ))
+pub(super) fn check(config: &Value) -> Result<(), Error> {
+    if config.is_null() || config.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Ok(());
     }
+    Err(Error::new(
+        Code::InvalidConfiguration,
+        "function nodes do not accept configuration",
+    ))
 }
 
 struct Handler<F> {

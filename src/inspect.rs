@@ -1,7 +1,11 @@
-//! Static plan dependencies. No fact, literal or prepared payload values are exposed.
+//! Optional compile-time field checks and static plan dependencies. No fact, literal or prepared payload values are exposed.
+
+pub(crate) mod check;
+mod fields;
 
 pub use crate::model::compiled::Disabled;
 pub use crate::model::deps::{Binding, Deps};
+pub use fields::{Fields, Type};
 
 use serde::Serialize;
 

@@ -1,0 +1,20 @@
+[package]
+name = "halo-table"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.0"
+publish = false
+
+[dependencies]
+rules = { package = "halo-rules", path = "../.." }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"

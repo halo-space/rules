@@ -4,10 +4,13 @@ use std::collections::hash_map::Entry;
 use crate::{Error, Factory, error::Code};
 
 mod handler;
+mod registration;
+
+pub(crate) use registration::Registration;
 
 #[derive(Default)]
 pub struct Registry {
-    factories: HashMap<String, Box<dyn Factory>>,
+    entries: HashMap<String, Registration>,
 }
 
 impl Registry {
@@ -27,16 +30,19 @@ impl Registry {
         kind: impl Into<String>,
         factory: impl Factory + 'static,
     ) -> Result<(), Error> {
-        let kind = kind.into();
+        self.insert(kind.into(), Registration::Factory(Box::new(factory)))
+    }
+
+    fn insert(&mut self, kind: String, entry: Registration) -> Result<(), Error> {
         if kind.is_empty() || kind.trim() != kind {
             return Err(Error::new(
                 Code::InvalidDefinition,
                 "component kind must be non-empty and trimmed",
             ));
         }
-        match self.factories.entry(kind) {
+        match self.entries.entry(kind) {
             Entry::Vacant(slot) => {
-                slot.insert(Box::new(factory));
+                slot.insert(entry);
                 Ok(())
             }
             Entry::Occupied(slot) => Err(Error::new(
@@ -46,7 +52,7 @@ impl Registry {
         }
     }
 
-    pub(crate) fn get(&self, kind: &str) -> Option<&dyn Factory> {
-        self.factories.get(kind).map(Box::as_ref)
+    pub(crate) fn get(&self, kind: &str) -> Option<&Registration> {
+        self.entries.get(kind)
     }
 }

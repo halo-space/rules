@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::hit::Hit;
+use super::hit::{Hit, Hits};
 use crate::observer::Rule;
 use crate::{Decision, Error, Observer, explain::Trace};
 
@@ -25,8 +25,15 @@ impl<'plan> Hooks<'_, 'plan> {
         }
     }
 
+    pub(super) fn matches(&mut self, hits: &[Hit<'_>]) {
+        if let Self::Observe(observer) = self {
+            observer.on_matches(Hits(hits));
+        }
+    }
+
     pub(super) fn selected(&mut self, hits: &[Hit<'_>]) {
         if let Self::Observe(observer) = self {
+            observer.on_selection(Hits(hits));
             // All hit notifications precede the first action, even on failure.
             for hit in hits {
                 observer.on_rule(Rule::Hit(&hit.rule.id));

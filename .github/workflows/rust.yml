@@ -27,6 +27,10 @@ jobs:
       run: python3 ci/check.py local --require-minimum --output target/contract-minimum.json
     - name: Test all workspace targets on minimum Rust
       run: cargo test --workspace --all-targets --all-features
+    - name: Test the rule case runner on minimum Rust
+      run: cargo test --manifest-path tools/cases/Cargo.toml
+    - name: Test the table importer on minimum Rust
+      run: cargo test --manifest-path tools/table/Cargo.toml
 
   registry:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
@@ -55,6 +59,35 @@ jobs:
       run: cargo clippy --workspace --all-targets --all-features -- -D warnings
     - name: Build documentation
       run: RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
+    - name: Check the standalone rule case runner
+      working-directory: tools/cases
+      run: |
+        cargo fmt -- --check
+        cargo clippy --all-targets -- -D warnings
+        cargo test
+        cargo test --features serde_json/arbitrary_precision,serde_json/preserve_order
+        cargo run --quiet -- orders/rules.json orders/cases.json
+        cargo run --quiet -- compare orders/rules.json orders/rules.json orders/cases.json
+        cargo run --quiet -- coverage orders/coverage.json orders/samples.json
+    - name: Check the decision table importer
+      working-directory: tools/table
+      run: |
+        cargo fmt -- --check
+        cargo clippy --all-targets -- -D warnings
+        cargo test
+        cargo test --features serde_json/preserve_order
+        cargo run --quiet -- orders priority orders/rules.csv > "$RUNNER_TEMP/orders.json"
+        cargo run --quiet -- map orders priority orders/rules.csv > "$RUNNER_TEMP/map.json"
+        cargo run --quiet --manifest-path ../cases/Cargo.toml -- compare \
+          orders/rules.json "$RUNNER_TEMP/orders.json" orders/samples.json
+    - name: Exercise host load and failure recovery
+      run: |
+        manifest=ci/resource-bench/Cargo.toml
+        cargo fmt --manifest-path "$manifest" -- --check
+        cargo clippy --manifest-path "$manifest" --example load -- -D warnings
+        cargo test --manifest-path "$manifest" --example load
+        cargo build --manifest-path "$manifest" --release --example load
+        python3 ci/load.py
     - name: Test the host checks
       run: python3 -m unittest discover -s ci -p '*_test.py'
     - name: Check local contracts and JSON feature combinations
@@ -66,14 +99,17 @@ jobs:
         cargo run -p halo-rules --example batch
         cargo run -p halo-rules --example explain
         cargo run -p halo-rules --example functions
+        cargo run -p halo-rules --example fields
         cargo run -p halo-rules --example order_business
     - name: Run Flow examples
       run: |
         cargo run -p halo-flows --example controls
+        cargo run -p halo-flows --example timeout
         cargo run -p halo-flows --example decision
         cargo run -p halo-flows --example document -- 2 invoice-7 req-123 tenant-b
         cargo run -p halo-flows --example document
         cargo run -p halo-flows --example events
+        cargo run -p halo-flows --example inspect
         cargo run -p halo-flows --example join
         cargo run -p halo-flows --example orders
         cargo run -p halo-flows --example observe

@@ -8,8 +8,8 @@ pub struct Run {
     /// Compact JSON bytes in one argument array, including punctuation.
     pub max_args_bytes: usize,
     /// Compact bytes of owned operands waiting for later expressions.
-    /// Per evaluation stack. Borrowed leaves cost zero. Set a finite limit
-    /// to opt in. The default `usize::MAX` disables this extra check.
+    /// Defaults to 32 MiB per runtime expression stack. Borrowed leaves
+    /// cost zero. Set `usize::MAX` to disable this check.
     pub max_pending_bytes: usize,
     /// Maximum compact JSON bytes in one runtime expression value.
     pub max_value_bytes: usize,
@@ -51,7 +51,7 @@ impl Default for Run {
             max_calls: super::MAX_CALLS,
             max_call_bytes: super::MAX_CALL_BYTES,
             max_args_bytes: super::MAX_ARGS_BYTES,
-            max_pending_bytes: usize::MAX,
+            max_pending_bytes: 32 * 1024 * 1024,
             max_value_bytes: 8 * 1024 * 1024,
             max_vars_bytes: 32 * 1024 * 1024,
             max_value_depth: 64,

@@ -64,12 +64,16 @@ fn compile_entry(
     };
     let actions = action::compile(rule, &names, compiler)?;
 
-    Ok(compiled::Rule {
+    let entry = compiled::Rule {
         when,
         actions,
         vars: compiled::Vars::bind(vars),
         id: rule.id.as_str().into(),
         rank: rule.rank,
         sequence: rule.sequence,
-    })
+    };
+    if !compiler.fields.is_empty() {
+        crate::inspect::check::rule(&entry, &compiler.fields, payloads)?;
+    }
+    Ok(entry)
 }

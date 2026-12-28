@@ -365,3 +365,134 @@ Rule compilation and Flow construction SHALL preserve the type and content of JS
 - **WHEN** a component config contains a literal number-like object or an inline rule uses such an object
 - **THEN** the component or embedded rule receives the intact object for both text and value inputs
 - **AND** the original schema diagnostics for invalid fields are preserved
+
+### Requirement: Optional host fields
+
+Compiler SHALL accept per-fact-type field declarations for static checking
+through validate, compile and compile_cached. Unconfigured definitions and
+execution SHALL preserve dynamic behavior. The check SHALL NOT invoke host
+functions or retain declarations in an engine.
+
+#### Scenario: Closed, optional and open data
+
+- **WHEN** a rule uses a misspelled field on a closed declared object, including in a presence test or safe access
+- **THEN** compilation fails at the original expression with the rule id and offending path
+- **AND** declared optional fields, unlisted fact types and extra keys of open objects remain usable
+
+#### Scenario: Array items, aliases and identity
+
+- **WHEN** a path uses an array index, quoted key or variable alias
+- **THEN** the checker follows its declared shape, distinguishes identity from data and checks traversal kinds without assuming a particular array length
+
+#### Scenario: Known conflicts
+
+- **WHEN** an applicable rule contains incompatible known operands, a non-boolean predicate, a wrong builtin argument or an incompatible assignment
+- **THEN** the compiler reports a compile error on the variable, condition, target, value or nested template field
+- **AND** it checks disabled rules and untaken expressions without inferring a custom function's result
+
+#### Scenario: No declarations
+
+- **WHEN** no field list was supplied
+- **THEN** unknown nested keys, missing and null semantics, short circuits, host calls, error phases and execution remain unchanged
+
+### Requirement: Host-side rule cases
+
+The independent rule case runner SHALL use public compiler and engine APIs.
+It SHALL accept bounded named fixtures, use only explicitly configured pure
+stubs for custom functions, and never dispatch events or commands.
+
+#### Scenario: Selected outputs
+
+- **WHEN** cases are provided for the same definition
+- **THEN** the runner compiles once and executes each runtime case on independent facts
+- **AND** it compares each requested matched, updates, events and commands array in order, including duplicates, bindings and nested JSON values
+- **AND** omitted channels are ignored and explicit empty arrays require no output
+
+#### Scenario: Expected failure
+
+- **WHEN** a case expects an error
+- **THEN** stage and code must match, together with any specified rule, phase and path
+- **AND** compilation cannot satisfy an expected runtime failure or vice versa
+- **AND** invalid fixtures or stubs fail setup before any case can pass
+
+#### Scenario: Actionable failures
+
+- **WHEN** an assertion fails
+- **THEN** the report identifies the case, responsible rule when available, first difference path and bounded expected and actual previews
+- **AND** remaining cases run and the exit status distinguishes mismatches from setup failures
+
+### Requirement: Frozen rule comparisons
+
+The host runner SHALL compare two rule definitions against the same ordered
+facts and fixed function responses without delivering side effects. It SHALL
+compile each version once and run each compiled plan once per input.
+
+#### Scenario: Different decisions
+
+- **WHEN** rules change matching, policy selection, cross-kind action order, rendered output or final facts
+- **THEN** the named case identifies additions, removals and changes with paths and bounded previews
+- **AND** identical behavior with different version labels alone is unchanged
+
+#### Scenario: Different failures
+
+- **WHEN** either version fails compilation or execution
+- **THEN** the report distinguishes failures by stage and structured diagnostics, keeps comparable completed observations and never invents a partial decision
+- **AND** the runner continues with remaining inputs and distinguishes differences from tool errors
+
+### Requirement: Rule coverage from frozen cases
+
+The host runner SHALL compile once and explain each validated input once using
+the same fixed stubs. It SHALL report each source rule in declaration order and
+exclude disabled rules from enabled totals. It SHALL aggregate successful cases
+and binding counts separately without retaining business outputs.
+
+#### Scenario: Coverage classification
+
+- **WHEN** a suite exercises different paths and policy outcomes
+- **THEN** each enabled rule contributes once to unreached, unmatched, unselected or executed according to the strongest successful evidence
+- **AND** a first positive pattern lacking candidates does not test the rule while a first negative pattern can test absence
+- **AND** multiple hits from one case count separately from the case itself and a selected rule with no actions counts as executed
+
+#### Scenario: Pattern evidence
+
+- **WHEN** an earlier pattern stops matching or a reached pattern has no candidates
+- **THEN** per-pattern counts distinguish skipped, empty and passing stages using their original indexes
+
+#### Scenario: Interrupted execution
+
+- **WHEN** an input fails validation or execution
+- **THEN** only failed-case counters, reached failure steps and bounded diagnostics reflect that case
+- **AND** the runner continues with the remaining inputs without inventing a miss, a policy loss or a successful execution
+
+#### Scenario: Result status
+
+- **WHEN** the host requests coverage
+- **THEN** coverage gaps alone do not fail the command, execution errors produce a distinct report status and invalid setup or compilation yields no coverage verdict
+
+### Requirement: Host-side decision table import
+
+An independent host tool SHALL convert a bounded UTF-8 CSV sheet into the existing Rule JSON format and validate it using the public rule compiler. It SHALL NOT run rules, invoke host code, dispatch actions or add table-only fields to the definition.
+
+#### Scenario: Preserve the authored order
+
+- **WHEN** the input includes ranks, ties, disabled rows, multiple patterns, or empty action cells
+- **THEN** each row produces one rule in source order and each emitted variable, pattern and action keeps its relative column order
+- **AND** empty action cells consume no action index, an explicit wildcard retains its fact binding, and a blank predicate is rejected
+
+#### Scenario: Equivalent execution
+
+- **WHEN** the same facts are executed with imported and equivalent handwritten rules
+- **THEN** all, first, priority and unique preserve matching, selection, updates, event and command order and policy failures
+- **AND** actions observe earlier updates exactly as in the ordinary rule engine
+
+#### Scenario: Forward and reverse source locations
+
+- **WHEN** a host requests the map for a valid input
+- **THEN** the tool returns headers, one-based logical record and column numbers, rule IDs and zero-based generated paths separate from the rules
+- **AND** a nested expression or template error retains the compiler diagnostic and resolves to its originating cell even after omitted actions or disabled rows
+
+#### Scenario: Fail before publishing output
+
+- **WHEN** CSV structure, metadata, a template, the generated definition or a resource limit is invalid
+- **THEN** the tool exits with a diagnostic, including available coordinates, and no partial definition or map
+- **AND** input and expanded output are bounded independently

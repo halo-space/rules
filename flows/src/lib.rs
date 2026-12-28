@@ -1,7 +1,8 @@
 //! Deterministic DAG orchestration for reusable async components.
 //!
 //! Register handlers with [`Registry::bind`] or configured components with
-//! [`Registry::register`]. Build once with [`Runner::build`] and execute with
+//! [`Registry::register`]. Preview wiring with [`inspect::graph`] without
+//! constructing components. Build once with [`Runner::build`] and execute with
 //! [`Runner::run`]. Component implementations use [`flow::Node`] and
 //! [`flow::BoxFuture`]. Hosts supply [`run::Input`] and [`run::Options`].
 
@@ -15,6 +16,7 @@ pub mod error;
 pub mod explain;
 mod fields;
 pub mod flow;
+pub mod inspect;
 pub mod limits;
 mod message;
 pub mod observer;

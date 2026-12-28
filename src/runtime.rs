@@ -14,6 +14,7 @@ mod template;
 
 use context::Context;
 
+pub use hit::Hits;
 pub(crate) use hooks::Hooks;
 pub(crate) use input::{admit, check};
 pub(crate) use run::run;

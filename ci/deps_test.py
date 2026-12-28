@@ -38,9 +38,14 @@ class Dependencies(unittest.TestCase):
         self.assertEqual(packages & {"plotters", "rayon"}, set())
 
     def test_hosts(self):
-        for name in ("consumer", "resource-bench"):
+        for folder, name in [
+            ("ci/consumer", "consumer"),
+            ("ci/resource-bench", "resource-bench"),
+            ("tools/cases", "halo-cases"),
+            ("tools/table", "halo-table"),
+        ]:
             with self.subTest(host=name):
-                root = ROOT / "ci" / name
+                root = ROOT / folder
                 data = json.loads(
                     self.cargo.run(root, "metadata", "--no-deps", "--format-version=1")
                 )

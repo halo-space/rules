@@ -1,0 +1,43 @@
+{
+  "stubs": [{"name": "host.threshold", "arity": 0, "value": 1000}],
+  "cases": [
+    {
+      "name": "at threshold",
+      "facts": [{"type": "order", "id": "A", "data": {"amount": 1000}}],
+      "expect": {
+        "matched": [{"ruleId": "review", "bindings": {"o": {"type": "order", "id": "A"}}}],
+        "updates": [{"factType": "order", "id": "A", "path": "o.status", "value": "review"}],
+        "events": [{"ruleId": "review", "name": "flagged", "payload": {"status": "review"}}],
+        "commands": [{
+          "ruleId": "review",
+          "name": "queue.review",
+          "args": {"items": [{"id": "A", "amount": 1000}]},
+          "bindings": {"o": {"type": "order", "id": "A"}}
+        }]
+      }
+    },
+    {
+      "name": "below threshold",
+      "facts": [{"type": "order", "id": "A", "data": {"amount": 999}}],
+      "expect": {"matched": [], "updates": [], "events": [], "commands": []}
+    },
+    {
+      "name": "wrong amount type",
+      "facts": [{"type": "order", "id": "A", "data": {"amount": "1000"}}],
+      "expect": {
+        "error": {
+          "code": "expression_evaluation", "phase": "match",
+          "ruleId": "review", "path": "rules[0].when[0].where"
+        }
+      }
+    },
+    {
+      "name": "two independent hits",
+      "facts": [
+        {"type": "order", "id": "A", "data": {"amount": 1200}},
+        {"type": "order", "id": "B", "data": {"amount": 2000}}
+      ],
+      "expect": {"matched": ["review", "review"]}
+    }
+  ]
+}

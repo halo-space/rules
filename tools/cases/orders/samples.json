@@ -1,0 +1,17 @@
+{
+  "stubs": [{"name": "host.threshold", "arity": 0, "value": 1000}],
+  "cases": [
+    {
+      "name": "two large orders",
+      "facts": [
+        {"type": "order", "id": "A", "data": {"amount": 1200}},
+        {"type": "order", "id": "B", "data": {"amount": 1500}}
+      ]
+    },
+    {
+      "name": "small order",
+      "facts": [{"type": "order", "id": "C", "data": {"amount": 50}}]
+    },
+    {"name": "empty input", "facts": []}
+  ]
+}

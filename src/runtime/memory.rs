@@ -6,6 +6,12 @@ use types::Types;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct FactHandle(usize);
 
+impl FactHandle {
+    pub(super) const fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// Input order is stable for the whole execution. Assignments only edit data.
 #[derive(Debug)]
 pub(super) struct Memory {

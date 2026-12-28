@@ -21,6 +21,8 @@
 
 直接读取整个事实绑定时，结果包含业务字段，并用事实的 `id`、`type` 和完整 `data` 覆盖同名顶层字段。见[路径实现](../src/expression/path.rs)。
 
+宿主可在编译前提供[字段清单](api.md#规则字段检查)。即使使用安全访问或存在性函数，封闭对象上拼错的字段也会在编译期报错。未配置清单时沿用下述动态行为。
+
 ### null 与 missing
 
 `null` 是 JSON 值，`missing` 表示查找的路径不存在。两者普通读取都得到 `null`。需要区分时，直接把路径传给以下函数。
@@ -213,7 +215,7 @@ let engine = compiler.compile(source)?;
 | `max_call_bytes` | 4 MiB | 累加每次返回值的紧凑 JSON 字节数，包括嵌套调用的中间结果 |
 | `compile.max_expression_depth` | 64 | 解析嵌套、表达式树、静态值与静态函数结果的深度 |
 | `max_args_bytes` | 8 MiB | 每次收集的参数列表，包含中括号和逗号，编译和运行时均检查 |
-| `max_pending_bytes` | `usize::MAX`，关闭 | 每个求值栈同时等待后续操作的自有字节，编译和运行分别配置 |
+| `max_pending_bytes` | 编译 16 MiB，运行 32 MiB | 每个求值栈同时等待后续操作的自有字节，编译和运行分别配置 |
 | `run.max_value_bytes` | 8 MiB | 每个运行时表达式值的紧凑 JSON 大小，包括路径读取、数组、变量和函数结果 |
 | `run.max_vars_bytes` | 32 MiB | 同一候选或动作中，变量槽持有的自有结果的紧凑 JSON 字节总数 |
 | `run.max_value_depth` | 64 | 运行时值及函数结果中嵌套的数组和对象层数，标量为 0 |
@@ -235,20 +237,23 @@ let engine = compiler.compile(source)?;
 
 求值器按原顺序计算操作数。等待右侧表达式、下一个参数或数组元素时，已读取的事实字段、静态值、局部引用和可借用的文本片段继续引用原数据。嵌套数组保留已求出的元素。即使没有复制，完整的值大小、深度和参数字节仍按原位置检查。宿主函数收到的仍是连续的 `&[Value]`。短路跳过的表达式既不求值也不计费。
 
-`limits.compile.max_pending_bytes` 约束静态 `payloads`，参与计划缓存键。`limits.run.max_pending_bytes` 约束条件、变量和动作，按引擎生效。两者均默认关闭。若宿主允许单次求值等待最多 64 MiB 的自有结果，可在需要的阶段配置。
+`limits.compile.max_pending_bytes` 约束静态 `payloads`，参与计划缓存键。`limits.run.max_pending_bytes` 约束条件、变量和动作，按引擎生效。编译默认 16 MiB，运行默认 32 MiB，分别可容纳四个达到本阶段默认单值上限的结果。两个默认值各自固定，修改单值限制不会连带修改等待额度。
+
+下例显式采用 0.17.0 的默认额度，也适用于默认关闭这两项检查的 0.16.0。
 
 ```rust
 let mut limits = rules::Limits::default();
-limits.compile.max_pending_bytes = 64 * 1024 * 1024;
-limits.run.max_pending_bytes = 64 * 1024 * 1024;
+limits.compile.max_pending_bytes = 16 * 1024 * 1024;
+limits.run.max_pending_bytes = 32 * 1024 * 1024;
 let compiler = rules::Compiler::with_limits(limits);
 ```
 
+- 等于额度时允许继续。设为 `0` 只允许零字节等待。显式设置 `usize::MAX` 可关闭该阶段的等待检查，单值、参数、变量和宿主调用限制仍生效。
 - 待处理的自有 JSON 值按紧凑编码计费，借用叶子计零。已经构造的表达式数组计方括号、分隔逗号与自有元素。还在收集的数组或参数组只计已接收的操作数。原有数组与参数限额仍提前预留全部标点。
 - 例如 `list.contains([o.text], x)` 在等待 `x` 时需 2 字节。`list.contains([string.upper('a')], x)` 需 5 字节，包含 `"A"` 和方括号。等于上限允许继续。最后一项完成后直接消费，不再为整组额外预留。
 - 当前项的求值、深度、值或参数字节错误优先。确实需要等待时才检查总额，超限后不求值下一项，错误保留当前来源路径。嵌套求值共用当前栈的额度，恢复外层时返还内层额度。每次求值都有独立栈，失败不会污染下一项。
 
-这个数字不含栈帧布局、分配器开销、正在产生的单值、已经写入变量槽的值和宿主回调分配。未启用额外上限时，多个必须持有的转换结果仍可能累计占用大量内存。见[边界测试](../tests/functions/pending.rs)和[分配测量](benchmarks.md#等待中的操作数)。
+这个数字不含栈帧布局、分配器开销、正在产生的单值、已经写入变量槽的值和宿主回调分配。同一进程可以同时执行多次请求，宿主仍需限制并发并测量进程内存。见[默认值边界](../tests/functions/pending/defaults.rs)、[计费回归](../tests/functions/pending.rs)和[分配测量](benchmarks.md#等待中的操作数)。
 
 ### 变量留存
 

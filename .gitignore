@@ -1,6 +1,7 @@
 # Rust build artifacts
 /target/
 /ci/**/target/
+/tools/**/target/
 /ci/__pycache__/
 
 # Cargo lockfile for library crates

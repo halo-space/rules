@@ -1,0 +1,15 @@
+{
+  "origin": "synthetic",
+  "rounds": 25,
+  "width": 8,
+  "queue": 24,
+  "deadline_ms": 20,
+  "max_hits": 1024,
+  "samples": [
+    {"joins": 1,  "items": 8,    "burst": 8,  "delay_ms": 1},
+    {"joins": 2,  "items": 32,   "burst": 12, "delay_ms": 1},
+    {"joins": 4,  "items": 128,  "burst": 16, "delay_ms": 2},
+    {"joins": 64, "items": 1024, "burst": 32, "delay_ms": 3},
+    {"joins": 64, "items": 1025, "burst": 64, "delay_ms": 4}
+  ]
+}

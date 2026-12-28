@@ -1,10 +1,18 @@
-use super::Rule;
+use super::{Hits, Rule};
 use crate::{Error, Stats};
 
 /// Synchronous execution callbacks for metrics and tracing.
 pub trait Observer {
     /// Called after input validation and before matching starts.
     fn on_start(&mut self, _rule_set_id: &str, _fact_count: usize) {}
+
+    /// All hits in declaration and binding order, after matching succeeds
+    /// and before policy selection. This includes hits the policy may discard.
+    fn on_matches(&mut self, _hits: Hits<'_>) {}
+
+    /// All selected hits in execution order, before individual hit callbacks.
+    /// A successful empty selection is reported. A policy error skips this call.
+    fn on_selection(&mut self, _hits: Hits<'_>) {}
 
     /// Dispatches each rule notification to `on_hit` or `on_action`.
     /// Override this instead of those callbacks to retain shared identifiers.

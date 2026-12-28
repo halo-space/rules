@@ -98,7 +98,14 @@ impl Session<'_> {
                 self.commit(reply, &mut stats, &mut buffer)?;
             } else {
                 let replies = group::run(self, &mut buffer, first, next, count).await?;
-                for reply in replies {
+                // Once expiry blocks dispatch, report the first failed sibling,
+                // not the first successful reply still waiting to be committed.
+                let first = if self.options.expired() && !self.options.is_cancelled() {
+                    replies.iter().position(|r| r.result.is_err()).unwrap_or(0)
+                } else {
+                    0
+                };
+                for reply in replies.into_iter().skip(first) {
                     self.commit(reply, &mut stats, &mut buffer)?;
                 }
             }

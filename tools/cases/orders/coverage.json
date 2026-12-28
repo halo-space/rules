@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0",
+  "id": "order-routing",
+  "policy": "first",
+  "payloads": [{"name": "threshold", "expression": "host.threshold()"}],
+  "rules": [
+    {
+      "id": "refund",
+      "when": [{"type": "refund", "as": "r"}],
+      "then": [{"type": "event", "event": "refunded"}]
+    },
+    {
+      "id": "legacy",
+      "enabled": false,
+      "when": [{"type": "order", "as": "o"}],
+      "then": []
+    },
+    {
+      "id": "escalate",
+      "rank": 20,
+      "when": [
+        {"type": "order", "as": "o", "where": "o.amount >= 5000"},
+        {"type": "approval", "as": "a", "where": "a.orderId == o.id"}
+      ],
+      "then": [{"type": "invoke", "name": "queue.escalate"}]
+    },
+    {
+      "id": "notify",
+      "when": [{"type": "order", "as": "o", "where": "o.amount >= 1200"}],
+      "then": [{"type": "event", "event": "largeOrder"}]
+    },
+    {
+      "id": "review",
+      "rank": 10,
+      "when": [{"type": "order", "as": "o", "where": "o.amount >= threshold"}],
+      "then": [{"type": "assign", "target": "o.status", "value": "'review'"}]
+    }
+  ]
+}

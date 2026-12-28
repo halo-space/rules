@@ -701,3 +701,73 @@ no step. No factory SHALL be invoked for these errors.
 - **THEN** each built component is checked for duplicate declarations, unsupported edges, unknown explicit exits and missing strict coverage in that order
 - **AND** unknown exits use input order and missing strict coverage uses component order
 - **AND** any such failure prevents later factories from running
+
+### Requirement: Wake suspended invocations
+
+Flow SHALL enforce an absolute deadline and explicit cancellation when
+a component suspends, even without a component wake. Each started invocation
+SHALL release its future and waits on return, interruption or abandonment.
+An expired deadline SHALL NOT signal the cancellation token.
+
+#### Scenario: A component never wakes
+
+- **WHEN** an executor polls a run to Pending and the deadline elapses
+- **THEN** the executor is woken and the suspended call fails with DeadlineExceeded at its node and step without polling the component again
+- **AND** a run with no deadline still wakes on explicit cancellation and fails with Cancelled if the component remains pending
+
+#### Scenario: Both controls and ready results
+
+- **WHEN** both controls are observed at the same check
+- **THEN** Cancelled wins, while admission errors still precede controls
+- **AND** a ready component error keeps its priority over the subsequent commit check
+
+#### Scenario: Concurrent calls and reporting
+
+- **WHEN** an admitted group contains a pending call at expiry
+- **THEN** interrupted invocations finish with their control errors, existing staging and logical error priorities apply and no subsequent node starts
+- **AND** the observer receives one final run error and explanation contains only started calls
+
+#### Scenario: An earlier branch has already succeeded
+
+- **WHEN** a later sibling stalls until deadline and no explicit cancellation wins
+- **THEN** after the group staging check the earliest failed reply in logical order supplies the error location, without blaming the completed branch for a blocked dispatch
+
+#### Scenario: Ordered batch
+
+- **WHEN** a shared absolute deadline elapses while a batch has pending items
+- **THEN** settled results keep their positions, pending and later admitted items check the same deadline and the stream remains lazy
+- **AND** dropping a stream releases in-flight calls without cancelling the shared token
+
+### Requirement: Inspect a Flow without constructing components
+
+The runtime SHALL support static inspection of text and structured definitions with default or explicit compile limits. Inspection SHALL share JSON admission, schema, topology, join and explicit exit validation with runner construction. It SHALL NOT invoke a factory, a user handler, an embedded rule compiler or a host function.
+
+#### Scenario: Edit without a registry
+
+- **WHEN** a valid graph is inspected without a registry
+- **THEN** each node is marked unchecked and declared edges, joins and explicit exits remain visible
+- **AND** structural errors, input limits and their locations match construction
+
+#### Scenario: Resolve all registrations first
+
+- **WHEN** a registry is supplied
+- **THEN** structural errors precede registration errors and every kind is resolved before checking any bound node
+- **AND** a missing kind reports the same node and field as construction
+
+#### Scenario: Verify a fixed handler and defer a factory
+
+- **WHEN** all kinds resolve
+- **THEN** inspection checks bound handlers in node order with construction's configuration, route and strict coverage rules
+- **AND** a factory is marked deferred even when registered as a decision component
+- **AND** normal construction retains its original interleaved factory and route error order
+
+### Requirement: Ordered Flow preview
+
+Inspection SHALL return a serializable graph containing its identity, entry, strictness, nodes and edges in source order. Each node SHALL expose its identity, kind, join order, explicit exits and verification status. The preview SHALL omit configuration and execution data.
+
+#### Scenario: Distinguish known exits from unknown declarations
+
+- **WHEN** a checked handler has connected and untargeted routes
+- **THEN** its declared routes and all untargeted routes are shown in handler order, including implicit exits
+- **AND** a checked terminal has empty declarations while unchecked and deferred nodes have no inferred declarations
+- **AND** fan-out edges and join sources retain their respective declared order

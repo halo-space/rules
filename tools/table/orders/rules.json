@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0",
+  "id": "orders",
+  "policy": "priority",
+  "rules": [
+    {
+      "id": "notice",
+      "when": [{"type": "order", "as": "o", "where": "o.amount >= 500"}],
+      "then": [{"type": "event", "event": "logged", "payload": {"id": "{{o.id}}"}}]
+    },
+    {
+      "id": "legacy", "rank": 90, "enabled": false,
+      "when": [{"type": "order", "as": "o"}],
+      "then": [
+        {"type": "assign", "target": "o.status", "value": "'legacy'"},
+        {"type": "event", "event": "flagged"}
+      ]
+    },
+    {
+      "id": "review", "rank": 20, "enabled": true,
+      "when": [{"type": "order", "as": "o", "where": "o.amount >= 1000"}],
+      "then": [
+        {"type": "assign", "target": "o.status", "value": "'review'"},
+        {"type": "event", "event": "flagged", "payload": {"status": "{{o.status}}"}},
+        {"type": "invoke", "name": "queue.review", "args": {"items": [{"id": "{{o.id}}", "amount": "{{o.amount}}"}]}}
+      ]
+    },
+    {
+      "id": "audit", "rank": 20,
+      "when": [{"type": "order", "as": "o", "where": "o.vip == true"}],
+      "then": [
+        {"type": "invoke", "name": "queue.review", "args": {"id": "{{o.id}}", "reason": "VIP, manual"}},
+        {"type": "event", "event": "logged"}
+      ]
+    }
+  ]
+}

@@ -108,8 +108,8 @@ fn variable_storage_keeps_the_source_in_both_envelopes() -> Result<(), Box<dyn s
 #[test]
 fn pending_operands_report_the_active_source() -> Result<(), Box<dyn std::error::Error>> {
     let mut limits = Limits::default();
-    assert_eq!(limits.compile.max_pending_bytes, usize::MAX);
-    assert_eq!(limits.run.max_pending_bytes, usize::MAX);
+    assert_eq!(limits.compile.max_pending_bytes, 16 * 1024 * 1024);
+    assert_eq!(limits.run.max_pending_bytes, 32 * 1024 * 1024);
     limits.run.max_pending_bytes = 1;
     let compiler = Compiler::with_limits(limits);
     let rules = json!({"schemaVersion":"1.0","id":"orders","rules":[{

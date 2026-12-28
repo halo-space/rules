@@ -5,6 +5,7 @@ pub(super) mod hooks;
 #[cfg(feature = "tracing")]
 mod tracing;
 
+pub use crate::runtime::Hits;
 pub use collector::Collector;
 #[cfg(feature = "tracing")]
 pub use tracing::Tracing;

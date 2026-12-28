@@ -25,6 +25,7 @@ fn execute<'a>(
 ) -> Result<Decision, Error> {
     let mut ctx = Context::new(facts, limits, plan.payloads());
     let (hits, scan) = r#match(plan.rules(), &ctx, limits, hooks.trace())?;
+    hooks.matches(&hits);
     let count = hits.len();
     let selected = policy::select(hits, plan.policy())?;
     hooks.selected(&selected);

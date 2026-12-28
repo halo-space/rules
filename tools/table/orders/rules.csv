@@ -1,0 +1,5 @@
+id,rank,enabled,when:order:o,assign:o.status,event:flagged,invoke:queue.review,event:logged
+notice,,,o.amount >= 500,,,,"{""id"":""{{o.id}}""}"
+legacy,90,false,*,'legacy',true,,false
+review,20,true,o.amount >= 1000,'review',"{""status"":""{{o.status}}""}","{""items"":[{""id"":""{{o.id}}"",""amount"":""{{o.amount}}""}]}",
+audit,20,,o.vip == true,,,"{""id"":""{{o.id}}"",""reason"":""VIP, manual""}",true

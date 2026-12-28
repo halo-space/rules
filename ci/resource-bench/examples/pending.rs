@@ -50,5 +50,7 @@ fn main() -> Result<(), Error> {
     run("owned", expression, 80, Compiler::new())?;
     let mut limits = Limits::default();
     limits.run.max_pending_bytes = 64 * 1024 * 1024;
-    run("bounded", expression, 80, Compiler::with_limits(limits))
+    run("bounded", expression, 80, Compiler::with_limits(limits))?;
+    limits.run.max_pending_bytes = usize::MAX;
+    run("off", expression, 80, Compiler::with_limits(limits))
 }

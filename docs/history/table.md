@@ -1,6 +1,6 @@
 # 决策表提案
 
-> 未实现的提案。表格语法、单元格转换、冲突检测和导入格式没有公开入口。可执行定义见[规则 JSON](../rule-ir-schema.md)。现行范围见[能力矩阵](../capabilities.md)，接入与维护见[文档索引](../README.md)。
+> 早期提案，保留当时的设想。已实现的 CSV 语法、空值约定和位置映射见[独立导入器](../../tools/table/README.md)。可执行定义见[规则 JSON](../rule-ir-schema.md)。现行范围见[能力矩阵](../capabilities.md)，接入与维护见[文档索引](../README.md)。
 
 ## 1. 目标
 

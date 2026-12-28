@@ -11,6 +11,7 @@ are focused references for individual public capabilities.
 | [`order_business`](order_business.rs) | Order risk, discount assignment and host command output |
 | `basic` | `Engine::build`, `Fact`, and `Engine::execute` |
 | `expression` | Arithmetic, membership, and built-in pure functions |
+| [`fields`](fields.rs) | Catch a misspelled optional order field and a price type conflict before an approval rule runs |
 | [`explain`](explain.rs) | Compile once, inspect dependencies, compare reached stages and handle a failed comparison |
 | [`functions`](functions.rs) | Register a pure function, set limits and reuse it in a payload and a pattern |
 | `scopes` | payloads, vars, and action output |

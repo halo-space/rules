@@ -24,7 +24,8 @@ impl Session<'_> {
                 if let Some((observer, call)) = self.observation(source, step) {
                     observer.on_start(call);
                 }
-                let result = plan_node.component.execute(&ctx, work.message).await;
+                let call = plan_node.component.execute(&ctx, work.message);
+                let result = self.options.wait(&ctx, call).await;
                 if let Some((observer, call)) = self.observation(source, step) {
                     observer.on_finish(call, result.as_ref().map(|_| ()));
                 }

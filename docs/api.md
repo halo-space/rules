@@ -12,15 +12,15 @@
 | 决策结果 | `Decision`, `Matched`, `Event`, `Update`, `Command`, `FactRef`, `Stats` |
 | 策略和模式 | `Policy`, `Mode` |
 | 错误 | `Error`, `error::Info`, `error::Code`, `error::Phase`, `error::Location` |
-| 观察 | `Observer`, `observer::Collector`, `observer::Rule`, `observer::Event`, `observer::Tracing`（需要 `tracing` 特性） |
-| 静态检查 | `Compiler::validate`, `inspect::Plan`, `inspect::Rule`, `inspect::Pattern`, `inspect::Action`, `inspect::Binding`, `inspect::Deps`, `inspect::Disabled` |
+| 观察 | `Observer`, `observer::Hits`, `observer::Collector`, `observer::Rule`, `observer::Event`, `observer::Tracing`（需要 `tracing` 特性） |
+| 静态检查 | `Compiler::validate`, `Compiler::with_fields`, `inspect::Fields`, `inspect::Type`, `inspect::Plan`, `inspect::Rule`, `inspect::Pattern`, `inspect::Action`, `inspect::Binding`, `inspect::Deps`, `inspect::Disabled` |
 | 解释 | `Engine::explain`, `explain::Report`, `explain::Failure`, `explain::Step`, `explain::Rule`, `explain::Pattern`, `explain::Reason` |
 | 缓存 | `Compiler::compile_cached`, `Cache`, `Cache::clear` |
 | JSON 文档 | `json::decode`, `json::Source` |
 | 发送完整 JSON | [`json::encode`](#json-信封深度) |
 | Serde 业务字段 | [`json::field`](#运行数据往返) |
 
-`Compiler` 持有 `Limits` 和宿主函数，`Engine` 持有只读计划与生效限制，`Cache` 只管理可复用的计划。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
+`Compiler` 持有 `Limits`、宿主函数和可选字段清单，`Engine` 持有只读计划与生效限制，`Cache` 只管理可复用的计划。`Fact` 和 `fact::Input` 负责输入。`Decision`、`Update` 和 `Command` 负责输出。`error`、`observer`、`inspect` 和 `explain` 提供边界信息。
 
 ### JSON 文本准入
 
@@ -142,17 +142,48 @@ let received: flows::Output = serde_json::from_slice(&bytes)?;
 | 借用宿主缓存 | `compiler.compile_cached(source, &cache)?` |
 | 绑定宿主函数 | 先调用 `compiler.register(name, arity, callback)?`，再编译 |
 
-以上入口均接受文本和已有的 `serde_json::Value`。只有文本能检测原始重复键。校验会计算静态值，随后需要执行时直接编译一次即可。注册任意宿主函数后，`compile_cached` 跳过缓存读写，避免同名函数跨编译器复用。
+以上入口均接受文本和已有的 `serde_json::Value`。只有文本能检测原始重复键。校验会计算静态值，随后需要执行时直接编译一次即可。只要注册了宿主函数或配置了字段清单，`compile_cached` 就跳过缓存读写。共享计划的键不包含回调或字段声明。
 
 `compile_cached` 命中时复用已编译计划。每次调用仍需检查输入、规范化对象键并计算缓存键，传入文本还要重新解析。重复执行同一定义时可直接复用 `Engine`。详见[计划缓存](runtime-architecture.md#计划缓存)。
 
 单条执行用 `engine.execute(facts)`，批量用 `engine.batch(inputs)`。只需判断本次输入能否开始处理时，使用[输入预检](#输入预检)。
+
+## 规则字段检查
+
+宿主按事实类型声明 `Fact.data` 的字段。下面的订单允许缺少 `hold`，每个明细的 `price` 都是数字，`extra` 接受扩展键。
+
+```rust
+use rules::{Compiler, inspect::{Fields, Type}};
+
+let line = Fields::from([("price", Type::Number)]);
+let compiler = Compiler::new().with_fields("order", [
+    ("hold", Type::Bool.optional()),
+    ("lines", Type::Object(line).array()),
+    ("extra", Type::Object(Fields::default().open())),
+]);
+```
+
+| 规则中的表达式 | 提供上述清单后 |
+|---|---|
+| `is_missing(o.hold)` | 允许检查缺失。缺失与显式 `null` 仍由[运行时](expression-language.md#null-与-missing)区分 |
+| `is_missing(o.hlod)` | 拒绝未知字段。安全访问和短路分支也会检查 |
+| `o.lines[0].price > '20'` | 拒绝数字与字符串的有序比较 |
+| `o.extra.channel == 'web'` | 允许扩展字段，实际类型留到执行时判断 |
+
+`Fields` 默认封闭，`.open()` 只放开当前对象的额外键，已列出的字段继续检查。单个字段可用 `Type::Any` 保持内容动态。`Type::Null` 表示值为空，`.optional()` 允许键缺失。给可选布尔字段显式赋 `null` 仍是类型冲突。`o.id` 和 `o.type` 是字符串，`o.data` 是业务对象，同名业务字段用 `o.data.id` 等路径读取。对数组检查元素类型，不假设数组非空。
+
+可用 `let fields: Fields = pairs.into_iter().collect();` 从宿主配置生成清单。`Compiler::with_limits(limits)` 也能接 `.with_fields(...)`。多次调用可登记多个事实类型，同名类型以最后一次为准。未登记的类型保留动态字段。整条规则未用到已登记的类型时跳过检查。`Engine::build` 和未提供清单的编译器沿用动态语义。
+
+`validate`、`compile` 和 `compile_cached` 共用检查。每条规则先完成原有语法、作用域和动作编译，再依次检查变量、条件、赋值和事件或命令模板。禁用规则、未读取变量与未执行分支也会检查。检查器跟踪别名、数组下标和内置函数的已知类型，保留[原始错误路径](error-contract.md#规则字段检查)。检查以 JSON 类型为准。对数组成员和赋值会核对可确定的元素类型，整对象赋值不逐字段验证结构。集合相等比较的长度、键集合和逐项比较顺序留给运行时。混合列表的公共元素类型、开放对象的额外字段和宿主函数返回值无法确定时继续动态求值。编译仍照常准备静态值，字段检查不额外调用宿主函数。
+
+清单仅用于编译，不进入规则 JSON 或执行计划。`Engine::check` 保持原有输入预检范围。宿主负责保证实际数据、必填字段、业务约束和外部函数符合约定。运行时仍负责路径缺失、越界、日期解析和实际运算。切换清单后重新编译并替换引擎。Flow 决策节点用 `flows::decision::Factory::new(compiler)` 接入。见[订单示例](../examples/fields.rs)与[外部接入测试](../ci/consumer/tests/api/fields.rs)。
 
 ## halo-flows
 
 | 用途 | 入口 |
 |---|---|
 | 注册组件 | `Registry::bind`, `Registry::register`, `Component`, `Factory` |
+| [检查和预览图](#flow-静态检查与预览) | `inspect::graph`, `inspect::graph_with`, `inspect::Graph`, `inspect::Node`, `inspect::Edge`, `inspect::Check` |
 | 构建图 | `Runner::build`, `Runner::build_with`, `Runner::id` |
 | 消息和路由 | `Message`, `Route`, `Emit`, `Outcome` |
 | 运行 | `Runner::run`, `Runner::run_with`, `Runner::batch`, `run::Input`, `run::Options`, `run::Cancellation` |
@@ -164,6 +195,30 @@ let received: flows::Output = serde_json::from_slice(&bytes)?;
 | 观察和解释 | `Observer`, `observer::Call`, `explain::Report`, `explain::Failure`, `explain::Step` |
 
 实现 `Component` 时从 `flows::flow` 一起导入 `Node` 和 `BoxFuture`。[节点](../flows/src/flow/node.rs)提供 `id()`、`step()`、`vars()`、`check()` 和 `cancelled()`。通过 `node.vars().get("tenant")` 读取变量，`node.vars().values()` 读取完整映射。执行完成后通过 `output.stats().steps` 读取步数。
+
+### Flow 静态检查与预览
+
+编辑器或 CI 可在创建组件前检查定义。传入借用文本、字符串或拥有所有权的 JSON 值。只需校验时直接用 `?` 传播错误，丢弃返回的图。
+
+```rust
+use flows::inspect;
+
+inspect::graph(&source, None)?;
+let graph = inspect::graph(&source, &registry)?;
+let json = serde_json::to_string_pretty(&graph)?;
+```
+
+默认额度与 `Runner::build` 相同。自定义时使用 `inspect::graph_with(&source, &registry, limits.compile)?`。检查复用[构建顺序](runtime-architecture.md#flow-构建与调度)中的定义准入、拓扑、可达性、环路、汇聚和显式出口校验。提供注册表后，检查器先确认所有类型均已注册，再按节点声明顺序检查固定处理器。
+
+| `node.check` | JSON `status` | 已确认的范围 |
+|---|---|---|
+| `Check::Unchecked` | `unchecked` | 传入 `None`，只检查图结构。组件类型是否存在尚未确认 |
+| `Check::Deferred` | `deferred` | `register` 的工厂存在。配置、内嵌规则和实际路由在构建时确认 |
+| `Check::Checked { routes, exits }` | `checked` | `bind` 的配置为空、`null` 或 `{}`，固定路由、出边、显式出口和严格模式覆盖均通过 |
+
+`Graph` 包含 `id`、`entry`、`strict`、`nodes` 和 `edges`。节点和边保持定义顺序，扇出目标按原始边序读取。`join` 保留聚合顺序，未声明时为空数组。`unhandled` 只列显式声明。已检查的节点另按处理器声明顺序列出全部 `routes` 和无出边的 `exits`，后者包括默认模式下的隐式出口。终点处理器的两项均为 `[]`，其余两种状态省略这两项。
+
+预览不保存 `config`，也不借用输入。固定路由借用注册表，需要长期保留时可先序列化。检查器不调用工厂、处理器或宿主规则函数。若前面的工厂配置有误、后面的固定节点也有误，预览可先报告后者，正式构建仍先报告前者。`Runner::check` 负责已构建流程的消息预检。实际路径、汇聚是否凑齐和执行结果由运行时决定。见[订单预览示例](../flows/examples/inspect.rs)。
 
 ### Flow 接入
 
@@ -182,6 +237,8 @@ let received: flows::Output = serde_json::from_slice(&bytes)?;
 | 批量预检 | `runner.check_batch(&inputs)` 或 `runner.check_batch(inputs)` |
 
 同一批次需要混用两种输入时，显式转换成 `run::Input`。空批次请指定元素类型，例如 `std::iter::empty::<Message>()`。详见[批次回归](../flows/tests/scheduling/batch.rs)和[迁移表](release.md#flow-接入迁移)。
+
+`run::Options::with_deadline(at)` 接受绝对时刻 `std::time::Instant`，`with_cancellation(token)` 接受共享的 `run::Cancellation`。两者都能唤醒挂起的组件。到期后框架释放仍在等待的调用，显式取消允许组件在唤醒时协作返回。见[取消与截止时间](error-contract.md#取消截止时间和批量)和[单次 I/O 超时示例](../flows/examples/timeout.rs)。
 
 ## 输入预检
 
@@ -295,17 +352,24 @@ let runner = flows::Runner::build_with(graph, &registry, limits)?;
 | `rules::Compiler::with_limits(limits)` | [定义、表达式与静态值](../src/limits/compile.rs) | [输入、求值、匹配与决策](../src/limits/run.rs) |
 | `flows::Runner::build_with(graph, &registry, limits)` | [定义字节、节点与边](../flows/src/limits/compile.rs) | [消息、变量、缓冲、输出、步数、并发与完成数](../flows/src/limits/run.rs) |
 
+下例假设单次请求至多 100 条事实、合计 2 MiB，并限制关联产生的累计绑定行数。等待额度显式写出，便于使用 0.16.0 的宿主提前回放。接入前应按实际定义大小、最宽关联和并发量调整。
+
 ```rust
+const MIB: usize = 1024 * 1024;
 let mut limits = rules::Limits::default();
+limits.compile.max_rule_bytes = MIB;
 limits.compile.max_rules = 500;
+limits.compile.max_pending_bytes = 16 * MIB;
 limits.run.max_facts = 100;
+limits.run.max_input_bytes = 2 * MIB;
 limits.run.max_total_bindings = 65_536;
-limits.run.max_vars_bytes = 4 * 1024 * 1024;
+limits.run.max_vars_bytes = 4 * MIB;
+limits.run.max_pending_bytes = 32 * MIB;
 let engine = rules::Compiler::with_limits(limits).compile(source)?;
 assert_eq!(engine.limits(), limits.run);
 ```
 
-规则库的 [`max_pending_bytes`](expression-language.md#等待中的操作数) 限制单次表达式求值中等待后续操作的自有数据。在 `compile` 和 `run` 分别配置，默认关闭。它和 Flow 的待处理分支数 `max_pending` 独立。
+规则库的 [`max_pending_bytes`](expression-language.md#等待中的操作数) 限制单次表达式求值中等待后续操作的自有数据。`compile` 默认 16 MiB，`run` 默认 32 MiB。等于上限时可继续，每阶段可独立调整或用 `usize::MAX` 关闭。Flow 决策节点继承规则编译器的设置，Flow 的待处理分支数 `max_pending` 单独计数。
 
 两个库的 `run.max_vars_bytes` 各自生效。规则限制[每个候选或动作留存的计算结果](expression-language.md#变量留存)，只在实际执行时检查。Flow 限制[单项输入的变量表](#flow-变量字节)，预检时即可检查。配置决策节点的规则限制时，将 `rules::Compiler::with_limits(limits)` 传给 `flows::decision::Factory::new`。
 
@@ -337,6 +401,19 @@ Flow 的 `run::Options` 控制单次请求，并发宽度不能超过 `limits.ru
 
 Flow 可以把带观察器的 `Options` 传给 `explain`，回调反映组件实际返回顺序，报告按逻辑步号排列。
 
+### 匹配与选择批次
+
+调用 `engine.execute_with_observer(input, &mut observer)` 时，可以在同一次执行中读取策略前后的命中身份。以下两个 [Observer 回调](../src/observer/hooks.rs)默认不做任何处理。
+
+| 回调 | 触发时机 | 顺序 |
+|---|---|---|
+| `on_matches(hits: observer::Hits<'_>)` | 所有规则匹配成功后，策略筛选前 | 规则声明和绑定的产生顺序 |
+| `on_selection(hits: observer::Hits<'_>)` | 策略选择成功后，逐条命中通知前 | 选中的执行顺序 |
+
+`hits.rows().len()` 给出行数。遍历 `hits.rows()` 得到 `(rule_id, bindings)`，每个绑定是 `(名称, 输入下标)`，下标从 0 开始。绑定名之间没有顺序约定。`exists` 和 `not` 的局部候选不会进入结果。视图只在回调期间有效，宿主自行保留需要的标识。见[外部观察器示例](../ci/consumer/tests/api/hits.rs)。
+
+成功但没有命中时仍发送空批次。匹配失败没有批次。策略冲突只发送匹配批次。动作失败时保留前两个批次，逐动作通知只包含已经成功的动作。内置 `Collector` 延续原来的事件序列。两版规则如何对齐绑定和处理不完整的阶段，见[版本对比](../tools/cases/README.md#版本对比)。
+
 ### 查看规则依赖
 
 `engine.inspect()` 返回借用引擎的 `inspect::Plan`。静态值、启用规则、变量、模式和动作按声明顺序列出，禁用规则单列原始下标、ID 和排序值。`deps` 按字典序列出直接读取的路径和调用的函数，包含短路分支和未使用的变量。依赖查看不执行匹配或动作。见[检查测试](../tests/inspect.rs)。
@@ -357,6 +434,8 @@ Flow 可以把带观察器的 `Options` 传给 `explain`，回调反映组件实
 `not` 在没有对应类型事实时会保留已有绑定。最后到达的模式若产出零个绑定，后续模式不会执行。`first` 可能保留同一条规则的第一个命中并淘汰其余命中。普通执行的 `stats.patterns` 统计启用规则声明的模式总数。两段模式中首段无匹配时，该值为 2，`report.reached()` 为 1。实际到达数由解释行计算，无需在每次执行时增加计数或扩大 Decision。
 
 匹配、策略、动作或输出校验失败时，[规则解释](../src/explain/failure.rs)返回 `explain::Failure`。其中 `error` 保留原始规则错误，`steps` 按执行顺序列出规则和模式的原始下标、候选数及绑定数。模式执行中断时绑定数为 `None`，正常完成且无匹配时为 `Some(0)`。输入校验失败时列表为空。禁用规则与尚未到达的模式不计入步骤，失败类型没有 Decision 字段。
+
+跨样例的[规则覆盖](../tools/cases/README.md#规则覆盖)由宿主工具汇总。解释中的模式到达次数包含候选为空的阶段。覆盖分析另外检查首个模式是否有可用样例，`not` 可用事实缺席进行验证。
 
 普通执行与 Observer 路径均不分配解释记录。解释和依赖视图可序列化。`max_decision_bytes` 约束 `report.decision`，解释行数由 `max_rules` 和 `max_patterns` 限制。示例见 [explain.rs](../examples/explain.rs)。
 

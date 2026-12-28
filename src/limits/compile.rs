@@ -32,8 +32,8 @@ pub struct Compile {
     /// Compact JSON bytes in one argument array, including punctuation.
     pub max_args_bytes: usize,
     /// Compact bytes of owned operands waiting for later expressions.
-    /// Per evaluation stack. Borrowed leaves cost zero. Set a finite limit
-    /// to opt in. The default `usize::MAX` disables this extra check.
+    /// Defaults to 16 MiB per static expression stack. Borrowed leaves
+    /// cost zero. Set `usize::MAX` to disable this check.
     pub max_pending_bytes: usize,
 }
 
@@ -54,7 +54,7 @@ impl Default for Compile {
             max_calls: super::MAX_CALLS,
             max_call_bytes: super::MAX_CALL_BYTES,
             max_args_bytes: super::MAX_ARGS_BYTES,
-            max_pending_bytes: usize::MAX,
+            max_pending_bytes: 16 * 1024 * 1024,
         }
     }
 }

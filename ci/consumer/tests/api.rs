@@ -1,11 +1,19 @@
 #[path = "api/condition.rs"]
 mod condition;
+#[path = "api/controls.rs"]
+mod controls;
 #[path = "api/envelope.rs"]
 mod envelope;
 #[path = "api/exits.rs"]
 mod exits;
+#[path = "api/fields.rs"]
+mod fields;
+#[path = "api/hits.rs"]
+mod hits;
 #[path = "api/input.rs"]
 mod input;
+#[path = "api/inspect.rs"]
+mod inspect;
 
 use flows::{Message, Registry, Runner, decision, run::Options};
 use rules::{Engine, Fact};

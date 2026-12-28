@@ -601,19 +601,27 @@ input, decision and Flow variable limits.
 
 ### Requirement: Pending expression bytes
 
-Rule `limits::Compile` and `limits::Run` SHALL each provide
-`max_pending_bytes` defaulting to `usize::MAX` (disabled). Existing limits
-and first failures SHALL remain unchanged by default. When configured with a
-finite limit, a single expression evaluation SHALL bound the compact JSON bytes of owned values waiting for a right
-operand, a later argument or a later array item. Borrowed leaves SHALL cost
-zero. Suspended constructed arrays SHALL include brackets and separators and
-the owned parts of their elements. An unfinished group SHALL count accepted
-operands only. Charges SHALL end on resumption or failure.
+Rule `limits::Compile` and `limits::Run` SHALL each provide an independent
+`max_pending_bytes`, defaulting to 16 MiB and 32 MiB respectively.
+An explicit `usize::MAX` SHALL disable this extra check for its own phase.
+For finite settings each expression evaluation SHALL bound the compact JSON
+bytes of owned values waiting for a right operand, later argument or later
+array item. Borrowed leaves SHALL cost zero. Suspended constructed arrays
+SHALL include brackets, separators and the owned parts of their elements.
+An unfinished group SHALL count accepted operands only. Charges SHALL end on
+resumption or failure.
 
-#### Scenario: Existing workloads
+#### Scenario: Finite defaults
 
-- **WHEN** a chain of owned values waits for a failing later operand and no extra cap was selected
-- **THEN** the original failure, source and call order are preserved
+- **WHEN** a static payload expression or runtime expression would retain more than its default budget
+- **THEN** the evaluator returns ResourceLimitExceeded for `pending bytes` at the original expression before evaluating the next operand
+- **AND** the other phase and subsequent independent evaluations retain their own limits
+
+#### Scenario: Admitted and explicitly configured workloads
+
+- **WHEN** the pending budget admits every suspension or the host explicitly disables it
+- **THEN** results, first errors, source locations, short circuits and host calls are preserved
+- **AND** zero allows borrowed leaves but rejects positive pending charges
 
 #### Scenario: Release and transfer
 

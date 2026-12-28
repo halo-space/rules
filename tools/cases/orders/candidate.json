@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0",
+  "id": "orders",
+  "version": "candidate",
+  "payloads": [{"name": "threshold", "expression": "host.threshold()"}],
+  "rules": [
+    {
+      "id": "review",
+      "when": [{"type": "order", "as": "o", "where": "o.amount > threshold"}],
+      "then": [
+        {"type": "assign", "target": "o.status", "value": "'review'"},
+        {"type": "invoke", "name": "queue.review", "args": {"items": [{"id": "{{o.id}}", "amount": "{{o.amount}}"}]}},
+        {"type": "event", "event": "flagged", "payload": {"status": "{{o.status}}"}}
+      ]
+    }
+  ]
+}

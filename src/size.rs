@@ -39,6 +39,10 @@ impl Budget {
         bytes <= self.maximum - self.used
     }
 
+    pub(crate) const fn maximum(&self) -> usize {
+        self.maximum
+    }
+
     pub(crate) const fn used(&self) -> usize {
         self.used
     }

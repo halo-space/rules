@@ -373,7 +373,20 @@ cargo run --manifest-path ci/resource-bench/Cargo.toml --locked --example pendin
   --features serde_json/arbitrary_precision,serde_json/preserve_order
 ```
 
-编译、注册函数和构造事实在测量前完成。输出依次是场景、变量数、分配次数、相对起点的在用堆峰值字节、命中数或错误来源。48 层样本覆盖列表、比较、嵌套数组、宿主调用、短路与字符串。80 层样本对照默认设置和显式 64 MiB 运行上限。比较时先看错误和命中是否一致，再比较内存。见[测量记录](history/benchmarks.md#41-p02-等待中的操作数)。
+编译、注册函数和构造事实在测量前完成。输出依次是场景、变量数、分配次数、相对起点的在用堆峰值字节、命中数或错误来源。48 层样本覆盖列表、比较、嵌套数组、宿主调用、短路与字符串。80 层样本分别使用运行默认值、显式 64 MiB 和显式关闭。比较时先看错误和命中是否一致，再比较内存。见[原始测量](history/benchmarks.md#41-p02-等待中的操作数)和[默认值调整](history/benchmarks.md#53-p01-默认等待额度)。
+
+[两阶段样本](../ci/resource-bench/examples/budget.rs)分别测量静态 `payloads` 与执行期变量。计时和分配采集分开构建，避免计数器干扰计时。
+
+```bash
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example budget
+cargo run --release --manifest-path ci/resource-bench/Cargo.toml --example budget --features alloc
+```
+
+每行依次为场景、预期是否成功、耗时中位数（纳秒）或分配次数及新增在用堆峰值（字节）。样本断言执行命中或准确的 `pending bytes` 超限。计时预热一次后取九次中位数。分配模式额外检查 8、16、32、64 MiB 和关闭五档。
+
+- `compile` 包含从 JSON 文本编译和释放计划，文本构造在计量外。`run` 复用已编译引擎，计入复制一条事实、执行、结果检查和释放。
+- 每层等待一个大写转换结果。`small` 为三层各 32 字节。`normal` 编译 12 层、执行 24 层，`deep` 编译 24 层、执行 80 层，后两组每层含引号恰好 1 MiB。另测数字比较、借用字段比较和含大写转换的比较，后两者的输入文本均为 64 KiB。
+- `max_pending_bytes` 只约束当前表达式等待中的自有数据。堆峰值还含当前操作数、输入和求值栈。进程 RSS 和并发总量由宿主另测。
 
 ## 变量留存
 
@@ -527,6 +540,10 @@ FLOW_SOAK_ROUNDS=1000000 cargo test -p halo-flows --release --test soak --offlin
 | [版本切换](../flows/tests/soak/switch.rs) | 暂停旧批次的第一项，第二项尚未取出。验证构建失败后仍能服务，切换成功后新请求使用新规则，旧批次两项仍使用旧规则。交替覆盖缓存淘汰与主动清空，排空并释放旧句柄后检查绑定引擎的弱引用失效 |
 
 测试通过显式轮询和事件控制执行顺序。断言针对被跟踪的对象、等待任务和缓存记账。分配量和进程 RSS 另用[资源测量](#资源测量)评估。
+
+## 负载与故障演练
+
+[宿主负载工具](load.md)分别检查宽关联、计划冷启动与热缓存、突发准入、慢依赖恢复和版本回滚。它使用独立的 release 进程测量请求 p99、场景峰值 RSS、积压、拒绝率和内存写入次数。默认使用合成订单，可替换成脱敏分布并按宿主阈值判断。见[三轮测量](history/benchmarks.md#54-p21-宿主负载与故障演练)。
 
 ## 资源测量
 

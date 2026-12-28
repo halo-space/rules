@@ -1,5 +1,10 @@
+use std::sync::Mutex;
+use std::task::Waker;
+
 use crate::run::Options;
 use crate::{Error, Vars};
+
+mod signal;
 
 /// Generic metadata and cooperative controls for one component invocation.
 #[derive(Debug)]
@@ -8,6 +13,7 @@ pub struct Node<'a> {
     options: &'a Options,
     id: &'a str,
     step: usize,
+    task: Mutex<Option<Waker>>,
 }
 
 impl<'a> Node<'a> {
@@ -17,6 +23,7 @@ impl<'a> Node<'a> {
             options,
             id,
             step,
+            task: Mutex::default(),
         }
     }
 
@@ -36,12 +43,6 @@ impl<'a> Node<'a> {
     #[must_use]
     pub const fn step(&self) -> usize {
         self.step
-    }
-
-    /// Waits for explicit cancellation. Without a token this stays pending.
-    /// Race this future against host work. Deadlines remain separate.
-    pub async fn cancelled(&self) {
-        self.options.cancelled().await;
     }
 
     /// Checks cancellation and deadline state during component work.

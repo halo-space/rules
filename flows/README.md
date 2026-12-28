@@ -2,7 +2,7 @@
 
 `flows` is the orchestration layer for the workspace. It compiles a JSON DAG
 once, then runs owned messages through async components by relation label. It
-depends on `halo-rules` 0.16.0. The graph reader rejects duplicate keys
+depends on `halo-rules` 0.17.0. The graph reader rejects duplicate keys
 after JSON unescaping. For example, a second `qty` in the first node's
 configuration returns `InvalidJson` at `nodes[0].config.qty` before any factory
 runs. The message includes the second key's original line and column.
@@ -11,7 +11,7 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-flows`. Import it as `flows`. Version 0.14.0 builds a
+The package is `halo-flows`. Import it as `flows`. Version 0.15.0 builds a
 runner directly from a graph and a registry. See the [crates.io example](#from-cratesio)
 for the published dependency.
 
@@ -64,7 +64,7 @@ or return different component types for different configurations.
 
 ```toml
 [dependencies]
-flows = { package = "halo-flows", version = "=0.14.0" }
+flows = { package = "halo-flows", version = "=0.15.0" }
 pollster = "0.4"
 ```
 
@@ -131,6 +131,40 @@ pending branches, concurrency, steps and completions. Request options select
 a width within the configured ceiling.
 A decision node uses its own `rules::Compiler` for rule limits.
 
+## Static inspection
+
+Use `inspect::graph` to check a definition without constructing components.
+Run `cargo run -p halo-flows --example inspect` to print the [order graph](examples/inspect.rs).
+
+```rust,ignore
+use flows::inspect;
+
+inspect::graph(&source, None)?;
+let graph = inspect::graph_with(&source, &registry, limits.compile)?;
+let preview = serde_json::to_string_pretty(&graph)?;
+```
+
+Pass text or an owned JSON value. `inspect::graph(input, &registry)?` uses
+the default compile limits. Both calls share graph validation with
+`Runner::build`, including joins, cycles, reachability and explicit exit
+conflicts. Discard the result for validation alone.
+
+| Node status | What was checked |
+|---|---|
+| `unchecked` | Without a registry, only the definition and wiring are checked. |
+| `deferred` | The factory is registered. Building it will check configuration and declared routes, including inline decisions. |
+| `checked` | A `bind` handler accepts the configuration, edge labels, explicit exits and strict coverage. |
+
+The preview keeps node, edge, join and `unhandled` order. Only checked nodes
+include `routes` and `exits` in handler order. Exits include every route
+without a target. A checked terminal has two empty arrays. The preview
+borrows fixed labels from the registry and omits `config`. Serialize it before
+releasing the registry if the view needs to outlive it.
+
+Inspection calls no factories, handlers or rule functions. A deferred node
+can still fail at build time. Actual paths and completions depend on runtime
+messages. Use `Runner::check` to preflight an input on a built runner.
+
 ## Execution
 
 `Runner::build` and `Runner::build_with` check graph structure, limits and
@@ -144,10 +178,10 @@ If a kind is missing, the first such node in the `nodes` array gets
 
 Once all kinds resolve, the compiler calls each node's factory in declaration
 order, even when multiple nodes use the same kind. It checks each component's
-routes before building the next node. Only the built component can tell
-whether an edge or explicit exit names a declared route and whether strict
-mode needs another exit. A configuration or route error stops further
-construction. Earlier factory calls are not rolled back.
+routes before building the next node. A factory may choose its routes from
+the configuration. Fixed handlers expose their routes during inspection too.
+A configuration or route error stops further construction. Earlier factory
+calls are not rolled back.
 
 `error.path()` and `error.info().path()` identify the
 original definition field, such as `edges[2].route` or `nodes[1].join[0]`.
@@ -248,10 +282,10 @@ for result in results {
 
 Use `TryStreamExt::try_collect` to stop at the first ordered error or
 consume the stream incrementally for large inputs. Dropping it drops
-unfinished futures. The runner spawns no background tasks. Cancellation
-and deadlines prevent new calls and are checked again before dispatch.
-Components must cooperate during long waits. A failed run returns no
-partial output. Host effects already performed are never rolled back.
+unfinished futures. The runner never spawns component tasks. Cancellation
+and deadlines wake suspended calls, prevent new calls and are checked again
+before dispatch. A failed run returns no partial output. Host effects already
+performed are never rolled back. See [deadlines and cancellation](#deadlines-and-cancellation).
 
 Within a group, the first error in logical step order wins. A group-wide
 staging overflow takes priority at the group's first node and step. The
@@ -267,7 +301,8 @@ Keep them short. The observer receives no messages or context values.
 
 - `on_start` runs just before an admitted component call. `on_finish` reports
   its result in actual completion order, before staging or route validation.
-  Dropping a future can leave a start without a finish.
+  An interrupted wait finishes with the control error. A caller dropping the
+  entire run can leave a start without a finish.
 - `on_route` runs once per successfully dispatched emission in FIFO step
   order. Its target count is zero for an unhandled route.
 - `on_error` reports the final error once per failed run. A component can
@@ -518,16 +553,30 @@ workflow checkpoints remain host responsibilities.
 executions, `emits` counts route emissions, and `completions` counts terminal
 branches.
 
-`Runner::run_with` accepts an optional `run::Options` deadline and
-cooperative `run::Cancellation`. The runner checks controls before invoking a
-component and before dispatching its result. It lets running work finish.
+## Deadlines and cancellation
 
-For long waits, race the host operation against `ctx.cancelled()` and use
-`ctx.check()?` to report the node and step. Calling `cancel()` wakes all
-waiters on that token. Later calls to `cancelled().await` return immediately.
-Dropping a waiter leaves the other waiters active. Without a token the wait
-stays pending. A deadline does not wake this future, so apply a timeout to
-the host operation separately. See the [cancellation tests](tests/cancellation.rs).
+`run_with`, `explain` and `batch` wake suspended calls
+even if the component never registers a waker. The 0.14.0 runner
+only checks at call and dispatch boundaries. Both controls are optional.
+
+- `Options::with_deadline(at)` uses one absolute `std::time::Instant` across
+  branches and batch items. On expiry the next poll drops suspended calls
+  and reports `DeadlineExceeded`. A deadline never cancels a shared token.
+- `Options::with_cancellation(token)` listens for explicit `token.cancel()`.
+  Components awaiting `ctx.cancelled()` can return cooperatively in the wake
+  poll. Still-pending calls are dropped with `Cancelled`. If both signals
+  are visible at a check, cancellation wins. Use `ctx.check()?` between
+  chunks of synchronous work.
+- Within a group, staging overflow still wins. When expiry blocks dispatch,
+  the first failed reply in logical order identifies the failing node and step.
+  Already completed batch items keep their positions and results.
+
+A suspended timed call uses `futures-timer` with a shared native timer thread.
+Keep polling the runner or batch stream on the host executor. No timer can
+interrupt blocking code inside a poll. Make component futures safe to drop.
+The host owns per-operation I/O timeouts, detached tasks, limits across
+requests and reconciliation of external effects. See the [timeout example](examples/timeout.rs)
+and [control tests](tests/scheduling/deadline.rs).
 
 ## Decision nodes
 
@@ -632,10 +681,13 @@ The examples cover separate host-owned use cases:
   embedding and storage services belong to the host.
 
 The `controls` example shows immutable run context, per-invocation metadata,
-cooperative cancellation, and structured node/step errors.
+cooperative cancellation, and structured node/step errors. The `timeout`
+example uses Tokio in the host to distinguish a shorter I/O timeout from a
+shorter Flow deadline.
 
 ```bash
 RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example controls
+RUSTUP_TOOLCHAIN=stable cargo run -p halo-flows --example timeout
 ```
 
 The host owns retries, persistence, external I/O and protocol-specific components.

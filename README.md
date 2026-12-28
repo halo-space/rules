@@ -7,14 +7,14 @@ See the [workspace documentation](https://github.com/halo-space/rules/blob/main/
 
 ## Quick start
 
-The package is `halo-rules`. Import it as `rules`. Version 0.16.0 accepts JSON
+The package is `halo-rules`. Import it as `rules`. Version 0.17.0 accepts JSON
 text and owned JSON values through `Engine::build`.
 
 ### From crates.io
 
 ```toml
 [dependencies]
-rules = { package = "halo-rules", version = "=0.16.0" }
+rules = { package = "halo-rules", version = "=0.17.0" }
 serde_json = "1"
 ```
 
@@ -123,12 +123,15 @@ source. An excessive store reports `variable bytes` at the source variable's
 expression. The per-value and host call limits still apply.
 
 When evaluating the next operand, the engine keeps previously
-evaluated fields borrowed, even inside array literals. To cap owned values
-waiting on the evaluation stack, set `limits.compile.max_pending_bytes`
-for static payloads and `limits.run.max_pending_bytes` for runtime expressions.
-Both default to `usize::MAX` (no extra cap). A finite cap reports
-`pending bytes` before the next operand runs. All reached arguments still
-count at their full compact JSON size.
+evaluated fields borrowed, even inside array literals. The engine
+limits owned values waiting on each evaluation stack to 16 MiB for static
+payloads (`limits.compile.max_pending_bytes`) and 32 MiB for runtime
+expressions (`limits.run.max_pending_bytes`). Version 0.16.0 leaves both
+limits disabled. To apply the same protection there, set them explicitly.
+An excess reports `pending bytes` before the next operand runs.
+Set either field to `usize::MAX` to disable just that check. These limits
+measure compact JSON bytes. The host still controls process memory and
+concurrency. All reached arguments count at their full compact JSON size.
 
 `limits.compile.max_payload_bytes` defaults to 4 MiB for the combined compact JSON
 values, excluding declaration names. It also bounds each temporary array
@@ -197,6 +200,10 @@ concurrency and explicit source joins. See the
 - `compiler.validate(source)` runs the same checks and static payload preparation
   as construction. Use it when the caller only needs a diagnostic. Compile
   directly when the next step is execution.
+- `compiler.with_fields("order", [("amount", Type::Number)])`
+  checks field paths and known type conflicts during compilation. Import
+  `rules::inspect::Type`. Without declarations, paths keep their dynamic
+  behavior. The host validates incoming facts. See the [order example](examples/fields.rs).
 - `engine.inspect()` lists payload and variable dependencies, fact types,
   field reads, function calls, assignment targets, events and commands. It
   requires no input facts and calls no functions.
@@ -239,6 +246,63 @@ The snapshot and its `location` require named objects with known fields.
 Use `ruleId` exactly. Keep host versions and metadata outside the snapshot.
 Optional fields may be absent. Upgrade readers before sending new fields.
 
+### Import a decision table
+
+From a source checkout, convert the [orders CSV](https://github.com/halo-space/rules/tree/main/tools/table)
+to ordinary rule JSON. The importer validates the definition without executing it.
+Use `map` to retain the source rows and columns in a separate JSON file.
+
+```sh
+cargo run --quiet --manifest-path tools/table/Cargo.toml -- \
+  orders priority tools/table/orders/rules.csv > orders.json
+cargo run --quiet --manifest-path tools/table/Cargo.toml -- \
+  map orders priority tools/table/orders/rules.csv > orders.map.json
+```
+
+### Test rules with JSON cases
+
+From a source checkout, run the [case runner](https://github.com/halo-space/rules/tree/main/tools/cases)
+against the included orders.
+
+```sh
+cargo run --quiet --manifest-path tools/cases/Cargo.toml -- \
+  tools/cases/orders/rules.json tools/cases/orders/cases.json
+```
+
+The runner compiles once with fixed function stubs. It checks selected matches,
+updates, events, commands and expected errors without dispatching any work.
+It prints a JSON report and exits with 1 on assertion failures or 2 on setup
+errors. This standalone tool is available in the repository.
+
+To review a candidate against the same frozen facts and stubs, run the
+comparison from this source checkout.
+
+```sh
+cargo run --quiet --manifest-path tools/cases/Cargo.toml -- compare \
+  tools/cases/orders/rules.json tools/cases/orders/candidate.json \
+  tools/cases/orders/cases.json
+```
+
+This example intentionally exits with 1. Two cases change and two stay the
+same. The JSON report distinguishes all matches from policy selections,
+tracks action order across updates, events and commands, and compares
+final facts and errors. Exit 0 means identical behavior for the given inputs.
+Use the assertion command above to check business expectations.
+
+Use the same runner to find gaps in a suite. The example includes a missing
+fact type, a condition that never matches, a rule filtered out by policy and
+a selected rule. The report lists the disabled declaration separately.
+
+```sh
+cargo run --quiet --manifest-path tools/cases/Cargo.toml -- coverage \
+  tools/cases/orders/coverage.json tools/cases/orders/samples.json
+```
+
+Coverage counts successful cases and individual bindings separately. Gaps
+alone exit with 0. Failed executions are reported separately and exit with
+1, even when an assertion expects that error. Invalid setup or compilation
+exits with 2. The host decides which gaps should block a release.
+
 ### Pure functions
 
 Register trusted callbacks on a local `rules::Compiler` before calling
@@ -263,6 +327,11 @@ For live metrics, pass a caller-owned `rules::Observer`. Use
 `rules::observer::Collector` to retain events or `rules::observer::Tracing`
 to forward them with the `tracing` feature enabled. Both adapters implement
 the same observer trait.
+
+In this checkout, an observer can implement `on_matches` and `on_selection`
+to inspect borrowed `rules::observer::Hits` before and after policy selection.
+Each row identifies the rule and its bindings by input position. Both callbacks
+default to doing nothing. Selection precedes the individual hit callbacks.
 
 Hit and action events retained by the collector share
 the compiled rule ID as `Arc<str>`. Compare `rule_id.as_ref()` with a string
@@ -301,9 +370,9 @@ let decision = engine.execute(Fact::new("order", "order-1", json!({ "amount": 10
 ```
 
 The cache holds immutable plans. Each execution has its own facts and decision.
-`Engine::build` and `compiler.compile` always compile directly. Once a host
-function is registered, `compile_cached` also compiles directly and leaves the
-cache untouched, even if the definition uses only built-ins. Reuse the
+`Engine::build` and `compiler.compile` always compile directly. If you register
+a host function or supply a field list, `compile_cached` also compiles directly
+and leaves the cache untouched, even for unrelated definitions. Reuse the
 returned engine for repeated executions.
 
 `Cache::new` also caps the estimated size at 64 MiB. Use

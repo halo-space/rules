@@ -86,6 +86,18 @@ Flow 按[构建顺序](runtime-architecture.md#flow-构建与调度)报告首错
 
 无法形成有效 JSON 文档的语法错误和定义深度错误定位到 `$`。定义层面的问题可指向整条记录或列表，例如图中存在环时指向 `edges`。不要从 `message` 中提取路径。
 
+### 规则字段检查
+
+配置[字段清单](api.md#规则字段检查)后，错误保留规则 ID、`Compile` 阶段和原始定义位置。`path` 标明需要修改的表达式或赋值目标，消息给出拼错的字段或冲突类型。
+
+| 场景 | `error::Code` | 位置示例 |
+|---|---|---|
+| 读取封闭对象上的未知字段，包括 `is_missing(o.hlod)` | `UnknownExpressionReference` | `rules[0].when[0].where` |
+| 赋值目标包含未知字段 | `ActionTargetNotFound` | `rules[0].then[0].target` |
+| 路径要求对象却得到字符串，或已知操作数、参数、赋值类型冲突 | `InvalidSchema` | `rules[0].vars[1].expression`、`rules[0].then[0].value` |
+
+嵌套模板定位到具体字段和数组下标。Flow 决策节点把编译失败映射为 `InvalidConfiguration`，在原路径前加上节点配置位置，例如 `nodes[0].config.rules.rules[0].then[1].args.lines[0].price`。原始规则错误保留在 `source()` 和信封中。见[动作定位](../tests/fields/actions.rs)和[外部契约](../ci/consumer/tests/api/fields.rs)。
+
 ### 重复键定位
 
 传入原文时，同一对象内的 `"qty"` 和 `"\u0071ty"` 解码成同一个键。读取器在第二个键的结束引号处报错，此时还未读取它的值。此前的语法错误仍优先。不同对象可以复用同一个键。传入已有的 `Value` 无法恢复先前被覆盖的键和原始行列。
@@ -203,7 +215,7 @@ Flow 按[构建顺序](runtime-architecture.md#flow-构建与调度)报告首错
 | 直接求值 `where`，包括值的字节与深度、函数参数、调用和返回值检查 | `rules[i].when[j].where` | `value bytes` |
 | 求值 `where` 引用的惰性变量时，变量内部超限 | `rules[i].vars[k].expression` | `value bytes` |
 | 条件或动作首次写入变量时，[自有结果合计超限](expression-language.md#变量留存) | `rules[i].vars[k].expression` | `variable bytes` |
-| [等待后续操作数](expression-language.md#等待中的操作数)时，当前栈的在用字节超过显式上限 | 当前 `where`、`vars[k].expression`、模板字段或 `payloads[k].expression` 的完整路径 | `pending bytes` |
+| [等待后续操作数](expression-language.md#等待中的操作数)时，当前栈的在用字节超过该阶段的等待上限 | 当前 `where`、`vars[k].expression`、模板字段或 `payloads[k].expression` 的完整路径 | `pending bytes` |
 | 单个模式的候选暂存或输出行数超限 | `rules[i].when[j]` | `partial bindings` |
 | 本次执行的累计输出行数超限 | `rules[i].when[j]` | `bindings` |
 
@@ -304,14 +316,18 @@ let json = serde_json::to_string(&envelope)?;
 
 ## 取消、截止时间和批量
 
-- `Cancellation` 是共享的协作信号。调用前和分发前会检查，长耗时组件应使用
-  `ctx.cancelled()` 或 `ctx.check()` 主动退出。
-- `DeadlineExceeded` 只代表当前尝试超过 deadline。组件内部 I/O 的超时仍由宿主
-  负责传递和取消。
-- `Runner::batch` 按输入顺序返回结果。每个已接纳输入都有独立的 `Result`，单项
-  失败不会改写其他项。取消和截止时间以每项错误返回。
-- 丢弃 batch stream 会停止继续拉取输入，并丢弃尚未完成的 future。框架不创建
-  后台任务，也不提供隐式重试。
+`run_with`、`explain` 和 `batch` 共用以下约定。默认不设截止时间或取消信号。输入准入先于两项控制检查。两者在同一检查点都生效时，优先报告 `Cancelled`。
+
+| 控制 | 框架行为 | 宿主责任 |
+|---|---|---|
+| `with_deadline(at)` | 整次运行使用同一绝对时刻。挂起时到期会唤醒执行器，恢复轮询后释放组件 future，返回 `DeadlineExceeded` | 持续驱动执行器，按请求确定时限，避免在轮询或回调中阻塞 |
+| `with_cancellation(token)` | `cancel()` 唤醒该信号的等待者。调用可在唤醒的这次轮询中协作结束，仍然挂起时释放并返回 `Cancelled` | 明确信号共享范围。长计算分段调用 `ctx.check()?`，需要协作退出时可等待 `ctx.cancelled()` |
+| 单次外部调用 | 保留组件返回的错误。到期不会改写共享取消信号 | 按具体客户端设置 I/O 超时、取消外部任务，核对已发生的写入，控制跨请求并发 |
+
+- 截止时间独立于 `ctx.cancelled()`。定时唤醒不能抢占正在运行的同步代码。组件在一次轮询内已返回的错误保留，成功结果在分发前再检查控制项。挂起时被框架中止会收到一次带控制错误的 `on_finish`，最终错误通过 `on_error` 通知一次。
+- 并发组仍先检查整体暂存上限。到期阻止分发时，按逻辑步号选择首个失败回复，保留实际出错的节点和步号。整次运行失败无部分输出，已经发生的外部副作用由宿主处理。
+- `batch` 按输入顺序逐项返回，已完成项保留原结果，挂起项和新拉取项共用原截止时间。丢弃流后停止拉取并释放挂起的工作。主动丢弃整个 future 可能没有结束回调。
+- 见[两级超时示例](../flows/examples/timeout.rs)、[分支和批量测试](../flows/tests/scheduling/deadline.rs)和[外部调用验证](../ci/consumer/tests/api/controls.rs)。
 
 ## 重试责任
 
